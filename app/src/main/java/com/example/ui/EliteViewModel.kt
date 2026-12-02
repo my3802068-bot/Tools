@@ -285,10 +285,10 @@ class EliteViewModel(
             val key = entry.number.removePrefix("+").trim()
             if (key.isEmpty()) return@forEach
             val existing = byNumber[key]
-            if (existing == null) {
-                byNumber[key] = entry
+            val mergedEntry = if (existing == null) {
+                entry
             } else {
-                byNumber[key] = existing.copy(
+                existing.copy(
                     otp = existing.otp.ifBlank { entry.otp },
                     message = existing.message.ifBlank { entry.message },
                     country = existing.country.ifBlank { entry.country },
@@ -298,6 +298,15 @@ class EliteViewModel(
                     timestampSec = maxOf(existing.timestampSec, entry.timestampSec)
                 )
             }
+            val hint = mergedEntry.dialCode.ifBlank { mergedEntry.number.ifBlank { mergedEntry.range } }
+            val cleanCountry = CountryFlagHelper.countryNameFor(mergedEntry.country, hint)
+            val cleanDial = mergedEntry.dialCode.ifBlank { CountryFlagHelper.dialCodeFor(cleanCountry, hint) }
+            val cleanFlag = CountryFlagHelper.flagFor(cleanCountry, hint)
+            byNumber[key] = mergedEntry.copy(
+                country = cleanCountry,
+                dialCode = cleanDial,
+                flagEmoji = cleanFlag
+            )
         }
         return byNumber.values.sortedByDescending { it.timestampSec }
     }
@@ -1006,7 +1015,7 @@ class EliteViewModel(
             onSessionReady(allocated, identity, password, effectiveAuto)
 
             val startMs = System.currentTimeMillis()
-            val maxWaitMs = 600_000L
+            val maxWaitMs = 1_200_000L
             while (isActive && (System.currentTimeMillis() - startMs) < maxWaitMs) {
                 val pollRes = arzenApi.pollNumberOtp(allocated.id, waitSeconds = 25)
                 val updated = pollRes.getOrNull()
@@ -1122,7 +1131,7 @@ class EliteViewModel(
             onSessionReady(allocated, identity, password, effectiveAuto)
 
             val startMs = System.currentTimeMillis()
-            val maxWaitMs = 600_000L
+            val maxWaitMs = 1_200_000L
             while (isActive && (System.currentTimeMillis() - startMs) < maxWaitMs) {
                 val pollRes = smsLyticApi.pollNumberOtp(allocated.noPlusNumber, waitSeconds = 25)
                 val updatedSl = pollRes.getOrNull()
@@ -1224,7 +1233,7 @@ class EliteViewModel(
             onSessionReady(allocated, identity, password, effectiveAuto)
 
             val startMs = System.currentTimeMillis()
-            val maxWaitMs = 600_000L
+            val maxWaitMs = 1_200_000L
             while (isActive && (System.currentTimeMillis() - startMs) < maxWaitMs) {
                 val pollRes = cloud2009Api.pollNumberOtp(allocated.noPlusNumber, waitSeconds = 25)
                 val updatedSl = pollRes.getOrNull()

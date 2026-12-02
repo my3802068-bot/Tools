@@ -44,13 +44,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.FbBackgroundDark
 import com.example.ui.theme.FbBlue
+import com.example.ui.theme.FbSurfaceDark
+import com.example.ui.theme.NeonAmber
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonCyanDeep
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.NeonEmeraldBright
+import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.NeonVioletDeep
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,7 +84,7 @@ fun ForceFacebookAppSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0F1624),
+        containerColor = FbBackgroundDark,
         contentColor = Color.White
     ) {
         Column(
@@ -94,16 +104,20 @@ fun ForceFacebookAppSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF2AABEE).copy(alpha = 0.18f)),
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(FbBlue, NeonCyanDeep)
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Bolt,
                             contentDescription = "Force FB App",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(20.dp)
+                            tint = NeonAmber,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
@@ -111,28 +125,35 @@ fun ForceFacebookAppSheet(
                         Text(
                             text = "Force Join (Inside E lite)",
                             color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
                         Text(
                             text = "Select any Facebook app to run inside E lite without leaving",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.sp
+                            color = NeonCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
 
-                IconButton(
+                Surface(
                     onClick = onRefreshApps,
+                    shape = CircleShape,
+                    color = NeonCyanDeep.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f)),
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("force_refresh_apps")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Scan Facebook Apps",
-                        tint = Color(0xFF38BDF8)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Scan Facebook Apps",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
@@ -150,12 +171,12 @@ fun ForceFacebookAppSheet(
                 },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFF2AABEE),
-                    unfocusedBorderColor = Color(0xFF23324D),
+                    focusedBorderColor = NeonCyan,
+                    unfocusedBorderColor = NeonViolet.copy(alpha = 0.4f),
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedContainerColor = Color(0xFF151E30),
-                    unfocusedContainerColor = Color(0xFF151E30)
+                    focusedContainerColor = FbSurfaceDark,
+                    unfocusedContainerColor = FbSurfaceDark
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -180,10 +201,10 @@ fun ForceFacebookAppSheet(
                             onRunInsideElite(null, joinLinkInput)
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isBuiltInSelected) Color(0xFF17253D) else Color(0xFF141B29),
+                        color = if (isBuiltInSelected) Color(0xFF132C4A) else FbSurfaceDark,
                         border = BorderStroke(
-                            1.dp,
-                            if (isBuiltInSelected) Color(0xFF2AABEE) else Color(0xFF222E44)
+                            1.2.dp,
+                            if (isBuiltInSelected) NeonCyan else Color(0xFF283B5E)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -204,7 +225,11 @@ fun ForceFacebookAppSheet(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(FbBlue),
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(FbBlue, NeonVioletDeep)
+                                            )
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -220,11 +245,11 @@ fun ForceFacebookAppSheet(
                                         text = "E lite Default",
                                         color = Color.White,
                                         fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
                                         text = "Standard multi-pane mode inside E lite",
-                                        color = Color(0xFF94A3B8),
+                                        color = NeonCyan,
                                         fontSize = 11.sp
                                     )
                                 }
@@ -233,8 +258,8 @@ fun ForceFacebookAppSheet(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Selected",
-                                    tint = Color(0xFF2AABEE),
-                                    modifier = Modifier.size(20.dp)
+                                    tint = NeonEmeraldBright,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -245,8 +270,8 @@ fun ForceFacebookAppSheet(
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF141B29),
-                            border = BorderStroke(1.dp, Color(0xFF222E44)),
+                            color = FbSurfaceDark,
+                            border = BorderStroke(1.dp, Color(0xFF23324D)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -266,10 +291,10 @@ fun ForceFacebookAppSheet(
                                 onRunInsideElite(app, joinLinkInput)
                             },
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) Color(0xFF17253D) else Color(0xFF141B29),
+                            color = if (isSelected) Color(0xFF132C4A) else FbSurfaceDark,
                             border = BorderStroke(
-                                1.dp,
-                                if (isSelected) Color(0xFF2AABEE) else Color(0xFF222E44)
+                                1.2.dp,
+                                if (isSelected) NeonEmeraldBright else Color(0xFF283B5E)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -299,7 +324,11 @@ fun ForceFacebookAppSheet(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(FbBlue),
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        colors = listOf(FbBlue, NeonCyanDeep)
+                                                    )
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -317,7 +346,7 @@ fun ForceFacebookAppSheet(
                                                 text = app.label,
                                                 color = Color.White,
                                                 fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -325,13 +354,14 @@ fun ForceFacebookAppSheet(
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFF38BDF8).copy(alpha = 0.2f)
+                                                    color = NeonCyan.copy(alpha = 0.22f),
+                                                    border = BorderStroke(0.8.dp, NeonCyan.copy(alpha = 0.5f))
                                                 ) {
                                                     Text(
                                                         text = "Lite",
-                                                        color = Color(0xFF38BDF8),
+                                                        color = NeonCyan,
                                                         fontSize = 9.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                        fontWeight = FontWeight.ExtraBold,
                                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                     )
                                                 }
@@ -340,13 +370,14 @@ fun ForceFacebookAppSheet(
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFFF59E0B).copy(alpha = 0.2f)
+                                                    color = NeonAmber.copy(alpha = 0.22f),
+                                                    border = BorderStroke(0.8.dp, NeonAmber.copy(alpha = 0.5f))
                                                 ) {
                                                     Text(
                                                         text = "Clone",
-                                                        color = Color(0xFFFBBF24),
+                                                        color = NeonAmber,
                                                         fontSize = 9.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                        fontWeight = FontWeight.ExtraBold,
                                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                     )
                                                 }
@@ -375,16 +406,16 @@ fun ForceFacebookAppSheet(
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(
-                                            1.dp,
-                                            if (isSelected) Color(0xFF10B981) else Color(0xFF2AABEE)
+                                            1.2.dp,
+                                            if (isSelected) NeonEmeraldBright else NeonCyan
                                         ),
                                         modifier = Modifier.height(36.dp)
                                     ) {
                                         Text(
                                             text = if (isSelected) "Active" else "In E lite",
-                                            color = if (isSelected) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                            color = if (isSelected) NeonEmeraldBright else NeonCyan,
                                             fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
 
@@ -397,7 +428,7 @@ fun ForceFacebookAppSheet(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                             contentDescription = "Open ${app.label}",
-                                            tint = Color(0xFFCBD5E1),
+                                            tint = NeonViolet,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -410,32 +441,44 @@ fun ForceFacebookAppSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             val selectedApp = installedApps.find { it.packageName == selectedPackage }
-            Button(
+            Surface(
                 onClick = { onRunInsideElite(selectedApp, joinLinkInput) },
-                colors = ButtonDefaults.buttonColors(containerColor = FbBlue),
                 shape = RoundedCornerShape(14.dp),
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("face_join_run_inside_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = null,
-                    tint = Color(0xFFFACC15),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (selectedApp != null) {
-                        "Run ${selectedApp.label} Inside E lite"
-                    } else {
-                        "Face Join • Run Inside E lite"
-                    },
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(FbBlue, NeonCyanDeep, NeonVioletDeep)
+                            )
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = NeonAmber,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (selectedApp != null) {
+                            "Run ${selectedApp.label} Inside E lite"
+                        } else {
+                            "Face Join • Run Inside E lite"
+                        },
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
         }
     }

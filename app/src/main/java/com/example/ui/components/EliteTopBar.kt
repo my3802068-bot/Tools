@@ -72,15 +72,23 @@ fun EliteTopBar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF0A0F1A),
-        shadowElevation = 6.dp
+        color = Color(0xFF080D1A),
+        shadowElevation = 8.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF0B1224), Color(0xFF080D1A))
+                    )
+                )
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .padding(start = 12.dp, end = 4.dp),
+                    .padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -91,11 +99,11 @@ fun EliteTopBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(35.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(
                                 Brush.linearGradient(
-                                    colors = listOf(Color(0xFF38BDF8), FbBlue)
+                                    colors = listOf(Color(0xFF38BDF8), FbBlue, Color(0xFF8B5CF6))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -176,41 +184,65 @@ fun EliteTopBar(
                 }
 
                 // Top Bar Action Icons: Clear Data, Force App Selector, and 3-Dot Menu
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     IconButton(
                         onClick = onClearAllData,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .testTag("top_clear_data_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = "Clear Data",
-                            tint = Color(0xFFF87171),
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFFB7185).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Clear Data",
+                                tint = Color(0xFFFB7185),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     IconButton(
                         onClick = onOpenForceSheet,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .testTag("top_force_app_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (forcedAppLabel != null) {
+                                        Color(0xFF10B981).copy(alpha = 0.2f)
+                                    } else {
+                                        Color(0xFF38BDF8).copy(alpha = 0.16f)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Apps,
                                 contentDescription = "Force Facebook App",
-                                tint = if (forcedAppLabel != null) Color(0xFF38BDF8) else Color(0xFFE2E8F0),
-                                modifier = Modifier.size(22.dp)
+                                tint = if (forcedAppLabel != null) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                modifier = Modifier.size(20.dp)
                             )
                             if (forcedAppLabel != null) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .size(8.dp)
+                                        .padding(4.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF10B981))
+                                        .background(Color(0xFF34D399))
                                 )
                             }
                         }
@@ -220,23 +252,32 @@ fun EliteTopBar(
                         IconButton(
                             onClick = { menuExpanded = true },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("three_dot_menu_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More Options",
-                                tint = Color.White
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFA78BFA).copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "More Options",
+                                    tint = Color(0xFFC4B5FD),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
-                            containerColor = Color(0xFF111827),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color(0xFF23324D)),
-                            modifier = Modifier.widthIn(min = 265.dp, max = 300.dp)
+                            containerColor = Color(0xFF0F172A),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, Color(0xFF2E4369)),
+                            modifier = Modifier.widthIn(min = 270.dp, max = 305.dp)
                         ) {
                             // 1 · 2 · 3 Cloud (Accounts)
                             Column(
@@ -260,7 +301,11 @@ fun EliteTopBar(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    listOf(1, 2, 3).forEach { count ->
+                                    listOf(
+                                        1 to Color(0xFF38BDF8),
+                                        2 to Color(0xFF3B82F6),
+                                        3 to Color(0xFFA78BFA)
+                                    ).forEach { (count, accent) ->
                                         val selected = accountCount == count
                                         Surface(
                                             onClick = {
@@ -268,10 +313,10 @@ fun EliteTopBar(
                                                 menuExpanded = false
                                             },
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (selected) FbBlue else Color(0xFF1B2538),
+                                            color = if (selected) accent.copy(alpha = 0.25f) else Color(0xFF182236),
                                             border = BorderStroke(
-                                                1.dp,
-                                                if (selected) Color(0xFF38BDF8) else Color(0xFF2B3B58)
+                                                1.2.dp,
+                                                if (selected) accent else Color(0xFF2B3B58)
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -281,7 +326,7 @@ fun EliteTopBar(
                                             Box(contentAlignment = Alignment.Center) {
                                                 Text(
                                                     text = "$count",
-                                                    color = Color.White,
+                                                    color = if (selected) Color.White else Color(0xFFCBD5E1),
                                                     fontSize = 14.sp,
                                                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
                                                 )
@@ -436,8 +481,10 @@ fun EliteTopBar(
 
                             MenuActionRow(
                                 icon = Icons.Default.Refresh,
-                                iconTint = Color(0xFF38BDF8),
+                                iconTint = Color(0xFFC084FC),
                                 title = "Reload Facebook",
+                                badgeText = "SYNC",
+                                badgeColor = Color(0xFFC084FC),
                                 testTag = "menu_reload_button",
                                 onClick = {
                                     menuExpanded = false
@@ -449,7 +496,20 @@ fun EliteTopBar(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF1A2438), thickness = 1.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF38BDF8).copy(alpha = 0.5f),
+                                FbBlue.copy(alpha = 0.65f),
+                                Color(0xFFA855F7).copy(alpha = 0.5f)
+                            )
+                        )
+                    )
+            )
         }
     }
 }
@@ -467,7 +527,7 @@ private fun MenuActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(50.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp)
             .testTag(testTag),
@@ -475,26 +535,35 @@ private fun MenuActionRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(iconTint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         if (!badgeText.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = badgeColor.copy(alpha = 0.18f)
+                shape = RoundedCornerShape(7.dp),
+                color = badgeColor.copy(alpha = 0.2f),
+                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
             ) {
                 Text(
                     text = badgeText,

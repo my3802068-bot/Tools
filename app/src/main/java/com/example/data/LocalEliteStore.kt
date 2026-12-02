@@ -69,9 +69,17 @@ class LocalEliteStore(context: Context) {
             entry.copy(
                 otp = entry.otp.ifBlank { prev.otp },
                 message = entry.message.ifBlank { prev.message },
-                country = entry.country.ifBlank { prev.country },
-                dialCode = entry.dialCode.ifBlank { prev.dialCode },
-                flagEmoji = if (entry.flagEmoji == "🌍" && prev.flagEmoji != "🌍") prev.flagEmoji else entry.flagEmoji,
+                country = CountryFlagHelper.countryNameFor(
+                    entry.country.ifBlank { prev.country },
+                    entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                ),
+                dialCode = entry.dialCode.ifBlank { prev.dialCode }.ifBlank {
+                    CountryFlagHelper.dialCodeFor(entry.country, entry.number.ifBlank { entry.range })
+                },
+                flagEmoji = CountryFlagHelper.flagFor(
+                    entry.country.ifBlank { prev.country },
+                    entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                ),
                 range = entry.range.ifBlank { prev.range },
                 timestampSec = maxOf(entry.timestampSec, prev.timestampSec)
             )
@@ -99,16 +107,23 @@ class LocalEliteStore(context: Context) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val num = obj.optString("number", "").trim()
                 if (num.isEmpty()) continue
+                val rawCountry = obj.optString("country", "")
+                val rawDial = obj.optString("dialCode", "")
+                val rawRange = obj.optString("range", "")
+                val hint = rawDial.ifBlank { num.ifBlank { rawRange } }
+                val resolvedCountry = CountryFlagHelper.countryNameFor(rawCountry, hint)
+                val resolvedDial = rawDial.ifBlank { CountryFlagHelper.dialCodeFor(resolvedCountry, hint) }
+                val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, hint)
                 list.add(
                     NumberHistoryEntry(
                         id = obj.optString("id", num),
                         number = num,
-                        country = obj.optString("country", ""),
-                        dialCode = obj.optString("dialCode", ""),
-                        flagEmoji = obj.optString("flagEmoji", "🌍"),
+                        country = resolvedCountry,
+                        dialCode = resolvedDial,
+                        flagEmoji = resolvedFlag,
                         otp = obj.optString("otp", ""),
                         message = obj.optString("message", ""),
-                        range = obj.optString("range", ""),
+                        range = rawRange,
                         sourceLabel = obj.optString("sourceLabel", "Source 1"),
                         timestampSec = obj.optLong("timestampSec", 0L)
                     )

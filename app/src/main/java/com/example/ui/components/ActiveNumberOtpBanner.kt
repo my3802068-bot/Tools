@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,8 +53,18 @@ fun ActiveNumberOtpBanner(
     AnimatedVisibility(visible = session.isActive) {
         val numberObj = session.currentNumber
         val rangeItem = session.selectedRange
-        val flag = rangeItem?.flagEmoji
-            ?: CountryFlagHelper.flagFor(numberObj?.country, numberObj?.range)
+        val hint = numberObj?.dial?.takeIf { it.isNotBlank() }
+            ?: numberObj?.noPlusNumber?.takeIf { it.isNotBlank() }
+            ?: rangeItem?.prefix?.takeIf { it.isNotBlank() }
+            ?: rangeItem?.range
+        val countryName = CountryFlagHelper.countryNameFor(
+            numberObj?.country ?: rangeItem?.country,
+            hint
+        )
+        val dialCode = numberObj?.dial?.takeIf { it.isNotBlank() }
+            ?: rangeItem?.dial?.takeIf { it.isNotBlank() }
+            ?: CountryFlagHelper.dialCodeFor(countryName, hint)
+        val flag = CountryFlagHelper.flagFor(countryName, hint)
         val hasOtp = session.otpCode.isNotBlank()
         val identity = session.virtualIdentity
 
@@ -61,17 +72,26 @@ fun ActiveNumberOtpBanner(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFF0E1729),
+            shape = RoundedCornerShape(15.dp),
+            color = Color.Transparent,
             border = BorderStroke(
-                1.dp,
-                if (hasOtp) Color(0xFF10B981) else Color(0xFF2AABEE).copy(alpha = 0.6f)
+                1.2.dp,
+                if (hasOtp) Color(0xFF34D399) else Color(0xFF38BDF8).copy(alpha = 0.75f)
             ),
-            shadowElevation = 6.dp
+            shadowElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            colors = if (hasOtp) {
+                                listOf(Color(0xFF092420), Color(0xFF0E2133))
+                            } else {
+                                listOf(Color(0xFF0D172E), Color(0xFF141D38))
+                            }
+                        )
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -91,7 +111,7 @@ fun ActiveNumberOtpBanner(
                             }
                             .padding(end = 6.dp)
                     ) {
-                        Text(text = flag, fontSize = 20.sp)
+                        Text(text = flag, fontSize = 22.sp)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -110,17 +130,17 @@ fun ActiveNumberOtpBanner(
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
                                         contentDescription = "Copy Number",
-                                        tint = Color(0xFF64748B),
+                                        tint = Color(0xFF38BDF8),
                                         modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
                             Text(
-                                text = session.error ?: session.statusText,
+                                text = "$countryName ${if (dialCode.isNotBlank()) "($dialCode) " else ""}• ${session.error ?: session.statusText}",
                                 color = when {
-                                    session.error != null -> Color(0xFFF87171)
+                                    session.error != null -> Color(0xFFFB7185)
                                     hasOtp -> Color(0xFF34D399)
-                                    else -> Color(0xFF94A3B8)
+                                    else -> Color(0xFF7DD3FC)
                                 },
                                 fontSize = 10.5.sp,
                                 maxLines = 1,

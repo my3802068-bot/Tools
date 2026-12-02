@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,13 +58,17 @@ fun EliteBottomControls(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF0A0F1A),
+        color = Color(0xFF080D1A),
         shadowElevation = 8.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0A0F1A))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF0A1122), Color(0xFF080D1A))
+                    )
+                )
         ) {
             Column(
                 modifier = Modifier
@@ -72,7 +76,7 @@ fun EliteBottomControls(
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // Upper Row: Dark Mode (OFF/ON) & Desktop Site (OFF/ON)
+                // Upper Row: Dark Mode (Cyan/Gold) & Desktop Site (Royal Blue/Violet)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -80,14 +84,24 @@ fun EliteBottomControls(
                     Surface(
                         onClick = { onToggleDarkMode(!isDarkMode) },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isDarkMode) Color(0xFF17253D) else Color(0xFF141B29),
+                        color = Color.Transparent,
                         border = BorderStroke(
-                            1.dp,
-                            if (isDarkMode) Color(0xFF2AABEE) else Color(0xFF25324B)
+                            1.1.dp,
+                            if (isDarkMode) Color(0xFF38BDF8) else Color(0xFFFBBF24).copy(alpha = 0.75f)
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = if (isDarkMode) {
+                                        listOf(Color(0xFF102A45), Color(0xFF1A2246))
+                                    } else {
+                                        listOf(Color(0xFF2B2212), Color(0xFF1C1F2F))
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .testTag("toggle_dark_mode_button")
                     ) {
                         Row(
@@ -98,13 +112,13 @@ fun EliteBottomControls(
                             Icon(
                                 imageVector = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
                                 contentDescription = "Dark Mode",
-                                tint = if (isDarkMode) Color(0xFF38BDF8) else Color(0xFFFBBF24),
+                                tint = if (isDarkMode) Color(0xFF38BDF8) else Color(0xFFFACC15),
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isDarkMode) "Dark: ON" else "Dark: OFF",
-                                color = Color.White,
+                                color = if (isDarkMode) Color(0xFFE0F2FE) else Color(0xFFFEF08A),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -116,14 +130,24 @@ fun EliteBottomControls(
                     Surface(
                         onClick = { onToggleDesktopMode(!isDesktopMode) },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isDesktopMode) Color(0xFF17253D) else Color(0xFF141B29),
+                        color = Color.Transparent,
                         border = BorderStroke(
-                            1.dp,
-                            if (isDesktopMode) FbBlue else Color(0xFF25324B)
+                            1.1.dp,
+                            if (isDesktopMode) Color(0xFFA78BFA) else Color(0xFF3B82F6).copy(alpha = 0.65f)
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = if (isDesktopMode) {
+                                        listOf(Color(0xFF281C4D), Color(0xFF1B2B52))
+                                    } else {
+                                        listOf(Color(0xFF121F3B), Color(0xFF151C32))
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .testTag("toggle_desktop_site_button")
                     ) {
                         Row(
@@ -134,13 +158,13 @@ fun EliteBottomControls(
                             Icon(
                                 imageVector = if (isDesktopMode) Icons.Default.DesktopWindows else Icons.Default.Smartphone,
                                 contentDescription = "Desktop Site",
-                                tint = if (isDesktopMode) Color(0xFF60A5FA) else Color(0xFF94A3B8),
+                                tint = if (isDesktopMode) Color(0xFFC4B5FD) else Color(0xFF60A5FA),
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isDesktopMode) "Desktop: ON" else "Desktop: OFF",
-                                color = Color.White,
+                                color = if (isDesktopMode) Color(0xFFEDE9FE) else Color(0xFFDBEAFE),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -150,7 +174,7 @@ fun EliteBottomControls(
                     }
                 }
 
-                // Middle Row: UID Copy, Cookies Copy, and 2x Speed
+                // Middle Row: UID Copy (Electric Blue), Cookies Copy (Emerald Teal), and 2x Speed (Amber Gold)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -158,11 +182,17 @@ fun EliteBottomControls(
                     Surface(
                         onClick = onCopyUid,
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF152238),
-                        border = BorderStroke(1.dp, FbBlue.copy(alpha = 0.7f)),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.1.dp, Color(0xFF3B82F6)),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(46.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color(0xFF15294D), Color(0xFF1D3B6E))
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .testTag("uid_copy_button")
                     ) {
                         Row(
@@ -179,7 +209,7 @@ fun EliteBottomControls(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (totalPanes > 1) "UID #$activePaneNumber" else "UID Copy",
-                                color = Color.White,
+                                color = Color(0xFFEFF6FF),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -191,11 +221,17 @@ fun EliteBottomControls(
                     Surface(
                         onClick = onCopyCookies,
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF122629),
-                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.75f)),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.1.dp, Color(0xFF10B981)),
                         modifier = Modifier
                             .weight(1.1f)
-                            .height(48.dp)
+                            .height(46.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color(0xFF0E2C27), Color(0xFF113F37))
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .testTag("cookies_copy_button")
                     ) {
                         Row(
@@ -212,7 +248,7 @@ fun EliteBottomControls(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (totalPanes > 1) "Cookies #$activePaneNumber" else "Cookies",
-                                color = Color.White,
+                                color = Color(0xFFECFDF5),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -224,14 +260,24 @@ fun EliteBottomControls(
                     Surface(
                         onClick = { onToggleTwoXSpeed(!isTwoXSpeed) },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isTwoXSpeed) Color(0xFF2B210B) else Color(0xFF141B29),
+                        color = Color.Transparent,
                         border = BorderStroke(
-                            1.dp,
-                            if (isTwoXSpeed) Color(0xFFFACC15) else Color(0xFF25324B)
+                            1.1.dp,
+                            if (isTwoXSpeed) Color(0xFFFACC15) else Color(0xFFF59E0B).copy(alpha = 0.55f)
                         ),
                         modifier = Modifier
                             .weight(0.9f)
-                            .height(48.dp)
+                            .height(46.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = if (isTwoXSpeed) {
+                                        listOf(Color(0xFF523809), Color(0xFF78510B))
+                                    } else {
+                                        listOf(Color(0xFF1F1C18), Color(0xFF282015))
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .testTag("speed_2x_button")
                     ) {
                         Row(
@@ -242,13 +288,13 @@ fun EliteBottomControls(
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = "2x Speed",
-                                tint = if (isTwoXSpeed) Color(0xFFFACC15) else Color(0xFF94A3B8),
+                                tint = if (isTwoXSpeed) Color(0xFFFDE047) else Color(0xFFFBBF24),
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = if (isTwoXSpeed) "2× ON" else "2×",
-                                color = if (isTwoXSpeed) Color(0xFFFDE047) else Color(0xFFE2E8F0),
+                                color = if (isTwoXSpeed) Color(0xFFFEF08A) else Color(0xFFFDE68A),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1
@@ -257,7 +303,7 @@ fun EliteBottomControls(
                     }
                 }
 
-                // Auto Create Row: Custom Pass & Virtual Name Pill + 1-Tap Auto Create Button
+                // Auto Create Row: Pass & Virtual Name Pill (Gold/Cyan) + Auto Create ON/OFF Toggle (Emerald/Indigo)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -265,11 +311,17 @@ fun EliteBottomControls(
                     Surface(
                         onClick = onOpenAutoSetup,
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF121A2C),
-                        border = BorderStroke(1.dp, Color(0xFF273957)),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.1.dp, Color(0xFFF59E0B).copy(alpha = 0.7f)),
                         modifier = Modifier
-                            .weight(1.2f)
+                            .weight(1.18f)
                             .height(48.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color(0xFF1A1D33), Color(0xFF261E34))
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .testTag("open_auto_setup_pill")
                     ) {
                         Row(
@@ -286,7 +338,7 @@ fun EliteBottomControls(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (customPasswordPreview.isNotBlank()) "Pass: •••••• (Hidden)" else "Pass: Set Password",
-                                    color = Color.White,
+                                    color = Color(0xFFFEF9C3),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -296,7 +348,7 @@ fun EliteBottomControls(
                                     text = if (autoVirtualNameEnabled) "Auto Virtual Name: ON" else "Manual Virtual Name",
                                     color = Color(0xFF38BDF8),
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -307,25 +359,23 @@ fun EliteBottomControls(
                     Surface(
                         onClick = onOneTapAutoCreate,
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isAutoCreateActive) Color.Transparent else Color(0xFF141B29),
+                        color = Color.Transparent,
                         border = BorderStroke(
-                            1.dp,
-                            if (isAutoCreateActive) Color(0xFF10B981) else Color(0xFF334766)
+                            1.2.dp,
+                            if (isAutoCreateActive) Color(0xFF34D399) else Color(0xFF38BDF8)
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .then(
-                                if (isAutoCreateActive) {
-                                    Modifier.background(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(Color(0xFF047857), Color(0xFF10B981))
-                                        ),
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                } else {
-                                    Modifier
-                                }
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = if (isAutoCreateActive) {
+                                        listOf(Color(0xFF047857), Color(0xFF10B981))
+                                    } else {
+                                        listOf(Color(0xFF162748), FbBlue.copy(alpha = 0.85f))
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp)
                             )
                             .testTag("one_tap_auto_create_button")
                     ) {
@@ -337,13 +387,13 @@ fun EliteBottomControls(
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = "Toggle Auto Create ON or OFF",
-                                tint = if (isAutoCreateActive) Color(0xFFFACC15) else Color(0xFF94A3B8),
+                                tint = if (isAutoCreateActive) Color(0xFFFDE047) else Color(0xFF7DD3FC),
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isAutoCreateActive) "Auto Create: ON" else "Auto Create: OFF",
-                                color = if (isAutoCreateActive) Color.White else Color(0xFFCBD5E1),
+                                color = Color.White,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
@@ -354,7 +404,20 @@ fun EliteBottomControls(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF1A2438), thickness = 1.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF10B981).copy(alpha = 0.35f),
+                                Color(0xFF38BDF8).copy(alpha = 0.45f),
+                                Color(0xFFF59E0B).copy(alpha = 0.35f)
+                            )
+                        )
+                    )
+            )
         }
     }
 }

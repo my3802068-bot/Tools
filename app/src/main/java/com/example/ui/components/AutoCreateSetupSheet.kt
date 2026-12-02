@@ -56,9 +56,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CountryFlagHelper
 import com.example.data.FacebookRangeItem
 import com.example.data.VirtualIdentity
+import com.example.ui.theme.FbBackgroundDark
 import com.example.ui.theme.FbBlue
+import com.example.ui.theme.FbSurfaceDark
+import com.example.ui.theme.NeonAmber
+import com.example.ui.theme.NeonCoral
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonCyanDeep
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.NeonEmeraldBright
+import com.example.ui.theme.NeonOrange
+import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.NeonVioletDeep
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,7 +96,7 @@ fun AutoCreateSetupSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0E1523),
+        containerColor = FbBackgroundDark,
         contentColor = Color.White
     ) {
         Column(
@@ -99,11 +111,11 @@ fun AutoCreateSetupSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(Color(0xFF38BDF8), FbBlue)
+                                colors = listOf(NeonVioletDeep, NeonCyanDeep)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -111,7 +123,7 @@ fun AutoCreateSetupSheet(
                     Icon(
                         imageVector = Icons.Default.Bolt,
                         contentDescription = "Auto Create Setup",
-                        tint = Color(0xFFFACC15),
+                        tint = NeonAmber,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -125,17 +137,18 @@ fun AutoCreateSetupSheet(
                     )
                     Text(
                         text = "Set your Custom Password & Auto Virtual Name",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp
+                        color = NeonCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            // 1. Custom Password Card
+            // 1. Custom Password Card (Amber / Gold Jewel Border)
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF131C2E),
-                border = BorderStroke(1.dp, Color(0xFF23324D)),
+                color = FbSurfaceDark,
+                border = BorderStroke(1.2.dp, NeonAmber.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -148,35 +161,51 @@ fun AutoCreateSetupSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Key,
-                                contentDescription = null,
-                                tint = Color(0xFFFACC15),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NeonAmber.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = NeonAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Custom Account Password",
                                 color = Color.White,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                         if (passwordDraft.trim().length >= 6) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = Color(0xFF34D399),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Ready",
-                                    color = Color(0xFF34D399),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = NeonEmerald.copy(alpha = 0.2f)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = NeonEmeraldBright,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Ready",
+                                        color = NeonEmeraldBright,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -194,17 +223,17 @@ fun AutoCreateSetupSheet(
                                 Icon(
                                     imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                     contentDescription = if (showPassword) "Hide password" else "Show password",
-                                    tint = Color(0xFF94A3B8)
+                                    tint = NeonCyan
                                 )
                             }
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF38BDF8),
-                            unfocusedBorderColor = Color(0xFF283A5A),
+                            focusedBorderColor = NeonAmber,
+                            unfocusedBorderColor = Color(0xFF2C3F61),
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
-                            focusedContainerColor = Color(0xFF0C1220),
-                            unfocusedContainerColor = Color(0xFF0C1220)
+                            focusedContainerColor = Color(0xFF0A101E),
+                            unfocusedContainerColor = Color(0xFF0A101E)
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -226,7 +255,7 @@ fun AutoCreateSetupSheet(
                                 passwordDraft = generated
                                 onSavePassword(generated)
                             },
-                            border = BorderStroke(1.dp, Color(0xFF2B3B58)),
+                            border = BorderStroke(1.2.dp, NeonViolet.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -236,17 +265,17 @@ fun AutoCreateSetupSheet(
                             Icon(
                                 imageVector = Icons.Default.Casino,
                                 contentDescription = null,
-                                tint = Color(0xFF38BDF8),
+                                tint = NeonViolet,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Random", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                            Text("Random", color = NeonViolet, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
 
                         Button(
                             onClick = { onSavePassword(passwordDraft) },
                             enabled = passwordDraft.trim().length >= 6,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -257,18 +286,18 @@ fun AutoCreateSetupSheet(
                                 text = "Save Pass",
                                 color = Color.White,
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
                 }
             }
 
-            // 2. Auto Virtual Name Card
+            // 2. Auto Virtual Name Card (Cyan Jewel Border)
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF131C2E),
-                border = BorderStroke(1.dp, Color(0xFF23324D)),
+                color = FbSurfaceDark,
+                border = BorderStroke(1.2.dp, NeonCyan.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -281,19 +310,27 @@ fun AutoCreateSetupSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NeonCyan.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
                                     text = "Auto Virtual Name",
                                     color = Color.White,
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
                                     text = if (autoVirtualNameEnabled) "Auto-generates fresh identity every account" else "Using manual virtual name below",
@@ -308,7 +345,9 @@ fun AutoCreateSetupSheet(
                             onCheckedChange = onToggleAutoVirtualName,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF10B981)
+                                checkedTrackColor = NeonEmerald,
+                                uncheckedThumbColor = Color(0xFFCBD5E1),
+                                uncheckedTrackColor = Color(0xFF283A5A)
                             ),
                             modifier = Modifier.testTag("auto_virtual_name_switch")
                         )
@@ -317,8 +356,8 @@ fun AutoCreateSetupSheet(
                     if (autoVirtualNameEnabled) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF0C1220),
-                            border = BorderStroke(1.dp, Color(0xFF253552)),
+                            color = Color(0xFF0A101E),
+                            border = BorderStroke(1.dp, NeonViolet.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -337,8 +376,9 @@ fun AutoCreateSetupSheet(
                                     )
                                     Text(
                                         text = "${virtualIdentity.gender} • DOB: ${virtualIdentity.birthDay}/${virtualIdentity.birthMonth}/${virtualIdentity.birthYear}",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 11.sp
+                                        color = NeonCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                                 IconButton(
@@ -350,7 +390,7 @@ fun AutoCreateSetupSheet(
                                     Icon(
                                         imageVector = Icons.Default.Casino,
                                         contentDescription = "New Virtual Name",
-                                        tint = Color(0xFF38BDF8)
+                                        tint = NeonAmber
                                     )
                                 }
                             }
@@ -369,12 +409,12 @@ fun AutoCreateSetupSheet(
                                 label = { Text("First Name", fontSize = 11.sp) },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF38BDF8),
+                                    focusedBorderColor = NeonCyan,
                                     unfocusedBorderColor = Color(0xFF283A5A),
                                     focusedTextColor = Color.White,
                                     unfocusedTextColor = Color.White,
-                                    focusedContainerColor = Color(0xFF0C1220),
-                                    unfocusedContainerColor = Color(0xFF0C1220)
+                                    focusedContainerColor = Color(0xFF0A101E),
+                                    unfocusedContainerColor = Color(0xFF0A101E)
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -388,12 +428,12 @@ fun AutoCreateSetupSheet(
                                 label = { Text("Last Name", fontSize = 11.sp) },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF38BDF8),
+                                    focusedBorderColor = NeonCyan,
                                     unfocusedBorderColor = Color(0xFF283A5A),
                                     focusedTextColor = Color.White,
                                     unfocusedTextColor = Color.White,
-                                    focusedContainerColor = Color(0xFF0C1220),
-                                    unfocusedContainerColor = Color(0xFF0C1220)
+                                    focusedContainerColor = Color(0xFF0A101E),
+                                    unfocusedContainerColor = Color(0xFF0A101E)
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
@@ -403,12 +443,20 @@ fun AutoCreateSetupSheet(
                 }
             }
 
-            // 3. Country Range Selection Preview
+            // 3. Country Range Selection Preview (Coral Orange Jewel Border)
+            val resolvedTitle = selectedRange?.let { item ->
+                val seed = item.dial.ifBlank { item.prefix }
+                val country = CountryFlagHelper.countryNameFor(item.country, seed)
+                val dial = CountryFlagHelper.dialCodeFor(country, seed)
+                val flag = CountryFlagHelper.flagFor(country, dial.ifBlank { seed })
+                if (dial.isNotBlank()) "$flag $country ($dial)" else "$flag $country"
+            } ?: "🔥 Auto-Pick Top Hot Range"
+
             Surface(
                 onClick = onOpenRangePicker,
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF131C2E),
-                border = BorderStroke(1.dp, Color(0xFF23324D)),
+                color = FbSurfaceDark,
+                border = BorderStroke(1.2.dp, NeonCoral.copy(alpha = 0.6f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("setup_pick_range_button")
@@ -421,39 +469,54 @@ fun AutoCreateSetupSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = null,
-                            tint = Color(0xFFFB923C),
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(NeonCoral.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = null,
+                                tint = NeonOrange,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = selectedRange?.let { "${it.flagEmoji} ${it.country}" } ?: "Auto-Pick Top 🔥 Hot Range",
+                                text = resolvedTitle,
                                 color = Color.White,
                                 fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                             Text(
                                 text = selectedRange?.range ?: "Tap to choose specific country range",
-                                color = Color(0xFF38BDF8),
+                                color = NeonAmber,
                                 fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                    Text(
-                        text = "Change",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = NeonCyan.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = "Change",
+                            color = NeonCyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
-            // Start Auto Create CTA
-            Button(
+            // Start Auto Create Gradient CTA
+            Surface(
                 onClick = {
                     onSavePassword(passwordDraft)
                     if (!autoVirtualNameEnabled) {
@@ -461,26 +524,38 @@ fun AutoCreateSetupSheet(
                     }
                     onStartAutoCreate()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = FbBlue),
                 shape = RoundedCornerShape(14.dp),
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag("setup_start_auto_create_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = null,
-                    tint = Color(0xFFFACC15),
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Start Auto Create Now",
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(FbBlue, NeonCyanDeep, NeonEmerald)
+                            )
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = NeonAmber,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Start Auto Create Now",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
         }
     }

@@ -17,7 +17,10 @@ private val DarkColorScheme =
     onPrimary = Color.White,
     primaryContainer = FbBlueDark,
     onPrimaryContainer = Color.White,
-    secondary = WinAccentCyan,
+    secondary = NeonCyan,
+    onSecondary = Color(0xFF041224),
+    tertiary = NeonEmerald,
+    onTertiary = Color.White,
     background = FbBackgroundDark,
     surface = FbSurfaceDark,
     onBackground = FbTextPrimaryDark,
@@ -32,7 +35,8 @@ private val LightColorScheme =
     onPrimary = Color.White,
     primaryContainer = FbBlueContainer,
     onPrimaryContainer = FbBlueDark,
-    secondary = WinHeaderBlue,
+    secondary = NeonCyanDeep,
+    tertiary = NeonEmerald,
     background = FbBackgroundLight,
     surface = FbSurfaceLight,
     onBackground = FbTextPrimaryLight,
@@ -44,7 +48,7 @@ private val LightColorScheme =
 @Composable
 fun MyApplicationTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
-  dynamicColor: Boolean = false, // Keep signature FB blue styling by default
+  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val colorScheme =

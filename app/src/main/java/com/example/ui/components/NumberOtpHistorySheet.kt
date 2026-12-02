@@ -221,7 +221,13 @@ fun NumberOtpHistorySheet(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable { onCopyNumber(entry.number) }
                                     ) {
-                                        Text(text = entry.flagEmoji, fontSize = 20.sp)
+                                        val hint = entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                                        val displayCountry = com.example.data.CountryFlagHelper.countryNameFor(entry.country, hint)
+                                        val displayDial = entry.dialCode.ifBlank {
+                                            com.example.data.CountryFlagHelper.dialCodeFor(displayCountry, hint)
+                                        }
+                                        val displayFlag = com.example.data.CountryFlagHelper.flagFor(displayCountry, hint)
+                                        Text(text = displayFlag, fontSize = 22.sp)
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -238,32 +244,39 @@ fun NumberOtpHistorySheet(
                                                 Icon(
                                                     imageVector = Icons.Default.ContentCopy,
                                                     contentDescription = "Copy Number",
-                                                    tint = Color(0xFF64748B),
+                                                    tint = Color(0xFF38BDF8),
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = entry.country.ifBlank { "International" },
-                                                    color = Color(0xFFCBD5E1),
+                                                    text = displayCountry,
+                                                    color = Color(0xFFE2E8F0),
                                                     fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (entry.dialCode.isNotBlank()) {
+                                                if (displayDial.isNotBlank()) {
                                                     Spacer(modifier = Modifier.width(5.dp))
-                                                    Text(
-                                                        text = entry.dialCode,
-                                                        color = Color(0xFF38BDF8),
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontFamily = FontFamily.Monospace
-                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(5.dp),
+                                                        color = Color(0xFF38BDF8).copy(alpha = 0.18f)
+                                                    ) {
+                                                        Text(
+                                                            text = displayDial,
+                                                            color = Color(0xFF38BDF8),
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        )
+                                                    }
                                                 }
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
                                                     text = "• ${formatHistoryTime(entry.timestampSec)}",
-                                                    color = Color(0xFF64748B),
+                                                    color = Color(0xFFA78BFA),
                                                     fontSize = 10.sp
                                                 )
                                             }

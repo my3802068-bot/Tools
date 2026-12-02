@@ -255,13 +255,14 @@ class ArzenSmsApi {
                 val range = item.optString("range", "").trim()
                 if (range.isEmpty()) continue
                 val prefix = item.optString("prefix", range.replace("X", "", ignoreCase = true))
-                val rawCountry = item.optString("country", consoleRangeCountry[range] ?: "")
-                val country = CountryFlagHelper.countryNameFor(rawCountry, prefix)
                 val rawDial = item.optString("dial", "").trim()
+                val rawCountry = item.optString("country", consoleRangeCountry[range] ?: "")
+                val hint = prefix.ifBlank { rawDial }.ifBlank { range }
+                val country = CountryFlagHelper.countryNameFor(rawCountry, hint)
                 val dial = if (rawDial.isNotBlank()) {
                     if (rawDial.startsWith("+")) rawDial else "+$rawDial"
                 } else {
-                    CountryFlagHelper.dialCodeFor(country, prefix)
+                    CountryFlagHelper.dialCodeFor(country, hint)
                 }
                 val count = maxOf(item.optInt("count", 0), consoleRangeCounts[range] ?: 0)
                 val lastAt = maxOf(item.optLong("last_at", 0L), consoleRangeLastAt[range] ?: 0L)
@@ -276,7 +277,7 @@ class ArzenSmsApi {
                     lastAt = lastAt,
                     bulk = bulk,
                     isHot = isHot,
-                    flagEmoji = CountryFlagHelper.flagFor(country, dial.ifBlank { prefix })
+                    flagEmoji = CountryFlagHelper.flagFor(country, dial.ifBlank { hint })
                 )
             }
         }
@@ -378,7 +379,11 @@ class ArzenSmsApi {
         val res = executeCall("POST", "/numbers", body)
         val obj = res.getOrNull() as? JSONObject
             ?: return Result.failure(res.exceptionOrNull() ?: Exception("Unable to allocate number"))
-        return Result.success(parseNumber(obj))
+        val parsed = parseNumber(obj)
+        if (parsed.noPlusNumber.isBlank()) {
+            return Result.failure(Exception("No free number returned for range $range"))
+        }
+        return Result.success(parsed)
     }
 
     suspend fun pollNumberOtp(numberId: Long, waitSeconds: Int = 25): Result<ArzenNumberData> {
@@ -412,40 +417,62 @@ class ArzenSmsApi {
     }
 
     private fun parseNumber(obj: JSONObject): ArzenNumberData {
-        val rawNumber = obj.optString("number", "")
-        val fullNumber = obj.optString("full_number", "").ifBlank {
-            if (rawNumber.startsWith("+")) rawNumber else "+$rawNumber"
-        }
-        val noPlus = obj.optString("no_plus_number", "").ifBlank {
-            fullNumber.removePrefix("+")
-        }
-        val national = obj.optString("national_number", "").ifBlank { noPlus }
-        val messagesArr = obj.optJSONArray("messages")
-        val latestMsgObj = if (messagesArr != null && messagesArr.length() > 0) {
-            messagesArr.optJSONObject(messagesArr.length() - 1)
+        val rawNumber = obj.optString("number", "").trim()
+        val rawFull = obj.optString("full_number", "").trim()
+        val rawNoPlus = obj.optString("no_plus_number", "").trim()
+        val cleanDigits = rawNoPlus.filter { it.isDigit() }
+            .ifBlank { rawFull.filter { it.isDigit() } }
+            .ifBlank { rawNumber.filter { it.isDigit() } }
+        val fullNumber = if (cleanDigits.isNotBlank()) "+$cleanDigits" else ""
+        val national = obj.optString("national_number", "").filter { it.isDigit() }.ifBlank { cleanDigits }
+        val rangeStr = obj.optString("range", "")
+        val rawDial = obj.optString("dial", "").trim()
+        val hint = rawDial.ifBlank { cleanDigits.ifBlank { rangeStr } }
+        val resolvedCountry = CountryFlagHelper.countryNameFor(obj.optString("country", ""), hint)
+        val resolvedDial = if (rawDial.isNotBlank()) {
+            if (rawDial.startsWith("+")) rawDial else "+$rawDial"
         } else {
-            null
+            CountryFlagHelper.dialCodeFor(resolvedCountry, hint)
         }
-        val parsedOtp = obj.optString("otp", "").trim().ifBlank {
-            latestMsgObj?.optString("otp", "")?.trim().orEmpty()
+
+        val messagesArr = obj.optJSONArray("messages")
+        var msgOtp = ""
+        var msgText = ""
+        if (messagesArr != null) {
+            for (i in messagesArr.length() - 1 downTo 0) {
+                val m = messagesArr.optJSONObject(i) ?: continue
+                val candidateOtp = m.optString("otp", "").trim()
+                val candidateMsg = m.optString("message", "").trim()
+                if (msgText.isBlank() && candidateMsg.isNotBlank()) msgText = candidateMsg
+                if (msgOtp.isBlank() && candidateOtp.isNotBlank()) {
+                    msgOtp = candidateOtp
+                    if (candidateMsg.isNotBlank()) msgText = candidateMsg
+                    break
+                }
+            }
         }
-        val parsedMessage = obj.optString("message", "").trim().ifBlank {
-            latestMsgObj?.optString("message", "")?.trim().orEmpty()
-        }
+        val parsedMessage = obj.optString("message", "").trim().ifBlank { msgText }
+        val parsedOtp = obj.optString("otp", "").trim()
+            .ifBlank { msgOtp }
+            .ifBlank {
+                if (parsedMessage.isNotBlank()) {
+                    Regex("""\b(\d{4,8})\b""").find(parsedMessage)?.groupValues?.getOrNull(1).orEmpty()
+                } else ""
+            }
         return ArzenNumberData(
             id = obj.optLong("id", 0L),
-            number = rawNumber,
+            number = rawNumber.ifBlank { fullNumber },
             fullNumber = fullNumber,
             nationalNumber = national,
-            noPlusNumber = noPlus,
-            dial = obj.optString("dial", ""),
-            country = obj.optString("country", "Unknown"),
+            noPlusNumber = cleanDigits,
+            dial = resolvedDial,
+            country = resolvedCountry,
             operator = obj.optString("operator", ""),
             service = obj.optString("service", "Facebook"),
             status = obj.optString("status", "pending").lowercase(),
             otp = parsedOtp,
             message = parsedMessage,
-            range = obj.optString("range", ""),
+            range = rangeStr,
             createdAt = obj.optLong("created_at", 0L),
             expiresAt = obj.optLong("expires_at", 0L)
         )

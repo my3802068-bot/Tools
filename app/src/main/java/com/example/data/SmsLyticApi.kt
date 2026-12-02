@@ -64,7 +64,10 @@ class SmsLyticApi {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful || raw.isBlank()) {
-                    return@withContext Result.failure(Exception("Source 2 HTTP error (${response.code})"))
+                    val serverMsg = runCatching { JSONObject(raw).optString("message") }.getOrNull().orEmpty()
+                    return@withContext Result.failure(
+                        Exception(serverMsg.ifBlank { "Source 2 HTTP error (${response.code})" })
+                    )
                 }
                 val json = JSONObject(raw)
                 return@withContext Result.success(json)
@@ -86,7 +89,10 @@ class SmsLyticApi {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful || raw.isBlank()) {
-                    return@withContext Result.failure(Exception("Source 2 HTTP error (${response.code})"))
+                    val serverMsg = runCatching { JSONObject(raw).optString("message") }.getOrNull().orEmpty()
+                    return@withContext Result.failure(
+                        Exception(serverMsg.ifBlank { "Source 2 HTTP error (${response.code})" })
+                    )
                 }
                 val json = JSONObject(raw)
                 return@withContext Result.success(json)
@@ -291,20 +297,32 @@ class SmsLyticApi {
         val res = executePost("/getnum", body)
         res.onFailure { return@withContext Result.failure(it) }
         val root = res.getOrNull() ?: return@withContext Result.failure(Exception("Invalid response"))
-        val data = root.optJSONObject("data") ?: JSONObject()
+        val data = root.optJSONObject("data") ?: run {
+            val msg = root.optString("message", "No free number available on Source 2")
+            return@withContext Result.failure(Exception(msg))
+        }
 
-        val fullNum = data.optString("full_number", data.optString("number", "")).removePrefix("+")
-        val rawNum = data.optString("number", "+$fullNum")
-        val country = CountryFlagHelper.countryNameFor(data.optString("country", ""), fullNum.ifBlank { range })
-        val dialCode = CountryFlagHelper.dialCodeFor(country, fullNum.ifBlank { range })
+        val rawCandidate = data.optString("full_number", "")
+            .ifBlank { data.optString("copy", "") }
+            .ifBlank { data.optString("number", "") }
+        val noPlusDigits = rawCandidate.filter { it.isDigit() }
+        if (noPlusDigits.length < 7) {
+            val msg = root.optString("message", "No free number available for $range")
+            return@withContext Result.failure(Exception(msg))
+        }
+        val fullWithPlus = "+$noPlusDigits"
+        val rawIso = data.optString("iso", "").trim()
+        val rawCountry = data.optString("country", "").ifBlank { rawIso }
+        val country = CountryFlagHelper.countryNameFor(rawCountry, noPlusDigits.ifBlank { range })
+        val dialCode = CountryFlagHelper.dialCodeFor(country, noPlusDigits.ifBlank { range })
         val operator = data.optString("operator", "Facebook")
 
         Result.success(
             SmsLyticNumberData(
                 id = System.currentTimeMillis(),
-                number = rawNum,
-                fullNumber = if (rawNum.startsWith("+")) rawNum else "+$rawNum",
-                noPlusNumber = fullNum,
+                number = fullWithPlus,
+                fullNumber = fullWithPlus,
+                noPlusNumber = noPlusDigits,
                 country = country,
                 dialCode = dialCode,
                 operator = operator,
@@ -318,29 +336,40 @@ class SmsLyticApi {
     }
 
     suspend fun pollNumberOtp(numberWithoutPlus: String, waitSeconds: Int = 25): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
+        val cleanTarget = numberWithoutPlus.filter { it.isDigit() }
+        if (cleanTarget.isBlank()) {
+            return@withContext Result.failure(Exception("Invalid target number"))
+        }
         val startMs = System.currentTimeMillis()
         val timeoutMs = (waitSeconds * 1000L).coerceAtLeast(5000L)
 
         while (true) {
-            val res = executeGet("/numsuccess/info?number=$numberWithoutPlus")
+            val res = executeGet("/numsuccess/info?number=$cleanTarget")
             res.onSuccess { root ->
                 val data = root.optJSONObject("data") ?: JSONObject()
                 val otps = data.optJSONArray("otps")
                 if (otps != null && otps.length() > 0) {
-                    val latest = otps.optJSONObject(otps.length() - 1)
-                    if (latest != null) {
-                        val msg = latest.optString("otp", latest.optString("message", ""))
+                    for (i in otps.length() - 1 downTo 0) {
+                        val item = otps.optJSONObject(i) ?: continue
+                        val itemDigits = item.optString("number", "").filter { it.isDigit() }
+                        val matchesNumber = itemDigits.isBlank() ||
+                            itemDigits == cleanTarget ||
+                            (itemDigits.length >= 7 && cleanTarget.length >= 7 &&
+                                (itemDigits.endsWith(cleanTarget) || cleanTarget.endsWith(itemDigits)))
+                        if (!matchesNumber) continue
+                        val msg = item.optString("otp", item.optString("message", "")).trim()
                         val code = extractOtpCode(msg)
-                        val country = CountryFlagHelper.countryNameFor(latest.optString("country", ""), numberWithoutPlus)
+                        if (msg.isBlank() && code.isBlank()) continue
+                        val country = CountryFlagHelper.countryNameFor(item.optString("country", ""), cleanTarget)
                         return@withContext Result.success(
                             SmsLyticNumberData(
                                 id = System.currentTimeMillis(),
-                                number = "+$numberWithoutPlus",
-                                fullNumber = "+$numberWithoutPlus",
-                                noPlusNumber = numberWithoutPlus,
+                                number = "+$cleanTarget",
+                                fullNumber = "+$cleanTarget",
+                                noPlusNumber = cleanTarget,
                                 country = country,
-                                dialCode = CountryFlagHelper.dialCodeFor(country, numberWithoutPlus),
-                                operator = latest.optString("operator", "Facebook"),
+                                dialCode = CountryFlagHelper.dialCodeFor(country, cleanTarget),
+                                operator = item.optString("operator", "Facebook"),
                                 status = "success",
                                 otp = code,
                                 message = msg,
@@ -355,18 +384,18 @@ class SmsLyticApi {
             if (System.currentTimeMillis() - startMs >= timeoutMs) {
                 break
             }
-            delay(3000L)
+            delay(3500L)
         }
 
-        val fallbackCountry = CountryFlagHelper.countryNameFor("", numberWithoutPlus)
+        val fallbackCountry = CountryFlagHelper.countryNameFor("", cleanTarget)
         Result.success(
             SmsLyticNumberData(
                 id = System.currentTimeMillis(),
-                number = "+$numberWithoutPlus",
-                fullNumber = "+$numberWithoutPlus",
-                noPlusNumber = numberWithoutPlus,
+                number = "+$cleanTarget",
+                fullNumber = "+$cleanTarget",
+                noPlusNumber = cleanTarget,
                 country = fallbackCountry,
-                dialCode = CountryFlagHelper.dialCodeFor(fallbackCountry, numberWithoutPlus),
+                dialCode = CountryFlagHelper.dialCodeFor(fallbackCountry, cleanTarget),
                 operator = "Facebook",
                 status = "pending",
                 otp = "",

@@ -527,9 +527,11 @@ class MultiAccountManager(
         gender: String,
         runAutomation: Boolean = true
     ) {
+        val cleanDigits = noPlusNumber.ifBlank { fullNumber }.filter { it.isDigit() }
+        val cleanFull = if (cleanDigits.isNotBlank()) "+$cleanDigits" else fullNumber.trim()
         isAutoCreateRunning = runAutomation
-        activeTargetFullNumber = fullNumber
-        activeTargetNoPlusNumber = noPlusNumber
+        activeTargetFullNumber = cleanFull
+        activeTargetNoPlusNumber = cleanDigits
         activeTargetFirstName = firstName
         activeTargetLastName = lastName
         activeTargetPassword = password
@@ -659,8 +661,11 @@ class MultiAccountManager(
 
     private fun pushAutoFillTargetsToView(webView: WebView, forceFill: Boolean = false) {
         val activeFlag = if (isAutoCreateRunning) "true" else "false"
+        val cleanDigits = activeTargetNoPlusNumber.orEmpty().filter { it.isDigit() }
+        val dialRaw = com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits)
         val full = JSONObject.quote(activeTargetFullNumber.orEmpty())
-        val noPlus = JSONObject.quote(activeTargetNoPlusNumber.orEmpty())
+        val noPlus = JSONObject.quote(cleanDigits)
+        val dial = JSONObject.quote(dialRaw)
         val firstName = JSONObject.quote(activeTargetFirstName.orEmpty())
         val lastName = JSONObject.quote(activeTargetLastName.orEmpty())
         val password = JSONObject.quote(activeTargetPassword.orEmpty())
@@ -672,6 +677,7 @@ class MultiAccountManager(
                 window.__eliteAutoCreateActive = $activeFlag;
                 window.__eliteTargetNumber = $full;
                 window.__eliteTargetNoPlus = $noPlus;
+                window.__eliteTargetDial = $dial;
                 window.__eliteTargetFirstName = $firstName;
                 window.__eliteTargetLastName = $lastName;
                 window.__eliteTargetPassword = $password;
@@ -1683,9 +1689,31 @@ class MultiAccountManager(
                                     }
                                 }
                             } else {
-                                if (forceFill || !phoneInput.value || phoneInput.dataset.eliteFilled !== phone) {
-                                    setNativeInput(phoneInput, phone);
-                                    phoneInput.dataset.eliteFilled = phone;
+                                var dialStr = (window.__eliteTargetDial || '').replace(/\D/g, '');
+                                var noPlusStr = (window.__eliteTargetNoPlus || phone).replace(/\D/g, '');
+                                var valueToType = phone;
+                                var countrySel = findVisibleInput([
+                                    'select[name*="country" i]',
+                                    'select[aria-label*="country" i]',
+                                    'select[id*="country" i]'
+                                ]);
+                                if (countrySel && dialStr) {
+                                    var cOpts = countrySel.options || [];
+                                    for (var ci = 0; ci < cOpts.length; ci++) {
+                                        var optTxt = (cOpts[ci].text || '') + ' ' + (cOpts[ci].value || '');
+                                        if (optTxt.indexOf('+' + dialStr) !== -1 || cOpts[ci].value === dialStr) {
+                                            countrySel.selectedIndex = ci;
+                                            countrySel.dispatchEvent(new Event('change', { bubbles: true }));
+                                            if (noPlusStr.indexOf(dialStr) === 0 && noPlusStr.length > dialStr.length + 5) {
+                                                valueToType = noPlusStr.slice(dialStr.length);
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (forceFill || !phoneInput.value || phoneInput.dataset.eliteFilled !== valueToType) {
+                                    setNativeInput(phoneInput, valueToType);
+                                    phoneInput.dataset.eliteFilled = valueToType;
                                 }
                                 var phoneDigitsLen = (phoneInput.value || '').replace(/\D/g, '').length;
                                 if (!passInput && !firstInput && phoneDigitsLen >= 7 && canRunStep('step_phone')) {
@@ -1696,12 +1724,15 @@ class MultiAccountManager(
                         }
 
                         // 5. Custom Password Step
+                        var allVisibleFilled = (!firstInput || !!firstInput.value) &&
+                            (!lastInput || !!lastInput.value) &&
+                            (!phoneInput || ((phoneInput.value || '').replace(/\D/g, '').length >= 7));
                         if (password && passInput) {
                             if (forceFill || !passInput.value || passInput.dataset.elitePassFilled !== password) {
                                 setNativeInput(passInput, password);
                                 passInput.dataset.elitePassFilled = password;
                             }
-                            if (passInput.value.length >= 6 && canRunStep('step_password')) {
+                            if (allVisibleFilled && passInput.value.length >= 6 && canRunStep('step_password')) {
                                 var websubmitBtn = document.querySelector('button[name="websubmit"], input[name="websubmit"]');
                                 if (websubmitBtn && isVisibleEl(websubmitBtn)) {
                                     clickElementSafely(websubmitBtn);

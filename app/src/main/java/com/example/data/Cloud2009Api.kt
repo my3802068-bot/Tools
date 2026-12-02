@@ -35,7 +35,10 @@ class Cloud2009Api {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful || raw.isBlank()) {
-                    return@withContext Result.failure(Exception("Source 3 HTTP error (${response.code})"))
+                    val serverMsg = runCatching { JSONObject(raw).optString("message") }.getOrNull().orEmpty()
+                    return@withContext Result.failure(
+                        Exception(serverMsg.ifBlank { "Source 3 HTTP error (${response.code})" })
+                    )
                 }
                 val json = JSONObject(raw)
                 return@withContext Result.success(json)
@@ -57,7 +60,10 @@ class Cloud2009Api {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful || raw.isBlank()) {
-                    return@withContext Result.failure(Exception("Source 3 HTTP error (${response.code})"))
+                    val serverMsg = runCatching { JSONObject(raw).optString("message") }.getOrNull().orEmpty()
+                    return@withContext Result.failure(
+                        Exception(serverMsg.ifBlank { "Source 3 HTTP error (${response.code})" })
+                    )
                 }
                 val json = JSONObject(raw)
                 return@withContext Result.success(json)
@@ -250,7 +256,7 @@ class Cloud2009Api {
     }
 
     suspend fun requestNumber(range: String): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
-        val rid = range.replace("X", "", ignoreCase = true).trim()
+        val rid = range.replace("X", "", ignoreCase = true).filter { it.isDigit() }
         val body = JSONObject().apply {
             put("rid", rid)
         }
@@ -262,18 +268,25 @@ class Cloud2009Api {
             return@withContext Result.failure(Exception(errMsg))
         }
 
-        val fullNum = data.optString("no_plus_number", data.optString("full_number", "")).removePrefix("+")
-        val rawNum = data.optString("full_number", "+$fullNum")
-        val country = CountryFlagHelper.countryNameFor(data.optString("country", ""), fullNum.ifBlank { rid })
-        val dialCode = CountryFlagHelper.dialCodeFor(country, fullNum.ifBlank { rid })
+        val noPlusDigits = data.optString("no_plus_number", "")
+            .ifBlank { data.optString("full_number", "") }
+            .ifBlank { data.optString("number", "") }
+            .filter { it.isDigit() }
+        if (noPlusDigits.length < 7) {
+            val errMsg = root.optString("message", "No free number available for $range")
+            return@withContext Result.failure(Exception(errMsg))
+        }
+        val fullWithPlus = "+$noPlusDigits"
+        val country = CountryFlagHelper.countryNameFor(data.optString("country", ""), noPlusDigits.ifBlank { rid })
+        val dialCode = CountryFlagHelper.dialCodeFor(country, noPlusDigits.ifBlank { rid })
         val operator = data.optString("operator", "Facebook")
 
         Result.success(
             SmsLyticNumberData(
                 id = System.currentTimeMillis(),
-                number = rawNum,
-                fullNumber = if (rawNum.startsWith("+")) rawNum else "+$rawNum",
-                noPlusNumber = fullNum,
+                number = fullWithPlus,
+                fullNumber = fullWithPlus,
+                noPlusNumber = noPlusDigits,
                 country = country,
                 dialCode = dialCode,
                 operator = operator,
@@ -287,6 +300,10 @@ class Cloud2009Api {
     }
 
     suspend fun pollNumberOtp(numberWithoutPlus: String, waitSeconds: Int = 25): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
+        val cleanTarget = numberWithoutPlus.filter { it.isDigit() }
+        if (cleanTarget.isBlank()) {
+            return@withContext Result.failure(Exception("Invalid target number"))
+        }
         val startMs = System.currentTimeMillis()
         val timeoutMs = (waitSeconds * 1000L).coerceAtLeast(5000L)
 
@@ -298,19 +315,25 @@ class Cloud2009Api {
                 if (otps != null) {
                     for (i in otps.length() - 1 downTo 0) {
                         val latest = otps.optJSONObject(i) ?: continue
-                        val num = latest.optString("number", "").removePrefix("+")
-                        if (num == numberWithoutPlus || numberWithoutPlus.endsWith(num) || num.endsWith(numberWithoutPlus)) {
-                            val msg = latest.optString("message", "")
+                        val num = latest.optString("number", "").filter { it.isDigit() }
+                        val matched = num.isNotBlank() && (
+                            num == cleanTarget ||
+                                (num.length >= 7 && cleanTarget.length >= 7 &&
+                                    (cleanTarget.endsWith(num) || num.endsWith(cleanTarget)))
+                            )
+                        if (matched) {
+                            val msg = latest.optString("message", "").trim()
                             val code = extractOtpCode(msg)
-                            val country = CountryFlagHelper.countryNameFor("", numberWithoutPlus)
+                            if (msg.isBlank() && code.isBlank()) continue
+                            val country = CountryFlagHelper.countryNameFor("", cleanTarget)
                             return@withContext Result.success(
                                 SmsLyticNumberData(
                                     id = System.currentTimeMillis(),
-                                    number = "+$numberWithoutPlus",
-                                    fullNumber = "+$numberWithoutPlus",
-                                    noPlusNumber = numberWithoutPlus,
+                                    number = "+$cleanTarget",
+                                    fullNumber = "+$cleanTarget",
+                                    noPlusNumber = cleanTarget,
                                     country = country,
-                                    dialCode = CountryFlagHelper.dialCodeFor(country, numberWithoutPlus),
+                                    dialCode = CountryFlagHelper.dialCodeFor(country, cleanTarget),
                                     operator = "Facebook",
                                     status = "success",
                                     otp = code,
@@ -330,15 +353,15 @@ class Cloud2009Api {
             delay(3000L)
         }
 
-        val fallbackCountry = CountryFlagHelper.countryNameFor("", numberWithoutPlus)
+        val fallbackCountry = CountryFlagHelper.countryNameFor("", cleanTarget)
         Result.success(
             SmsLyticNumberData(
                 id = System.currentTimeMillis(),
-                number = "+$numberWithoutPlus",
-                fullNumber = "+$numberWithoutPlus",
-                noPlusNumber = numberWithoutPlus,
+                number = "+$cleanTarget",
+                fullNumber = "+$cleanTarget",
+                noPlusNumber = cleanTarget,
                 country = fallbackCountry,
-                dialCode = CountryFlagHelper.dialCodeFor(fallbackCountry, numberWithoutPlus),
+                dialCode = CountryFlagHelper.dialCodeFor(fallbackCountry, cleanTarget),
                 operator = "Facebook",
                 status = "pending",
                 otp = "",

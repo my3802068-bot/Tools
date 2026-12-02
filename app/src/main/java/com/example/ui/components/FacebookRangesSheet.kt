@@ -51,9 +51,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CountryFlagHelper
 import com.example.data.FacebookRangeItem
 import com.example.ui.RangesUiState
+import com.example.ui.theme.FbBackgroundDark
 import com.example.ui.theme.FbBlue
+import com.example.ui.theme.FbSurfaceDark
+import com.example.ui.theme.NeonAmber
+import com.example.ui.theme.NeonCoral
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonCyanDeep
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.NeonEmeraldBright
+import com.example.ui.theme.NeonOrange
+import com.example.ui.theme.NeonRose
+import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.NeonVioletDeep
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,7 +107,7 @@ fun FacebookRangesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0E1523),
+        containerColor = FbBackgroundDark,
         contentColor = Color.White
     ) {
         Column(
@@ -114,11 +127,11 @@ fun FacebookRangesSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    colors = listOf(Color(0xFFF97316), Color(0xFFEF4444))
+                                    colors = listOf(NeonCoral, NeonRose)
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -140,13 +153,14 @@ fun FacebookRangesSheet(
                         )
                         Text(
                             text = "Top OTP & High Traffic countries sorted first",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 11.5.sp
+                            color = NeonCyan,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
 
-                IconButton(
+                Surface(
                     onClick = {
                         when (activePanel) {
                             1 -> onRefreshSmsLytic()
@@ -154,45 +168,68 @@ fun FacebookRangesSheet(
                             else -> onRefreshArzen()
                         }
                     },
+                    shape = CircleShape,
+                    color = NeonCyanDeep.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f)),
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("ranges_refresh_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh Ranges",
-                        tint = Color(0xFF38BDF8)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh Ranges",
+                            tint = NeonCyan,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Source Selector Tabs (Source 1, Source 2, Source 3)
+            // Source Selector Tabs (Source 1 = Cyan, Source 2 = Violet, Source 3 = Coral)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                listOf(0 to "Source 1", 1 to "Source 2", 2 to "Source 3").forEach { (idx, label) ->
+                val tabs = listOf(
+                    Triple(0, "Source 1", NeonCyanDeep to NeonCyan),
+                    Triple(1, "Source 2", NeonVioletDeep to NeonViolet),
+                    Triple(2, "Source 3", NeonCoral to NeonOrange)
+                )
+                tabs.forEach { (idx, label, palette) ->
+                    val (deepColor, brightColor) = palette
                     val selected = activePanel == idx
                     Surface(
                         onClick = { onSelectPanel(idx) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) FbBlue else Color(0xFF151E30),
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (selected) deepColor else FbSurfaceDark,
                         border = BorderStroke(
-                            1.dp,
-                            if (selected) Color(0xFF38BDF8) else Color(0xFF23324D)
+                            1.2.dp,
+                            if (selected) brightColor else brightColor.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .height(38.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color.White else brightColor)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = label,
-                                color = if (selected) Color.White else Color(0xFF94A3B8),
+                                color = if (selected) Color.White else brightColor,
                                 fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
@@ -204,11 +241,11 @@ fun FacebookRangesSheet(
             // Auto Create ON / OFF Toggle Pill
             Surface(
                 onClick = { onToggleAutoCreateEnabled(!autoCreateEnabled) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (autoCreateEnabled) Color(0xFF0E2922) else Color(0xFF151E30),
+                shape = RoundedCornerShape(13.dp),
+                color = if (autoCreateEnabled) Color(0xFF0A2B22) else Color(0xFF1A1633),
                 border = BorderStroke(
-                    1.dp,
-                    if (autoCreateEnabled) Color(0xFF10B981) else Color(0xFF334766)
+                    1.2.dp,
+                    if (autoCreateEnabled) NeonEmeraldBright else NeonViolet.copy(alpha = 0.6f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -223,8 +260,8 @@ fun FacebookRangesSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (autoCreateEnabled) "Auto Create: ON" else "Auto Create: OFF (Manual)",
-                            color = if (autoCreateEnabled) Color(0xFF34D399) else Color(0xFFE2E8F0),
+                            text = if (autoCreateEnabled) "⚡ Auto Create: ON" else "✋ Auto Create: OFF (Manual)",
+                            color = if (autoCreateEnabled) NeonEmeraldBright else NeonViolet,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -234,7 +271,7 @@ fun FacebookRangesSheet(
                             } else {
                                 "Get number only & work manually on Facebook"
                             },
-                            color = Color(0xFF94A3B8),
+                            color = Color(0xFFCBD5E1),
                             fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -243,14 +280,14 @@ fun FacebookRangesSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (autoCreateEnabled) Color(0xFF10B981) else Color(0xFF334155)
+                        color = if (autoCreateEnabled) NeonEmerald else NeonVioletDeep
                     ) {
                         Text(
                             text = if (autoCreateEnabled) "ON" else "OFF",
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -271,7 +308,7 @@ fun FacebookRangesSheet(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = Color(0xFF64748B),
+                            tint = NeonCyan,
                             modifier = Modifier.size(18.dp)
                         )
                     },
@@ -280,12 +317,12 @@ fun FacebookRangesSheet(
                     },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF2AABEE),
-                        unfocusedBorderColor = Color(0xFF23324D),
+                        focusedBorderColor = NeonCyan,
+                        unfocusedBorderColor = Color(0xFF283A5A),
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color(0xFF151E30),
-                        unfocusedContainerColor = Color(0xFF151E30)
+                        focusedContainerColor = FbSurfaceDark,
+                        unfocusedContainerColor = FbSurfaceDark
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
@@ -294,10 +331,10 @@ fun FacebookRangesSheet(
                 Surface(
                     onClick = { hotOnly = !hotOnly },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (hotOnly) Color(0xFF3B1E0E) else Color(0xFF151E30),
+                    color = if (hotOnly) Color(0xFF431D0B) else FbSurfaceDark,
                     border = BorderStroke(
-                        1.dp,
-                        if (hotOnly) Color(0xFFF97316) else Color(0xFF23324D)
+                        1.2.dp,
+                        if (hotOnly) NeonCoral else NeonOrange.copy(alpha = 0.45f)
                     ),
                     modifier = Modifier.height(52.dp)
                 ) {
@@ -307,9 +344,9 @@ fun FacebookRangesSheet(
                     ) {
                         Text(
                             text = "🔥 Hot",
-                            color = if (hotOnly) Color(0xFFFB923C) else Color(0xFFCBD5E1),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                            color = if (hotOnly) NeonAmber else NeonOrange,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
                 }
@@ -321,11 +358,11 @@ fun FacebookRangesSheet(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF2A1C0B),
-                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, NeonAmber.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "ARZEN_SMS_API_KEY is missing. Please add your ArzenSms API key in the AI Studio Secrets panel and rebuild.",
+                        text = "Source 1 API key is missing. Please add it in Secrets and rebuild.",
                         color = Color(0xFFFDE68A),
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -340,7 +377,7 @@ fun FacebookRangesSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Color(0xFF38BDF8))
+                        CircularProgressIndicator(color = NeonCyan)
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "Loading active range traffic...",
@@ -353,7 +390,7 @@ fun FacebookRangesSheet(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF35141C),
-                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, NeonRose.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -371,9 +408,9 @@ fun FacebookRangesSheet(
                                     else -> onRefreshArzen()
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = FbBlue)
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonCyanDeep)
                         ) {
-                            Text("Retry", color = Color.White)
+                            Text("Retry", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -381,7 +418,11 @@ fun FacebookRangesSheet(
                 val filtered = currentState.ranges.filter { item ->
                     val matchHot = !hotOnly || item.isHot
                     val q = searchQuery.trim().lowercase()
+                    val resolvedCountry = CountryFlagHelper.countryNameFor(item.country, item.prefix.ifBlank { item.dial })
+                    val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, item.prefix.ifBlank { item.dial })
                     val matchQuery = q.isEmpty() ||
+                        resolvedCountry.lowercase().contains(q) ||
+                        resolvedDial.lowercase().contains(q) ||
                         item.country.lowercase().contains(q) ||
                         item.dial.lowercase().contains(q) ||
                         item.range.lowercase().contains(q) ||
@@ -392,7 +433,8 @@ fun FacebookRangesSheet(
                 if (filtered.isEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF141C2B),
+                        color = FbSurfaceDark,
+                        border = BorderStroke(1.dp, Color(0xFF23324D)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -411,6 +453,11 @@ fun FacebookRangesSheet(
                     ) {
                         items(filtered, key = { it.range }) { item ->
                             val isSelected = currentState.selectedRange?.range == item.range
+                            val dialSeed = item.dial.ifBlank { item.prefix }
+                            val resolvedCountry = CountryFlagHelper.countryNameFor(item.country, dialSeed)
+                            val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, dialSeed)
+                            val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, resolvedDial.ifBlank { dialSeed })
+
                             Surface(
                                 onClick = {
                                     when (activePanel) {
@@ -421,16 +468,16 @@ fun FacebookRangesSheet(
                                 },
                                 shape = RoundedCornerShape(15.dp),
                                 color = when {
-                                    isSelected -> Color(0xFF162A45)
-                                    item.isHot -> Color(0xFF161E31)
-                                    else -> Color(0xFF131A29)
+                                    isSelected -> Color(0xFF132C4A)
+                                    item.isHot -> Color(0xFF1A1E33)
+                                    else -> FbSurfaceDark
                                 },
                                 border = BorderStroke(
-                                    1.dp,
+                                    1.2.dp,
                                     when {
-                                        isSelected -> Color(0xFF2AABEE)
-                                        item.isHot -> Color(0xFFF97316).copy(alpha = 0.65f)
-                                        else -> Color(0xFF23324D)
+                                        isSelected -> NeonCyan
+                                        item.isHot -> NeonCoral.copy(alpha = 0.72f)
+                                        else -> Color(0xFF283B5E)
                                     }
                                 ),
                                 modifier = Modifier
@@ -450,12 +497,20 @@ fun FacebookRangesSheet(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
+                                                .size(42.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF0C1220)),
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        colors = if (item.isHot) {
+                                                            listOf(NeonCoral.copy(alpha = 0.25f), NeonVioletDeep.copy(alpha = 0.25f))
+                                                        } else {
+                                                            listOf(NeonCyanDeep.copy(alpha = 0.25f), NeonEmerald.copy(alpha = 0.2f))
+                                                        }
+                                                    )
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(text = item.flagEmoji, fontSize = 21.sp)
+                                            Text(text = resolvedFlag, fontSize = 21.sp)
                                         }
 
                                         Spacer(modifier = Modifier.width(10.dp))
@@ -463,30 +518,28 @@ fun FacebookRangesSheet(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = item.country,
+                                                    text = resolvedCountry,
                                                     color = Color.White,
                                                     fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
-                                                val displayDial = item.dial.ifBlank {
-                                                    com.example.data.CountryFlagHelper.dialCodeFor(item.country, item.prefix)
-                                                }
-                                                if (displayDial.isNotBlank()) {
+                                                if (resolvedDial.isNotBlank()) {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Surface(
                                                         shape = RoundedCornerShape(6.dp),
-                                                        color = Color(0xFF38BDF8).copy(alpha = 0.16f)
+                                                        color = NeonCyan.copy(alpha = 0.2f),
+                                                        border = BorderStroke(0.8.dp, NeonCyan.copy(alpha = 0.5f))
                                                     ) {
                                                         Text(
-                                                            text = displayDial,
-                                                            color = Color(0xFF38BDF8),
+                                                            text = resolvedDial,
+                                                            color = NeonCyan,
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.ExtraBold,
                                                             fontFamily = FontFamily.Monospace,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                         )
                                                     }
                                                 }
@@ -494,11 +547,11 @@ fun FacebookRangesSheet(
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Surface(
                                                         shape = RoundedCornerShape(6.dp),
-                                                        color = Color(0xFFF97316).copy(alpha = 0.2f)
+                                                        color = NeonCoral.copy(alpha = 0.24f)
                                                     ) {
                                                         Text(
                                                             text = "🔥 HIGH",
-                                                            color = Color(0xFFFB923C),
+                                                            color = NeonAmber,
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.ExtraBold,
                                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
@@ -510,17 +563,17 @@ fun FacebookRangesSheet(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = item.range,
-                                                    color = Color(0xFF38BDF8),
-                                                    fontSize = 12.5.sp,
+                                                    color = NeonViolet,
+                                                    fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     fontFamily = FontFamily.Monospace
                                                 )
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text(
                                                     text = "• ${item.count} hits",
-                                                    color = Color(0xFF34D399),
+                                                    color = NeonEmeraldBright,
                                                     fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             }
                                         }
@@ -528,7 +581,7 @@ fun FacebookRangesSheet(
 
                                     Spacer(modifier = Modifier.width(8.dp))
 
-                                    Button(
+                                    Surface(
                                         onClick = {
                                             when (activePanel) {
                                                 1 -> onSelectSmsLyticRange(item)
@@ -536,25 +589,38 @@ fun FacebookRangesSheet(
                                                 else -> onSelectArzenRange(item)
                                             }
                                         },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (autoCreateEnabled) FbBlue else Color(0xFF1E293B)
-                                        ),
                                         shape = RoundedCornerShape(10.dp),
+                                        color = Color.Transparent,
                                         modifier = Modifier.height(38.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Bolt,
-                                            contentDescription = null,
-                                            tint = if (autoCreateEnabled) Color(0xFFFACC15) else Color(0xFF38BDF8),
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (autoCreateEnabled) "Auto" else "Get",
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        colors = if (autoCreateEnabled) {
+                                                            listOf(FbBlue, NeonCyanDeep)
+                                                        } else {
+                                                            listOf(NeonVioletDeep, NeonCyanDeep)
+                                                        }
+                                                    )
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Bolt,
+                                                contentDescription = null,
+                                                tint = NeonAmber,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = if (autoCreateEnabled) "Auto" else "Get",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
                                     }
                                 }
                             }
