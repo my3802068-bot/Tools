@@ -1,17 +1,15 @@
-package com.example
-
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.ValueCallback
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -32,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,15 +50,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.auth.LocalAuthStore
+import com.example.data.AccessControlRepository
+import com.example.data.AppRunMode
 import com.example.data.ArzenNumberData
 import com.example.data.ArzenSmsApi
 import com.example.data.Cloud2009Api
 import com.example.data.DEV_TELEGRAM_HANDLE
+import com.example.data.DeviceKeyStatus
 import com.example.data.LocalEliteStore
 import com.example.data.SmsLyticApi
+import com.example.data.UiState
 import com.example.data.VirtualIdentity
+import com.example.data.buildDeviceDisplayName
 import com.example.ui.EliteViewModel
+import com.example.ui.PasswordAccessViewModel
 import com.example.ui.components.ActiveNumberOtpBanner
+import com.example.ui.components.AdminControlSheet
+import com.example.ui.components.AppStatusLockScreen
 import com.example.ui.components.AutoCreateSetupSheet
 import com.example.ui.components.DeveloperSplashOverlay
 import com.example.ui.components.EliteBottomControls
@@ -69,30 +78,14 @@ import com.example.ui.components.FacebookPaneView
 import com.example.ui.components.FacebookRangesSheet
 import com.example.ui.components.ForceFacebookAppSheet
 import com.example.ui.components.InstalledFacebookApp
+import com.example.ui.components.KeyApprovalScreen
 import com.example.ui.components.LiveConsoleSheet
 import com.example.ui.components.MultiAccountManager
 import com.example.ui.components.NumberOtpHistorySheet
-import android.widget.Toast
-import androidx.compose.runtime.key
-import androidx.credentials.CredentialManager
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.authStateFlow
-import com.example.auth.signOutFromGoogle
-import com.example.data.AccessControlRepository
-import com.example.data.AppRunMode
-import com.example.data.DeviceKeyStatus
-import com.example.data.UiState
-import com.example.data.buildDeviceDisplayName
-import com.example.ui.AccessControlViewModel
-import com.example.ui.components.AdminControlSheet
-import com.example.ui.components.AppStatusLockScreen
-import com.example.ui.components.AuthGateScreen
-import com.example.ui.components.KeyApprovalScreen
+import com.example.ui.components.PasswordGateScreen
 import com.example.ui.components.SecurityErrorGateScreen
 import com.example.ui.components.SecurityVerificationLoadingScreen
 import com.example.ui.theme.MyApplicationTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
@@ -121,24 +114,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun EliteRootApp() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     var showIntroSplash by remember { mutableStateOf(true) }
     var showWelcomeMsg by remember { mutableStateOf(true) }
-
-    val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = {},
-            onUnauthenticated = {}
-        )
-    }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1000L)
@@ -150,29 +127,10 @@ fun EliteRootApp() {
             .fillMaxSize()
             .background(Color(0xFF070B14))
     ) {
-        val user = currentUser
-        if (user == null) {
-            AuthGateScreen(
-                onAuthSuccess = {},
-                onOpenTelegramLeader = {
-                    FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
-                }
-            )
-        } else {
-            key(user.uid) {
-                AuthenticatedEliteSession(
-                    currentUserId = user.uid,
-                    currentUserEmail = user.email.orEmpty(),
-                    isEmailVerified = user.isEmailVerified,
-                    onSignOut = {
-                        signOutFromGoogle(
-                            credentialManager = credentialManager,
-                            scope = scope
-                        )
-                    }
-                )
-            }
-        }
+        PasswordProtectedEliteSession(
+            isAdmin = true,
+            onSignOut = {}
+        )
 
         // Dynamic 1-second Welcome message banner
         androidx.compose.animation.AnimatedVisibility(
@@ -215,10 +173,8 @@ fun EliteRootApp() {
 }
 
 @Composable
-private fun AuthenticatedEliteSession(
-    currentUserId: String,
-    currentUserEmail: String,
-    isEmailVerified: Boolean,
+private fun PasswordProtectedEliteSession(
+    isAdmin: Boolean,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -226,8 +182,8 @@ private fun AuthenticatedEliteSession(
     val localDeviceKey = remember(localStore) { localStore.getOrCreateDeviceKey() }
     val deviceName = remember { buildDeviceDisplayName() }
 
-    val accessViewModel: AccessControlViewModel = viewModel(
-        key = currentUserId,
+    val accessViewModel: PasswordAccessViewModel = viewModel(
+        key = if (isAdmin) "admin_vm" else "user_vm_$localDeviceKey",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -235,11 +191,9 @@ private fun AuthenticatedEliteSession(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                AccessControlViewModel(
+                PasswordAccessViewModel(
                     repository = AccessControlRepository(db),
-                    currentUserId = currentUserId,
-                    currentUserEmail = currentUserEmail,
-                    isEmailVerified = isEmailVerified,
+                    isAdmin = isAdmin,
                     localDeviceKey = localDeviceKey,
                     deviceName = deviceName
                 )
@@ -257,7 +211,7 @@ private fun AuthenticatedEliteSession(
     val resolvedAppConfig = (appConfigState as? UiState.Success)?.data
     val appRunMode = resolvedAppConfig?.runMode() ?: AppRunMode.ACTIVE
 
-    val canEnterWorkspace = if (accessViewModel.isAdmin) {
+    val canEnterWorkspace = if (isAdmin) {
         true
     } else {
         when {
@@ -273,7 +227,7 @@ private fun AuthenticatedEliteSession(
 
     if (canEnterWorkspace) {
         val eliteViewModel: EliteViewModel = viewModel(
-            key = currentUserId,
+            key = "elite_vm_main",
             factory = viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -291,22 +245,22 @@ private fun AuthenticatedEliteSession(
 
         EliteWorkspace(
             eliteViewModel = eliteViewModel,
-            isAdmin = accessViewModel.isAdmin,
+            isAdmin = isAdmin,
             appRunMode = appRunMode,
-            userEmail = currentUserEmail,
+            userEmail = if (isAdmin) "Leader Admin" else "User Key: $localDeviceKey",
             onOpenAdminPanel = {
-                if (accessViewModel.isAdmin) {
+                if (isAdmin) {
                     showAdminSheet = true
                 }
             },
             onSignOut = onSignOut
         )
 
-        if (showAdminSheet && accessViewModel.isAdmin) {
+        if (showAdminSheet && isAdmin) {
             AdminControlSheet(
                 appConfigState = appConfigState,
                 allKeysState = allDeviceKeysState,
-                adminEmail = currentUserEmail,
+                adminEmail = "Shakib Admin (Shakib1290@#)",
                 onUpdateAppConfig = { mode, msg, ver ->
                     accessViewModel.updateAppConfig(mode, msg, ver) { res ->
                         val toastMsg = res.fold(
@@ -345,7 +299,7 @@ private fun AuthenticatedEliteSession(
             appConfigState is UiState.Error -> {
                 SecurityErrorGateScreen(
                     errorMessage = (appConfigState as UiState.Error).message,
-                    userEmail = currentUserEmail,
+                    userEmail = "Device Key: $localDeviceKey",
                     onRetry = { accessViewModel.refreshAll() },
                     onSignOut = onSignOut
                 )
@@ -355,7 +309,7 @@ private fun AuthenticatedEliteSession(
                     mode = resolvedAppConfig.runMode(),
                     statusMessage = resolvedAppConfig.statusMessage,
                     latestVersion = resolvedAppConfig.latestVersion,
-                    userEmail = currentUserEmail,
+                    userEmail = "Device Key: $localDeviceKey",
                     onRefresh = { accessViewModel.refreshAll() },
                     onOpenTelegramLeader = {
                         FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
@@ -369,7 +323,7 @@ private fun AuthenticatedEliteSession(
             deviceKeyState is UiState.Error -> {
                 SecurityErrorGateScreen(
                     errorMessage = (deviceKeyState as UiState.Error).message,
-                    userEmail = currentUserEmail,
+                    userEmail = "Device Key: $localDeviceKey",
                     onRetry = { accessViewModel.refreshAll() },
                     onSignOut = onSignOut
                 )
@@ -379,7 +333,7 @@ private fun AuthenticatedEliteSession(
                 KeyApprovalScreen(
                     deviceKey = localDeviceKey,
                     deviceName = deviceName,
-                    userEmail = currentUserEmail,
+                    userEmail = "E lite User",
                     keyStatus = license?.keyStatus() ?: DeviceKeyStatus.PENDING,
                     syncErrorMessage = syncError,
                     onRefreshStatus = { accessViewModel.refreshAll() },
@@ -403,19 +357,10 @@ fun EliteWorkspace(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showForceSheet by remember { mutableStateOf(false) }
     var showRangesSheet by remember { mutableStateOf(false) }
     var showConsoleSheet by remember { mutableStateOf(false) }
     var showAutoSetupSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
-
-    var installedFacebookApps by remember {
-        mutableStateOf<List<InstalledFacebookApp>>(emptyList())
-    }
-
-    LaunchedEffect(Unit) {
-        installedFacebookApps = FacebookAppHelper.discoverInstalledFacebookApps(context)
-    }
 
     val rangesState by eliteViewModel.rangesState.collectAsStateWithLifecycle()
     val smsLyticRangesState by eliteViewModel.smsLyticRangesState.collectAsStateWithLifecycle()
@@ -548,10 +493,9 @@ fun EliteWorkspace(
         }
     }
 
-    val anyOverlayOpen = showForceSheet || showRangesSheet || showConsoleSheet || showAutoSetupSheet || showHistorySheet
+    val anyOverlayOpen = showRangesSheet || showConsoleSheet || showAutoSetupSheet || showHistorySheet
     BackHandler(enabled = anyOverlayOpen || manager.canAnyGoBack()) {
         when {
-            showForceSheet -> showForceSheet = false
             showRangesSheet -> showRangesSheet = false
             showConsoleSheet -> showConsoleSheet = false
             showAutoSetupSheet -> showAutoSetupSheet = false
@@ -594,9 +538,11 @@ fun EliteWorkspace(
                             }
                         }
                     },
-                    onOpenForceSheet = {
-                        installedFacebookApps = FacebookAppHelper.discoverInstalledFacebookApps(context)
-                        showForceSheet = true
+                    onSelectFacebookMode = { mode ->
+                        manager.setFacebookMode(mode)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("Switched to $mode")
+                        }
                     },
                     onOpenAutoSetup = {
                         showAutoSetupSheet = true
@@ -885,57 +831,7 @@ fun EliteWorkspace(
             )
         }
 
-        // Force Facebook App Selection & Face Join Sheet
-        if (showForceSheet) {
-            ForceFacebookAppSheet(
-                installedApps = installedFacebookApps,
-                selectedPackage = manager.forcedAppPackage,
-                currentPageUrl = manager.getActivePaneUrl(),
-                accountCount = manager.accountCount,
-                onSelectAccountCount = { count ->
-                    manager.updateAccountCount(count)
-                    coroutineScope.launch {
-                        val msg = if (count == 1) {
-                            "1 Cloud active"
-                        } else {
-                            "$count Cloud active • Sync ON"
-                        }
-                        snackbarHostState.showSnackbar(msg)
-                    }
-                },
-                onRefreshApps = {
-                    installedFacebookApps = FacebookAppHelper.discoverInstalledFacebookApps(context)
-                },
-                onSelectApp = { app ->
-                    manager.selectForcedApp(app)
-                },
-                onRunInsideElite = { app, url ->
-                    manager.runForceInsideElite(app, url)
-                    showForceSheet = false
-                    coroutineScope.launch {
-                        val msg = if (app == null) {
-                            "Running Facebook Official inside E lite (${manager.accountCount}C)"
-                        } else {
-                            "Running ${app.label} inside E lite (${manager.accountCount}C)"
-                        }
-                        snackbarHostState.showSnackbar(msg)
-                    }
-                },
-                onOpenExternalApp = { app, url ->
-                    val opened = FacebookAppHelper.openInFacebookApp(
-                        context = context,
-                        packageName = app.packageName,
-                        targetUrl = url?.takeIf { it.isNotBlank() } ?: manager.getActivePaneUrl()
-                    )
-                    if (!opened) {
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Unable to launch ${app.label}")
-                        }
-                    }
-                },
-                onDismiss = { showForceSheet = false }
-            )
-        }
+
 
         // 3-Dot -> Facebook Ranges Sheet (Auto Facebook Create or Manual Number)
         if (showRangesSheet) {

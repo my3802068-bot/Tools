@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Refresh
 import com.example.data.AppRunMode
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +62,7 @@ fun EliteTopBar(
     forcedAppLabel: String?,
     activeRangeLabel: String?,
     onClearAllData: () -> Unit,
-    onOpenForceSheet: () -> Unit,
+    onSelectFacebookMode: (String) -> Unit,
     onOpenAutoSetup: () -> Unit,
     onOpenRangesSheet: () -> Unit,
     onOpenLiveConsole: () -> Unit,
@@ -254,40 +255,56 @@ fun EliteTopBar(
                         }
                     }
 
-                    IconButton(
-                        onClick = onOpenForceSheet,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("top_force_app_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (forcedAppLabel != null) {
-                                        Color(0xFF10B981).copy(alpha = 0.2f)
-                                    } else {
-                                        Color(0xFF38BDF8).copy(alpha = 0.16f)
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
+                    Box {
+                        var fbModeMenuExpanded by remember { mutableStateOf(false) }
+                        Surface(
+                            onClick = { fbModeMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF38BDF8).copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)),
+                            modifier = Modifier.height(34.dp).testTag("facebook_mode_dropdown")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Apps,
-                                contentDescription = "Facebook Official & Force Join",
-                                tint = if (forcedAppLabel != null) Color(0xFF34D399) else Color(0xFF38BDF8),
-                                modifier = Modifier.size(20.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = forcedAppLabel ?: "Facebook base",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = "Select FB Mode",
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = fbModeMenuExpanded,
+                            onDismissRequest = { fbModeMenuExpanded = false },
+                            containerColor = Color(0xFF0F172A),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFF2E4369))
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Facebook base", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                                onClick = {
+                                    fbModeMenuExpanded = false
+                                    onSelectFacebookMode("Facebook base")
+                                }
                             )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (forcedAppLabel != null) Color(0xFF34D399) else FbBlue
-                                    )
+                            DropdownMenuItem(
+                                text = { Text("Facebook beta", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                                onClick = {
+                                    fbModeMenuExpanded = false
+                                    onSelectFacebookMode("Facebook beta")
+                                }
                             )
                         }
                     }

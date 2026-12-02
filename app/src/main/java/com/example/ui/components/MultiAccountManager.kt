@@ -239,6 +239,17 @@ class MultiAccountManager(
         }
     }
 
+    fun setFacebookMode(mode: String) {
+        forcedAppLabel = mode
+        isForcedLiteMode = (mode == "Facebook beta")
+        for (idx in 0 until accountCount) {
+            val view = webViews[idx] ?: continue
+            val isCompact = compactFlags[idx] ?: false
+            applyViewSettings(view, idx, isCompact, isDesktopMode)
+            view.loadUrl(getInitialUrl())
+        }
+    }
+
     fun runForceInsideElite(app: InstalledFacebookApp?, rawTargetUrl: String?) {
         forcedAppPackage = app?.packageName
         forcedAppLabel = app?.label ?: "Official FB"
