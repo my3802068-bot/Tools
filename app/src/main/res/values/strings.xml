@@ -11,4 +11,12 @@
     <string name="auto_mode">Auto Mode</string>
     <string name="developed_by_shakib">Developed by Shakib</string>
     <string name="telegram_handle">\@shakib_Ahmed_007</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="admin_panel_title">Admin Control Panel</string>
+    <string name="key_approval_required">Key Approval Required</string>
+    <string name="message_leader_telegram">Message Leader (\@shakib_Ahmed_007)</string>
+    <string name="copy_device_key">Copy Key</string>
+    <string name="app_updating_title">App Update in Progress</string>
+    <string name="app_off_title">App Temporarily OFF</string>
+    <string name="sign_out">Sign Out</string>
 </resources>

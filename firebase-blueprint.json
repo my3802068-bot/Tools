@@ -134,9 +134,43 @@
         }
       },
       "required": ["email", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global application availability and maintenance/update control managed exclusively by the verified admin.",
+      "type": "object",
+      "properties": {
+        "appStatus": {
+          "type": "string",
+          "enum": ["active", "off", "updating"],
+          "description": "Controls whether the app is ON (active), OFF (off), or in Update/Maintenance mode (updating)."
+        },
+        "statusMessage": {
+          "type": "string",
+          "description": "Admin-configured notice displayed on lock/update screens."
+        },
+        "latestVersion": {
+          "type": "string",
+          "description": "Current target version string for update announcements."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the verified admin who last changed app status."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["appStatus", "statusMessage", "latestVersion", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global remote ON/OFF and app update gate configuration."
+    },
     "/device_keys/{deviceKey}": {
       "schema": { "$ref": "#/entities/DeviceKeyLicense" },
       "description": "Device license keys awaiting or granted admin approval."

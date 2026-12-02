@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 
 const val DEV_TELEGRAM_HANDLE = "shakib_Ahmed_007"
 const val DEFAULT_CUSTOM_PASSWORD = "Elite@2026"
@@ -55,6 +56,25 @@ class LocalEliteStore(context: Context) {
     fun setAutoVirtualNameEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_VIRTUAL_NAME, enabled).apply()
         _autoVirtualNameEnabled.value = enabled
+    }
+
+    /**
+     * Generates and persists a unique per-install device key formatted safely
+     * for Firestore document IDs (^[a-zA-Z0-9_-]+$).
+     */
+    fun getOrCreateDeviceKey(): String {
+        val existing = prefs.getString(KEY_DEVICE_LICENSE_KEY, null).orEmpty().trim()
+        if (existing.length in 10..64 && existing.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) {
+            return existing
+        }
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = SecureRandom()
+        fun segment(len: Int): String = buildString(len) {
+            repeat(len) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
+        val freshKey = "ELITE-${segment(4)}-${segment(4)}-${segment(4)}"
+        prefs.edit().putString(KEY_DEVICE_LICENSE_KEY, freshKey).apply()
+        return freshKey
     }
 
     fun recordNumberHistory(entry: NumberHistoryEntry) {
@@ -161,5 +181,6 @@ class LocalEliteStore(context: Context) {
         private const val KEY_CUSTOM_PASSWORD = "custom_password"
         private const val KEY_AUTO_VIRTUAL_NAME = "auto_virtual_name_enabled"
         private const val KEY_NUMBER_HISTORY = "number_otp_history_no_pass_v1"
+        private const val KEY_DEVICE_LICENSE_KEY = "elite_unique_device_key_v1"
     }
 }

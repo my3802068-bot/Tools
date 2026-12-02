@@ -92,6 +92,20 @@ service cloud.firestore {
              data.createdAt is timestamp;
     }
 
+    function isValidAppConfig(data) {
+      return data.appStatus is string &&
+             data.appStatus in ['active', 'off', 'updating'] &&
+             data.statusMessage is string &&
+             data.statusMessage.size() <= 300 &&
+             data.latestVersion is string &&
+             data.latestVersion.size() >= 1 &&
+             data.latestVersion.size() <= 32 &&
+             data.updatedByUid is string &&
+             data.updatedByUid.size() >= 1 &&
+             data.updatedByUid.size() <= 128 &&
+             data.updatedAt is timestamp;
+    }
+
     // --- 1. DEVICE KEYS COLLECTION (Admin approval lock system) ---
     match /device_keys/{deviceKey} {
       allow get: if isValidId(deviceKey) &&
@@ -184,6 +198,31 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['email', 'createdAt']) &&
                        incoming().createdAt <= request.time;
       allow update: if false;
+      allow delete: if false;
+    }
+
+    // --- 4. GLOBAL APP CONFIG (Admin ON / OFF / Update Mode) ---
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'global' && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(configId) &&
+                       configId == 'global' &&
+                       isAdmin() &&
+                       isValidAppConfig(incoming()) &&
+                       incoming().keys().hasAll(['appStatus', 'statusMessage', 'latestVersion', 'updatedByUid', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['appStatus', 'statusMessage', 'latestVersion', 'updatedByUid', 'updatedAt']) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isValidId(configId) &&
+                       configId == 'global' &&
+                       isAdmin() &&
+                       isValidAppConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['appStatus', 'statusMessage', 'latestVersion', 'updatedByUid', 'updatedAt']) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().updatedAt <= request.time;
+
       allow delete: if false;
     }
   }

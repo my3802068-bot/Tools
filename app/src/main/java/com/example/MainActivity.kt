@@ -72,7 +72,28 @@ import com.example.ui.components.InstalledFacebookApp
 import com.example.ui.components.LiveConsoleSheet
 import com.example.ui.components.MultiAccountManager
 import com.example.ui.components.NumberOtpHistorySheet
+import android.widget.Toast
+import androidx.compose.runtime.key
+import androidx.credentials.CredentialManager
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.authStateFlow
+import com.example.auth.signOutFromGoogle
+import com.example.data.AccessControlRepository
+import com.example.data.AppRunMode
+import com.example.data.DeviceKeyStatus
+import com.example.data.UiState
+import com.example.data.buildDeviceDisplayName
+import com.example.ui.AccessControlViewModel
+import com.example.ui.components.AdminControlSheet
+import com.example.ui.components.AppStatusLockScreen
+import com.example.ui.components.AuthGateScreen
+import com.example.ui.components.KeyApprovalScreen
+import com.example.ui.components.SecurityErrorGateScreen
+import com.example.ui.components.SecurityVerificationLoadingScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -100,36 +121,58 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun EliteRootApp() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     var showIntroSplash by remember { mutableStateOf(true) }
     var showWelcomeMsg by remember { mutableStateOf(true) }
+
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = {},
+            onUnauthenticated = {}
+        )
+    }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1000L)
         showWelcomeMsg = false
     }
 
-    val eliteViewModel: EliteViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                EliteViewModel(
-                    localStore = LocalEliteStore(app),
-                    arzenApi = ArzenSmsApi(),
-                    smsLyticApi = SmsLyticApi(),
-                    cloud2009Api = Cloud2009Api()
-                )
-            }
-        }
-    )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF070B14))
     ) {
-        EliteWorkspace(eliteViewModel = eliteViewModel)
+        val user = currentUser
+        if (user == null) {
+            AuthGateScreen(
+                onAuthSuccess = {},
+                onOpenTelegramLeader = {
+                    FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
+                }
+            )
+        } else {
+            key(user.uid) {
+                AuthenticatedEliteSession(
+                    currentUserId = user.uid,
+                    currentUserEmail = user.email.orEmpty(),
+                    isEmailVerified = user.isEmailVerified,
+                    onSignOut = {
+                        signOutFromGoogle(
+                            credentialManager = credentialManager,
+                            scope = scope
+                        )
+                    }
+                )
+            }
+        }
 
         // Dynamic 1-second Welcome message banner
         androidx.compose.animation.AnimatedVisibility(
@@ -172,8 +215,189 @@ fun EliteRootApp() {
 }
 
 @Composable
+private fun AuthenticatedEliteSession(
+    currentUserId: String,
+    currentUserEmail: String,
+    isEmailVerified: Boolean,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val localStore = remember(context.applicationContext) { LocalEliteStore(context.applicationContext) }
+    val localDeviceKey = remember(localStore) { localStore.getOrCreateDeviceKey() }
+    val deviceName = remember { buildDeviceDisplayName() }
+
+    val accessViewModel: AccessControlViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                AccessControlViewModel(
+                    repository = AccessControlRepository(db),
+                    currentUserId = currentUserId,
+                    currentUserEmail = currentUserEmail,
+                    isEmailVerified = isEmailVerified,
+                    localDeviceKey = localDeviceKey,
+                    deviceName = deviceName
+                )
+            }
+        }
+    )
+
+    val appConfigState by accessViewModel.appConfigState.collectAsStateWithLifecycle()
+    val deviceKeyState by accessViewModel.deviceKeyState.collectAsStateWithLifecycle()
+    val allDeviceKeysState by accessViewModel.allDeviceKeysState.collectAsStateWithLifecycle()
+    val syncError by accessViewModel.syncMessage.collectAsStateWithLifecycle()
+
+    var showAdminSheet by remember { mutableStateOf(false) }
+
+    val resolvedAppConfig = (appConfigState as? UiState.Success)?.data
+    val appRunMode = resolvedAppConfig?.runMode() ?: AppRunMode.ACTIVE
+
+    val canEnterWorkspace = if (accessViewModel.isAdmin) {
+        true
+    } else {
+        when {
+            appConfigState is UiState.Success &&
+                appRunMode == AppRunMode.ACTIVE &&
+                deviceKeyState is UiState.Success -> {
+                val license = (deviceKeyState as UiState.Success).data
+                license != null && license.keyStatus() == DeviceKeyStatus.APPROVED
+            }
+            else -> false
+        }
+    }
+
+    if (canEnterWorkspace) {
+        val eliteViewModel: EliteViewModel = viewModel(
+            key = currentUserId,
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    EliteViewModel(
+                        localStore = LocalEliteStore(app),
+                        arzenApi = ArzenSmsApi(),
+                        smsLyticApi = SmsLyticApi(),
+                        cloud2009Api = Cloud2009Api()
+                    )
+                }
+            }
+        )
+
+        EliteWorkspace(
+            eliteViewModel = eliteViewModel,
+            isAdmin = accessViewModel.isAdmin,
+            appRunMode = appRunMode,
+            userEmail = currentUserEmail,
+            onOpenAdminPanel = {
+                if (accessViewModel.isAdmin) {
+                    showAdminSheet = true
+                }
+            },
+            onSignOut = onSignOut
+        )
+
+        if (showAdminSheet && accessViewModel.isAdmin) {
+            AdminControlSheet(
+                appConfigState = appConfigState,
+                allKeysState = allDeviceKeysState,
+                adminEmail = currentUserEmail,
+                onUpdateAppConfig = { mode, msg, ver ->
+                    accessViewModel.updateAppConfig(mode, msg, ver) { res ->
+                        val toastMsg = res.fold(
+                            onSuccess = { "App status updated to ${mode.name}" },
+                            onFailure = { err -> err.localizedMessage ?: "Failed to update app status" }
+                        )
+                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onUpdateKeyStatus = { keyId, newStatus ->
+                    accessViewModel.setDeviceKeyStatus(keyId, newStatus) { res ->
+                        val toastMsg = res.fold(
+                            onSuccess = { "Key $keyId → ${newStatus.name}" },
+                            onFailure = { err -> err.localizedMessage ?: "Failed to update key" }
+                        )
+                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDeleteKey = { keyId ->
+                    accessViewModel.deleteDeviceKey(keyId) { res ->
+                        val toastMsg = res.fold(
+                            onSuccess = { "Deleted key $keyId" },
+                            onFailure = { err -> err.localizedMessage ?: "Failed to delete key" }
+                        )
+                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDismiss = { showAdminSheet = false }
+            )
+        }
+    } else {
+        when {
+            appConfigState is UiState.Loading -> {
+                SecurityVerificationLoadingScreen()
+            }
+            appConfigState is UiState.Error -> {
+                SecurityErrorGateScreen(
+                    errorMessage = (appConfigState as UiState.Error).message,
+                    userEmail = currentUserEmail,
+                    onRetry = { accessViewModel.refreshAll() },
+                    onSignOut = onSignOut
+                )
+            }
+            resolvedAppConfig != null && resolvedAppConfig.runMode() != AppRunMode.ACTIVE -> {
+                AppStatusLockScreen(
+                    mode = resolvedAppConfig.runMode(),
+                    statusMessage = resolvedAppConfig.statusMessage,
+                    latestVersion = resolvedAppConfig.latestVersion,
+                    userEmail = currentUserEmail,
+                    onRefresh = { accessViewModel.refreshAll() },
+                    onOpenTelegramLeader = {
+                        FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
+                    },
+                    onSignOut = onSignOut
+                )
+            }
+            deviceKeyState is UiState.Loading -> {
+                SecurityVerificationLoadingScreen()
+            }
+            deviceKeyState is UiState.Error -> {
+                SecurityErrorGateScreen(
+                    errorMessage = (deviceKeyState as UiState.Error).message,
+                    userEmail = currentUserEmail,
+                    onRetry = { accessViewModel.refreshAll() },
+                    onSignOut = onSignOut
+                )
+            }
+            else -> {
+                val license = (deviceKeyState as? UiState.Success)?.data
+                KeyApprovalScreen(
+                    deviceKey = localDeviceKey,
+                    deviceName = deviceName,
+                    userEmail = currentUserEmail,
+                    keyStatus = license?.keyStatus() ?: DeviceKeyStatus.PENDING,
+                    syncErrorMessage = syncError,
+                    onRefreshStatus = { accessViewModel.refreshAll() },
+                    onSignOut = onSignOut
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun EliteWorkspace(
-    eliteViewModel: EliteViewModel
+    eliteViewModel: EliteViewModel,
+    isAdmin: Boolean = false,
+    appRunMode: AppRunMode = AppRunMode.ACTIVE,
+    userEmail: String = "",
+    onOpenAdminPanel: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -419,8 +643,35 @@ fun EliteWorkspace(
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar("Reloading Facebook...")
                         }
-                    }
+                    },
+                    isAdmin = isAdmin,
+                    appRunMode = appRunMode,
+                    userEmail = userEmail,
+                    onOpenAdminPanel = onOpenAdminPanel,
+                    onSignOut = onSignOut
                 )
+
+                if (isAdmin && appRunMode != AppRunMode.ACTIVE) {
+                    val bannerColor = if (appRunMode == AppRunMode.OFF) Color(0xFF9F1239) else Color(0xFFB45309)
+                    val bannerText = if (appRunMode == AppRunMode.OFF) {
+                        "ADMIN NOTICE: App is currently OFF for users • Tap to turn ON"
+                    } else {
+                        "ADMIN NOTICE: App Update screen is active for users • Tap to manage"
+                    }
+                    androidx.compose.material3.Surface(
+                        onClick = onOpenAdminPanel,
+                        color = bannerColor,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = bannerText,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
 
                 // Control Deck: Dark Mode & Desktop Site + UID, Cookies, 2x Speed + Pass Setup & 1-Tap Auto Create
                 EliteBottomControls(

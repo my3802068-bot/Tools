@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Refresh
+import com.example.data.AppRunMode
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +69,11 @@ fun EliteTopBar(
     onSelectAccountCount: (Int) -> Unit,
     onSetAutoMode: (Boolean) -> Unit,
     onReloadAll: () -> Unit,
+    isAdmin: Boolean = false,
+    appRunMode: AppRunMode = AppRunMode.ACTIVE,
+    userEmail: String = "",
+    onOpenAdminPanel: () -> Unit = {},
+    onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -183,11 +191,47 @@ fun EliteTopBar(
                     }
                 }
 
-                // Top Bar Action Icons: Clear Data, Force/Official App Selector, and 3-Dot Menu
+                // Top Bar Action Icons: Admin (if verified admin), Clear Data, Force/Official App Selector, and 3-Dot Menu
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    if (isAdmin) {
+                        val modeDotColor = when (appRunMode) {
+                            AppRunMode.ACTIVE -> Color(0xFF10B981)
+                            AppRunMode.UPDATING -> Color(0xFFF59E0B)
+                            AppRunMode.OFF -> Color(0xFFFB7185)
+                        }
+                        IconButton(
+                            onClick = onOpenAdminPanel,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("top_admin_panel_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFFACC15).copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AdminPanelSettings,
+                                    contentDescription = "Leader Admin Panel",
+                                    tint = Color(0xFFFACC15),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(modeDotColor)
+                                )
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = onClearAllData,
                         modifier = Modifier
@@ -489,6 +533,46 @@ fun EliteTopBar(
                                 onClick = {
                                     menuExpanded = false
                                     onReloadAll()
+                                }
+                            )
+
+                            if (isAdmin) {
+                                val adminBadge = when (appRunMode) {
+                                    AppRunMode.ACTIVE -> "ON"
+                                    AppRunMode.OFF -> "OFF"
+                                    AppRunMode.UPDATING -> "UPDATE"
+                                }
+                                val adminBadgeColor = when (appRunMode) {
+                                    AppRunMode.ACTIVE -> Color(0xFF10B981)
+                                    AppRunMode.OFF -> Color(0xFFFB7185)
+                                    AppRunMode.UPDATING -> Color(0xFFF59E0B)
+                                }
+                                MenuActionRow(
+                                    icon = Icons.Default.AdminPanelSettings,
+                                    iconTint = Color(0xFFFACC15),
+                                    title = "Admin Control Panel",
+                                    badgeText = adminBadge,
+                                    badgeColor = adminBadgeColor,
+                                    testTag = "menu_admin_panel_button",
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenAdminPanel()
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider(color = Color(0xFF1F2D45))
+
+                            MenuActionRow(
+                                icon = Icons.AutoMirrored.Filled.Logout,
+                                iconTint = Color(0xFF94A3B8),
+                                title = if (userEmail.isNotBlank()) "Sign Out (${userEmail.substringBefore('@')})" else "Sign Out",
+                                badgeText = "EXIT",
+                                badgeColor = Color(0xFF64748B),
+                                testTag = "menu_sign_out_button",
+                                onClick = {
+                                    menuExpanded = false
+                                    onSignOut()
                                 }
                             )
                         }

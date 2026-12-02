@@ -336,4 +336,131 @@ test("User-scoped SMS history subcollection supports create, partial OTP update,
       .doc("num_12345")
       .get()
   );
+  await assertFails(unauthAppConfigGet(testEnv));
 });
+
+async function unauthAppConfigGet(env) {
+  return env.unauthenticatedContext().firestore().collection("app_config").doc("global").get();
+}
+
+test("Global app_config: only verified admin can create/update ON/OFF/updating; non-admins can only read global doc", async () => {
+  const past = new Date(Date.now() - 5000);
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, {
+      email: "alice@example.com",
+      email_verified: true,
+    })
+    .firestore();
+  const spoofedAdminDb = testEnv
+    .authenticatedContext("attacker_uid", {
+      email: ADMIN_EMAIL,
+      email_verified: false,
+    })
+    .firestore();
+  const realAdminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+
+  // Unauthenticated get/write rejected
+  await assertFails(
+    testEnv.unauthenticatedContext().firestore().collection("app_config").doc("global").get()
+  );
+
+  // Non-admin & spoofed admin CANNOT create or update app_config
+  await assertFails(
+    aliceDb.collection("app_config").doc("global").set({
+      appStatus: "active",
+      statusMessage: "Hacked",
+      latestVersion: "1.0",
+      updatedByUid: ALICE_UID,
+      updatedAt: past,
+    })
+  );
+  await assertFails(
+    spoofedAdminDb.collection("app_config").doc("global").set({
+      appStatus: "off",
+      statusMessage: "Spoofed off",
+      latestVersion: "1.0",
+      updatedByUid: "attacker_uid",
+      updatedAt: past,
+    })
+  );
+
+  // Non-admin CANNOT list collection
+  await assertFails(aliceDb.collection("app_config").get());
+
+  // Verified admin creates global config as active
+  await assertSucceeds(
+    realAdminDb.collection("app_config").doc("global").set({
+      appStatus: "active",
+      statusMessage: "E lite services running normally",
+      latestVersion: "1.0",
+      updatedByUid: ADMIN_UID,
+      updatedAt: past,
+    })
+  );
+
+  // Authenticated non-admin can get("global") to check ON/OFF/Updating status
+  await assertSucceeds(aliceDb.collection("app_config").doc("global").get());
+
+  // Non-admin CANNOT turn app off/on or write ghost fields
+  await assertFails(
+    aliceDb.collection("app_config").doc("global").update({
+      appStatus: "off",
+      updatedByUid: ALICE_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    realAdminDb.collection("app_config").doc("global").set({
+      appStatus: "invalid_mode",
+      statusMessage: "Bad",
+      latestVersion: "1.0",
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    realAdminDb.collection("app_config").doc("other_doc").set({
+      appStatus: "off",
+      statusMessage: "Wrong doc ID",
+      latestVersion: "1.0",
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    realAdminDb.collection("app_config").doc("global").update({
+      appStatus: "updating",
+      statusMessage: "Future timestamp attack",
+      latestVersion: "1.0",
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() + 120000),
+    })
+  );
+
+  // Verified admin switches to updating & off & back to active
+  await assertSucceeds(
+    realAdminDb.collection("app_config").doc("global").update({
+      appStatus: "updating",
+      statusMessage: "অ্যাপ আপডেটের কাজ চলতেছে, কিছুক্ষণ পর আবার চেষ্টা করুন।",
+      latestVersion: "1.1",
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    realAdminDb.collection("app_config").doc("global").update({
+      appStatus: "off",
+      statusMessage: "App temporarily turned OFF by Admin.",
+      latestVersion: "1.1",
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(realAdminDb.collection("app_config").doc("global").delete());
+});
+
