@@ -1,0 +1,370 @@
+package com.example.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class Cloud2009Api {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val apiKey = "MK9N54KN7JE"
+
+    private suspend fun executeGet(pathWithQuery: String): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("$BASE_URL$pathWithQuery")
+                .header("mauthapi", apiKey)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful || raw.isBlank()) {
+                    return@withContext Result.failure(Exception("Source 3 HTTP error (${response.code})"))
+                }
+                val json = JSONObject(raw)
+                return@withContext Result.success(json)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun executePost(path: String, jsonBody: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("$BASE_URL$path")
+                .header("mauthapi", apiKey)
+                .header("Accept", "application/json")
+                .post(jsonBody.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful || raw.isBlank()) {
+                    return@withContext Result.failure(Exception("Source 3 HTTP error (${response.code})"))
+                }
+                val json = JSONObject(raw)
+                return@withContext Result.success(json)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchActiveRanges(): Result<List<SmsLyticRangeItem>> = coroutineScope {
+        val liveAccessDeferred = async { executeGet("/liveaccess") }
+        val consoleDeferred = async { executeGet("/console") }
+
+        val liveRes = liveAccessDeferred.await()
+        val consoleRes = consoleDeferred.await()
+
+        if (liveRes.isFailure && consoleRes.isFailure) {
+            return@coroutineScope Result.failure(
+                liveRes.exceptionOrNull() ?: consoleRes.exceptionOrNull() ?: Exception("Invalid response")
+            )
+        }
+
+        val consoleRangeCounts = mutableMapOf<String, Int>()
+        val consoleRangeLastAt = mutableMapOf<String, Long>()
+        val consoleHits = consoleRes.getOrNull()?.optJSONObject("data")?.optJSONArray("hits")
+        if (consoleHits != null) {
+            for (i in 0 until consoleHits.length()) {
+                val h = consoleHits.optJSONObject(i) ?: continue
+                val sid = h.optString("sid", "")
+                if (!isFacebookService(sid)) continue
+                val range = h.optString("range", "").trim()
+                if (range.isEmpty()) continue
+                consoleRangeCounts[range] = (consoleRangeCounts[range] ?: 0) + 1
+                val ts = normalizeUnixSeconds(h.optLong("time", 0L))
+                consoleRangeLastAt[range] = maxOf(consoleRangeLastAt[range] ?: 0L, ts)
+            }
+        }
+
+        val merged = linkedMapOf<String, SmsLyticRangeItem>()
+        val servicesArr = liveRes.getOrNull()?.optJSONObject("data")?.optJSONArray("services") ?: JSONArray()
+        for (i in 0 until servicesArr.length()) {
+            val serviceObj = servicesArr.optJSONObject(i) ?: continue
+            val sid = serviceObj.optString("sid", "")
+            if (!isFacebookService(sid)) continue
+            val serviceLastAt = normalizeUnixSeconds(serviceObj.optLong("last_at", 0L))
+            val rangesArr = serviceObj.optJSONArray("ranges") ?: continue
+            for (j in 0 until rangesArr.length()) {
+                val range = rangesArr.optString(j).trim()
+                if (range.isEmpty()) continue
+                val prefix = range.replace("X", "", ignoreCase = true)
+                val country = CountryFlagHelper.countryNameFor("", prefix)
+                val dialCode = CountryFlagHelper.dialCodeFor(country, prefix)
+                val hitCount = consoleRangeCounts[range] ?: 1
+                val lastAt = maxOf(consoleRangeLastAt[range] ?: 0L, serviceLastAt)
+                merged[range] = SmsLyticRangeItem(
+                    range = range,
+                    service = "Facebook",
+                    tag = if (hitCount >= 2) "Hot Traffic" else "Live Access",
+                    hits = hitCount,
+                    country = country,
+                    dialCode = dialCode,
+                    lastAt = lastAt,
+                    flagEmoji = CountryFlagHelper.flagFor(country, prefix)
+                )
+            }
+        }
+
+        // Also include any Facebook ranges seen directly on /console live feed
+        consoleRangeCounts.forEach { (range, count) ->
+            if (!merged.containsKey(range)) {
+                val prefix = range.replace("X", "", ignoreCase = true)
+                val country = CountryFlagHelper.countryNameFor("", prefix)
+                val dialCode = CountryFlagHelper.dialCodeFor(country, prefix)
+                merged[range] = SmsLyticRangeItem(
+                    range = range,
+                    service = "Facebook",
+                    tag = "Console Live",
+                    hits = count,
+                    country = country,
+                    dialCode = dialCode,
+                    lastAt = consoleRangeLastAt[range] ?: (System.currentTimeMillis() / 1000L),
+                    flagEmoji = CountryFlagHelper.flagFor(country, prefix)
+                )
+            }
+        }
+
+        val sorted = merged.values.sortedWith(
+            compareByDescending<SmsLyticRangeItem> { it.hits }
+                .thenByDescending { it.lastAt }
+        )
+        Result.success(sorted)
+    }
+
+    suspend fun fetchLiveConsole(): Result<LiveConsoleSnapshot> = withContext(Dispatchers.IO) {
+        val res = executeGet("/console")
+        res.onFailure { return@withContext Result.failure(it) }
+        val root = res.getOrNull() ?: return@withContext Result.failure(Exception("Invalid console response"))
+        val dataObj = root.optJSONObject("data") ?: JSONObject()
+        val hitsArr = dataObj.optJSONArray("hits") ?: JSONArray()
+
+        val fbHits = mutableListOf<LiveConsoleHit>()
+        val rangeHitCounts = mutableMapOf<String, Int>()
+        val rawItems = mutableListOf<Triple<String, String, Long>>()
+
+        for (i in 0 until hitsArr.length()) {
+            val h = hitsArr.optJSONObject(i) ?: continue
+            val sid = h.optString("sid", "").trim()
+            if (!isFacebookService(sid)) continue
+            val range = h.optString("range", "").trim()
+            val message = h.optString("message", "").trim()
+            val tsSec = normalizeUnixSeconds(h.optLong("time", 0L))
+            if (range.isNotEmpty()) {
+                rangeHitCounts[range] = (rangeHitCounts[range] ?: 0) + 1
+            }
+            rawItems.add(Triple(range, message, tsSec))
+        }
+
+        rawItems.forEachIndexed { idx, (range, message, tsSec) ->
+            val prefix = range.replace("X", "", ignoreCase = true)
+            val country = CountryFlagHelper.countryNameFor("", prefix)
+            val dialCode = CountryFlagHelper.dialCodeFor(country, prefix)
+            val countForRange = rangeHitCounts[range] ?: 1
+            fbHits.add(
+                LiveConsoleHit(
+                    id = idx.toLong() + 1L,
+                    ts = tsSec,
+                    range = range,
+                    service = "Facebook",
+                    message = message,
+                    country = country,
+                    dialCode = dialCode,
+                    lang = "en",
+                    server = "Source 3",
+                    sourcePanel = 2,
+                    hitCount = countForRange,
+                    bulk = false,
+                    flagEmoji = CountryFlagHelper.flagFor(country, prefix)
+                )
+            )
+        }
+
+        val sortedHits = fbHits.sortedByDescending { it.ts }
+        val topRanges = rangeHitCounts.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value }
+        val topCountries = fbHits.groupBy { it.country }.map { (k, v) -> k to v.size }.sortedByDescending { it.second }.take(5)
+
+        Result.success(
+            LiveConsoleSnapshot(
+                hits = sortedHits,
+                total = sortedHits.size,
+                perMin = emptyList(),
+                topRanges = topRanges,
+                topCountries = topCountries,
+                maxHitId = sortedHits.size.toLong()
+            )
+        )
+    }
+
+    suspend fun fetchSuccessOtpHistory(): Result<List<SmsLyticNumberData>> = withContext(Dispatchers.IO) {
+        val res = executeGet("/success-otp")
+        res.onFailure { return@withContext Result.failure(it) }
+        val root = res.getOrNull() ?: return@withContext Result.failure(Exception("Invalid response"))
+        val otps = root.optJSONObject("data")?.optJSONArray("otps") ?: JSONArray()
+        val list = mutableListOf<SmsLyticNumberData>()
+        for (i in otps.length() - 1 downTo 0) {
+            val obj = otps.optJSONObject(i) ?: continue
+            val noPlus = obj.optString("number", "").removePrefix("+")
+            if (noPlus.isBlank()) continue
+            val msg = obj.optString("message", "")
+            val country = CountryFlagHelper.countryNameFor("", noPlus)
+            val dial = CountryFlagHelper.dialCodeFor(country, noPlus)
+            val tsSec = normalizeUnixSeconds(obj.optLong("time", 0L))
+            list.add(
+                SmsLyticNumberData(
+                    id = obj.optString("otp_id", noPlus).hashCode().toLong(),
+                    number = "+$noPlus",
+                    fullNumber = "+$noPlus",
+                    noPlusNumber = noPlus,
+                    country = country,
+                    dialCode = dial,
+                    operator = "Facebook",
+                    status = "success",
+                    otp = extractOtpCode(msg),
+                    message = msg,
+                    range = if (noPlus.length >= 6) "${noPlus.take(6)}XXX" else noPlus,
+                    timestampSec = tsSec
+                )
+            )
+        }
+        Result.success(list)
+    }
+
+    suspend fun requestNumber(range: String): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
+        val rid = range.replace("X", "", ignoreCase = true).trim()
+        val body = JSONObject().apply {
+            put("rid", rid)
+        }
+        val res = executePost("/getnum", body)
+        res.onFailure { return@withContext Result.failure(it) }
+        val root = res.getOrNull() ?: return@withContext Result.failure(Exception("Invalid response"))
+        val data = root.optJSONObject("data") ?: run {
+            val errMsg = root.optString("message", "No free number available right now")
+            return@withContext Result.failure(Exception(errMsg))
+        }
+
+        val fullNum = data.optString("no_plus_number", data.optString("full_number", "")).removePrefix("+")
+        val rawNum = data.optString("full_number", "+$fullNum")
+        val country = CountryFlagHelper.countryNameFor(data.optString("country", ""), fullNum.ifBlank { rid })
+        val dialCode = CountryFlagHelper.dialCodeFor(country, fullNum.ifBlank { rid })
+        val operator = data.optString("operator", "Facebook")
+
+        Result.success(
+            SmsLyticNumberData(
+                id = System.currentTimeMillis(),
+                number = rawNum,
+                fullNumber = if (rawNum.startsWith("+")) rawNum else "+$rawNum",
+                noPlusNumber = fullNum,
+                country = country,
+                dialCode = dialCode,
+                operator = operator,
+                status = "pending",
+                otp = "",
+                message = "",
+                range = range,
+                timestampSec = System.currentTimeMillis() / 1000L
+            )
+        )
+    }
+
+    suspend fun pollNumberOtp(numberWithoutPlus: String, waitSeconds: Int = 25): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
+        val timeoutMs = (waitSeconds * 1000L).coerceAtLeast(5000L)
+
+        while (true) {
+            val res = executeGet("/success-otp")
+            res.onSuccess { root ->
+                val data = root.optJSONObject("data") ?: JSONObject()
+                val otps = data.optJSONArray("otps")
+                if (otps != null) {
+                    for (i in otps.length() - 1 downTo 0) {
+                        val latest = otps.optJSONObject(i) ?: continue
+                        val num = latest.optString("number", "").removePrefix("+")
+                        if (num == numberWithoutPlus || numberWithoutPlus.endsWith(num) || num.endsWith(numberWithoutPlus)) {
+                            val msg = latest.optString("message", "")
+                            val code = extractOtpCode(msg)
+                            val country = CountryFlagHelper.countryNameFor("", numberWithoutPlus)
+                            return@withContext Result.success(
+                                SmsLyticNumberData(
+                                    id = System.currentTimeMillis(),
+                                    number = "+$numberWithoutPlus",
+                                    fullNumber = "+$numberWithoutPlus",
+                                    noPlusNumber = numberWithoutPlus,
+                                    country = country,
+                                    dialCode = CountryFlagHelper.dialCodeFor(country, numberWithoutPlus),
+                                    operator = "Facebook",
+                                    status = "success",
+                                    otp = code,
+                                    message = msg,
+                                    range = "",
+                                    timestampSec = normalizeUnixSeconds(latest.optLong("time", 0L))
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (System.currentTimeMillis() - startMs >= timeoutMs) {
+                break
+            }
+            delay(3000L)
+        }
+
+        val fallbackCountry = CountryFlagHelper.countryNameFor("", numberWithoutPlus)
+        Result.success(
+            SmsLyticNumberData(
+                id = System.currentTimeMillis(),
+                number = "+$numberWithoutPlus",
+                fullNumber = "+$numberWithoutPlus",
+                noPlusNumber = numberWithoutPlus,
+                country = fallbackCountry,
+                dialCode = CountryFlagHelper.dialCodeFor(fallbackCountry, numberWithoutPlus),
+                operator = "Facebook",
+                status = "pending",
+                otp = "",
+                message = "",
+                range = ""
+            )
+        )
+    }
+
+    private fun extractOtpCode(text: String): String {
+        if (text.isBlank()) return ""
+        val match = Regex("""\b(\d{4,8})\b""").find(text)
+        return match?.groupValues?.getOrNull(1).orEmpty().ifBlank { text.take(10) }
+    }
+
+    private fun isFacebookService(name: String): Boolean {
+        val lower = name.trim().lowercase()
+        return lower == "facebook" || lower == "fb" || lower.contains("facebook") || lower.contains("meta")
+    }
+
+    private fun normalizeUnixSeconds(raw: Long): Long {
+        if (raw <= 0L) return System.currentTimeMillis() / 1000L
+        return if (raw > 10_000_000_000L) raw / 1000L else raw
+    }
+
+    companion object {
+        private const val BASE_URL = "https://api.2oo9.cloud/MXS47FLFX0U/tnevs/@public/api"
+    }
+}
