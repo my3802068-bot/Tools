@@ -68,6 +68,8 @@ fun ForceFacebookAppSheet(
     installedApps: List<InstalledFacebookApp>,
     selectedPackage: String?,
     currentPageUrl: String?,
+    accountCount: Int,
+    onSelectAccountCount: (Int) -> Unit,
     onRefreshApps: () -> Unit,
     onSelectApp: (InstalledFacebookApp?) -> Unit,
     onRunInsideElite: (app: InstalledFacebookApp?, targetUrl: String?) -> Unit,
@@ -123,13 +125,13 @@ fun ForceFacebookAppSheet(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Force Join (Inside E lite)",
+                            text = "Facebook Official & Force Join",
                             color = Color.White,
                             fontSize = 16.5.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Select any Facebook app to run inside E lite without leaving",
+                            text = "Run Official Facebook & Force Join inside E lite Cloud panes",
                             color = NeonCyan,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
@@ -157,14 +159,52 @@ fun ForceFacebookAppSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 1 / 2 / 3 Cloud selector inside Force Join sheet
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    1 to "1 Cloud",
+                    2 to "2 Cloud",
+                    3 to "3 Cloud"
+                ).forEach { (count, title) ->
+                    val selected = accountCount == count
+                    Surface(
+                        onClick = { onSelectAccountCount(count) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) FbBlue.copy(alpha = 0.26f) else FbSurfaceDark,
+                        border = BorderStroke(
+                            1.1.dp,
+                            if (selected) NeonCyan else Color(0xFF283B5E)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .testTag("force_sheet_cloud_$count")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = title,
+                                color = if (selected) Color.White else Color(0xFF94A3B8),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             OutlinedTextField(
                 value = joinLinkInput,
                 onValueChange = { joinLinkInput = it },
                 placeholder = {
                     Text(
-                        text = "Paste Facebook / Face Join link (optional)",
+                        text = "Paste Facebook / Force Join link (fb:// or https://)",
                         color = Color(0xFF64748B),
                         fontSize = 12.sp
                     )
@@ -184,7 +224,7 @@ fun ForceFacebookAppSheet(
                     .testTag("force_join_link_input")
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             LazyColumn(
                 modifier = Modifier
@@ -192,19 +232,19 @@ fun ForceFacebookAppSheet(
                     .heightIn(max = 310.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Default Built-in E lite option
+                // Built-in Facebook Official (Cloud) Engine
                 item {
-                    val isBuiltInSelected = selectedPackage == null
+                    val isOfficialSelected = selectedPackage == null || selectedPackage == "com.facebook.katana"
                     Surface(
                         onClick = {
                             onSelectApp(null)
                             onRunInsideElite(null, joinLinkInput)
                         },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isBuiltInSelected) Color(0xFF132C4A) else FbSurfaceDark,
+                        color = if (isOfficialSelected) Color(0xFF132C4A) else FbSurfaceDark,
                         border = BorderStroke(
                             1.2.dp,
-                            if (isBuiltInSelected) NeonCyan else Color(0xFF283B5E)
+                            if (isOfficialSelected) NeonCyan else Color(0xFF283B5E)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -227,7 +267,107 @@ fun ForceFacebookAppSheet(
                                         .clip(CircleShape)
                                         .background(
                                             Brush.linearGradient(
-                                                colors = listOf(FbBlue, NeonVioletDeep)
+                                                colors = listOf(FbBlue, Color(0xFF2563EB))
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "f",
+                                        color = Color.White,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "Facebook Official (Cloud)",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = NeonEmerald.copy(alpha = 0.2f),
+                                            border = BorderStroke(0.8.dp, NeonEmeraldBright.copy(alpha = 0.6f))
+                                        ) {
+                                            Text(
+                                                text = "OFFICIAL",
+                                                color = NeonEmeraldBright,
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Full Official Facebook & Force Join in E lite Cloud",
+                                        color = NeonCyan,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            if (isOfficialSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = NeonEmeraldBright,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Built-in Facebook Lite (Fast Cloud) Engine
+                item {
+                    val fastLiteApp = remember {
+                        InstalledFacebookApp(
+                            packageName = "elite_fast_lite",
+                            label = "Lite (Cloud)",
+                            icon = null,
+                            isClone = false,
+                            isLite = true,
+                            isOfficial = false
+                        )
+                    }
+                    val isLiteSelected = selectedPackage == "elite_fast_lite"
+                    Surface(
+                        onClick = {
+                            onSelectApp(fastLiteApp)
+                            onRunInsideElite(fastLiteApp, joinLinkInput)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isLiteSelected) Color(0xFF132C4A) else FbSurfaceDark,
+                        border = BorderStroke(
+                            1.2.dp,
+                            if (isLiteSelected) NeonCyan else Color(0xFF283B5E)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("force_app_fast_lite")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(NeonCyanDeep, NeonVioletDeep)
                                             )
                                         ),
                                     contentAlignment = Alignment.Center
@@ -242,19 +382,19 @@ fun ForceFacebookAppSheet(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "E lite Default",
+                                        text = "Facebook Lite (Fast Cloud)",
                                         color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Standard multi-pane mode inside E lite",
-                                        color = NeonCyan,
+                                        text = "Ultra-light mbasic mode for slow networks",
+                                        color = Color(0xFF94A3B8),
                                         fontSize = 11.sp
                                     )
                                 }
                             }
-                            if (isBuiltInSelected) {
+                            if (isLiteSelected) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Selected",
@@ -350,6 +490,22 @@ fun ForceFacebookAppSheet(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            if (app.isOfficial) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = NeonEmerald.copy(alpha = 0.22f),
+                                                    border = BorderStroke(0.8.dp, NeonEmeraldBright.copy(alpha = 0.6f))
+                                                ) {
+                                                    Text(
+                                                        text = "Official",
+                                                        color = NeonEmeraldBright,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
                                             if (app.isLite) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Surface(
@@ -470,9 +626,9 @@ fun ForceFacebookAppSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (selectedApp != null) {
-                            "Run ${selectedApp.label} Inside E lite"
+                            "Force Join (${selectedApp.label}) • ${accountCount}C"
                         } else {
-                            "Face Join • Run Inside E lite"
+                            "Force Join (Facebook Official) • ${accountCount}C"
                         },
                         color = Color.White,
                         fontSize = 14.sp,

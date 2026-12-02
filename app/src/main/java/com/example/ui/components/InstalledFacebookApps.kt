@@ -18,7 +18,8 @@ data class InstalledFacebookApp(
     val label: String,
     val icon: ImageBitmap?,
     val isClone: Boolean = false,
-    val isLite: Boolean = false
+    val isLite: Boolean = false,
+    val isOfficial: Boolean = false
 )
 
 object FacebookAppHelper {
@@ -80,7 +81,8 @@ object FacebookAppHelper {
                     label = label,
                     icon = drawable?.toSafeImageBitmap(),
                     isClone = isCloneHint || (pkg !in KNOWN_FB_PACKAGES),
-                    isLite = isLitePackageOrLabel(pkg, label)
+                    isLite = isLitePackageOrLabel(pkg, label),
+                    isOfficial = pkg == "com.facebook.katana"
                 )
             } catch (_: Throwable) {
                 // Not installed or not visible
@@ -154,7 +156,8 @@ object FacebookAppHelper {
         }
 
         return discovered.values.sortedWith(
-            compareBy<InstalledFacebookApp> { it.isClone }
+            compareByDescending<InstalledFacebookApp> { it.isOfficial }
+                .thenBy { it.isClone }
                 .thenBy { it.label.lowercase() }
         )
     }

@@ -154,14 +154,14 @@ fun EliteTopBar(
                         }
 
                         val statusText = buildString {
-                            append(if (accountCount == 1) "1 Account" else "$accountCount Cloud")
+                            append(if (accountCount == 1) "1 Cloud" else "$accountCount Cloud")
                             if (accountCount > 1) {
                                 append(if (isAutoMode) " • Sync ON" else " • Manual")
                             }
                             if (!activeRangeLabel.isNullOrBlank()) {
                                 append(" • $activeRangeLabel")
-                            } else if (!forcedAppLabel.isNullOrBlank()) {
-                                append(" • $forcedAppLabel")
+                            } else {
+                                append(" • ${forcedAppLabel ?: "Official FB"}")
                             }
                         }
 
@@ -172,7 +172,7 @@ fun EliteTopBar(
                                 accountCount > 1 && isAutoMode -> Color(0xFF34D399)
                                 !forcedAppLabel.isNullOrBlank() -> Color(0xFF38BDF8)
                                 accountCount > 1 -> Color(0xFFFBBF24)
-                                else -> Color(0xFF94A3B8)
+                                else -> Color(0xFF60A5FA)
                             },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -183,7 +183,7 @@ fun EliteTopBar(
                     }
                 }
 
-                // Top Bar Action Icons: Clear Data, Force App Selector, and 3-Dot Menu
+                // Top Bar Action Icons: Clear Data, Force/Official App Selector, and 3-Dot Menu
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -231,20 +231,20 @@ fun EliteTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Apps,
-                                contentDescription = "Force Facebook App",
+                                contentDescription = "Facebook Official & Force Join",
                                 tint = if (forcedAppLabel != null) Color(0xFF34D399) else Color(0xFF38BDF8),
                                 modifier = Modifier.size(20.dp)
                             )
-                            if (forcedAppLabel != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF34D399))
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (forcedAppLabel != null) Color(0xFF34D399) else FbBlue
+                                    )
+                            )
                         }
                     }
 

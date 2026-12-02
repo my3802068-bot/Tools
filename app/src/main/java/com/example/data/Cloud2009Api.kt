@@ -93,7 +93,8 @@ class Cloud2009Api {
             for (i in 0 until consoleHits.length()) {
                 val h = consoleHits.optJSONObject(i) ?: continue
                 val sid = h.optString("sid", "")
-                if (!isFacebookService(sid)) continue
+                val msg = h.optString("message", "")
+                if (!isFacebookService(sid) && !isFacebookMessage(msg)) continue
                 val range = h.optString("range", "").trim()
                 if (range.isEmpty()) continue
                 consoleRangeCounts[range] = (consoleRangeCounts[range] ?: 0) + 1
@@ -140,7 +141,7 @@ class Cloud2009Api {
                 merged[range] = SmsLyticRangeItem(
                     range = range,
                     service = "Facebook",
-                    tag = "Console Live",
+                    tag = if (count >= 2) "Hot Traffic" else "Console Live",
                     hits = count,
                     country = country,
                     dialCode = dialCode,
@@ -167,16 +168,22 @@ class Cloud2009Api {
         val fbHits = mutableListOf<LiveConsoleHit>()
         val rangeHitCounts = mutableMapOf<String, Int>()
         val rawItems = mutableListOf<Triple<String, String, Long>>()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val perMinBuckets = IntArray(30)
 
         for (i in 0 until hitsArr.length()) {
             val h = hitsArr.optJSONObject(i) ?: continue
             val sid = h.optString("sid", "").trim()
-            if (!isFacebookService(sid)) continue
-            val range = h.optString("range", "").trim()
             val message = h.optString("message", "").trim()
+            if (!isFacebookService(sid) && !isFacebookMessage(message)) continue
+            val range = h.optString("range", "").trim()
             val tsSec = normalizeUnixSeconds(h.optLong("time", 0L))
             if (range.isNotEmpty()) {
                 rangeHitCounts[range] = (rangeHitCounts[range] ?: 0) + 1
+            }
+            val ageMin = ((nowSec - tsSec).coerceAtLeast(0L) / 60L).toInt()
+            if (ageMin in 0..29) {
+                perMinBuckets[29 - ageMin]++
             }
             rawItems.add(Triple(range, message, tsSec))
         }
@@ -213,7 +220,7 @@ class Cloud2009Api {
             LiveConsoleSnapshot(
                 hits = sortedHits,
                 total = sortedHits.size,
-                perMin = emptyList(),
+                perMin = perMinBuckets.toList(),
                 topRanges = topRanges,
                 topCountries = topCountries,
                 maxHitId = sortedHits.size.toLong()
@@ -229,9 +236,12 @@ class Cloud2009Api {
         val list = mutableListOf<SmsLyticNumberData>()
         for (i in otps.length() - 1 downTo 0) {
             val obj = otps.optJSONObject(i) ?: continue
-            val noPlus = obj.optString("number", "").removePrefix("+")
-            if (noPlus.isBlank()) continue
+            val sid = obj.optString("sid", "").trim()
             val msg = obj.optString("message", "")
+            if (sid.isNotBlank() && !isFacebookService(sid) && !isFacebookMessage(msg)) continue
+            if (sid.isBlank() && msg.isNotBlank() && !isFacebookMessage(msg)) continue
+            val noPlus = obj.optString("number", "").removePrefix("+").filter { it.isDigit() }
+            if (noPlus.length < 7) continue
             val country = CountryFlagHelper.countryNameFor("", noPlus)
             val dial = CountryFlagHelper.dialCodeFor(country, noPlus)
             val tsSec = normalizeUnixSeconds(obj.optLong("time", 0L))
@@ -350,7 +360,7 @@ class Cloud2009Api {
             if (System.currentTimeMillis() - startMs >= timeoutMs) {
                 break
             }
-            delay(3000L)
+            delay(2500L)
         }
 
         val fallbackCountry = CountryFlagHelper.countryNameFor("", cleanTarget)
@@ -373,13 +383,20 @@ class Cloud2009Api {
 
     private fun extractOtpCode(text: String): String {
         if (text.isBlank()) return ""
+        val fbMatch = Regex("""FB[-\s:]*(\d{4,8})\b""", RegexOption.IGNORE_CASE).find(text)
+        if (fbMatch != null) return fbMatch.groupValues[1]
         val match = Regex("""\b(\d{4,8})\b""").find(text)
         return match?.groupValues?.getOrNull(1).orEmpty().ifBlank { text.take(10) }
     }
 
     private fun isFacebookService(name: String): Boolean {
         val lower = name.trim().lowercase()
-        return lower == "facebook" || lower == "fb" || lower.contains("facebook") || lower.contains("meta")
+        return lower == "facebook" || lower == "fb" || lower == "face" || lower.contains("facebook") || lower.contains("meta")
+    }
+
+    private fun isFacebookMessage(text: String): Boolean {
+        val lower = text.lowercase()
+        return lower.contains("facebook") || lower.contains("fb-") || lower.contains("fb code") || lower.contains("meta")
     }
 
     private fun normalizeUnixSeconds(raw: Long): Long {

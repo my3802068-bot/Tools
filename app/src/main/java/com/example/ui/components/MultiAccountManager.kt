@@ -230,7 +230,7 @@ class MultiAccountManager(
 
     fun selectForcedApp(app: InstalledFacebookApp?) {
         forcedAppPackage = app?.packageName
-        forcedAppLabel = app?.label
+        forcedAppLabel = app?.label ?: "Official FB"
         isForcedLiteMode = app?.isLite == true
         for (idx in 0 until accountCount) {
             val view = webViews[idx] ?: continue
@@ -241,7 +241,7 @@ class MultiAccountManager(
 
     fun runForceInsideElite(app: InstalledFacebookApp?, rawTargetUrl: String?) {
         forcedAppPackage = app?.packageName
-        forcedAppLabel = app?.label
+        forcedAppLabel = app?.label ?: "Official FB"
         isForcedLiteMode = app?.isLite == true
 
         val explicitTarget = resolveInsideFacebookUrl(rawTargetUrl)
@@ -285,7 +285,17 @@ class MultiAccountManager(
             else -> "https://m.facebook.com"
         }
         return when {
-            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> {
+                try {
+                    val uri = Uri.parse(trimmed)
+                    if (uri.host?.contains("l.facebook.com", ignoreCase = true) == true) {
+                        val unwrapped = uri.getQueryParameter("u")
+                        if (!unwrapped.isNullOrBlank()) return unwrapped
+                    }
+                } catch (_: Throwable) {
+                }
+                trimmed
+            }
             trimmed.startsWith("fb://facewebmodal/f") -> {
                 try {
                     val uri = Uri.parse(trimmed)
@@ -306,10 +316,28 @@ class MultiAccountManager(
                 val id = trimmed.removePrefix("fb://page/").trim('/')
                 "$base/$id"
             }
+            trimmed.startsWith("fb://story/") -> {
+                val id = trimmed.removePrefix("fb://story/").trim('/')
+                "$base/story.php?story_fbid=$id"
+            }
+            trimmed.startsWith("fb://photo/") -> {
+                val id = trimmed.removePrefix("fb://photo/").trim('/')
+                "$base/photo.php?fbid=$id"
+            }
+            trimmed.startsWith("fb://video/") -> {
+                val id = trimmed.removePrefix("fb://video/").trim('/')
+                "$base/watch/?v=$id"
+            }
+            trimmed.startsWith("fb://notifications") -> "$base/notifications.php"
+            trimmed.startsWith("fb://friends") -> "$base/friends/"
+            trimmed.startsWith("fb-messenger://") -> "$base/messages/"
             trimmed.startsWith("fb://") -> "$base/"
-            trimmed.contains("facebook.com", ignoreCase = true) || trimmed.contains("fb.me", ignoreCase = true) ->
+            trimmed.contains("facebook.com", ignoreCase = true) ||
+                trimmed.contains("fb.me", ignoreCase = true) ||
+                trimmed.contains("fb.watch", ignoreCase = true) ||
+                trimmed.contains("fb.com", ignoreCase = true) ->
                 "https://$trimmed"
-            else -> "$base/$trimmed"
+            else -> "$base/${trimmed.trimStart('/')}"
         }
     }
 
@@ -1458,7 +1486,7 @@ class MultiAccountManager(
                 function canRunStep(stepKey) {
                     window.__eliteStepLast = window.__eliteStepLast || {};
                     var now = Date.now();
-                    var cooldown = window.__elite2x ? 950 : 1850;
+                    var cooldown = window.__elite2x ? 300 : 580;
                     var prev = window.__eliteStepLast[stepKey] || 0;
                     if (now - prev < cooldown) return false;
                     window.__eliteStepLast[stepKey] = now;
@@ -1669,7 +1697,7 @@ class MultiAccountManager(
                                 if (canRunStep('step_gender')) {
                                     setTimeout(function() {
                                         clickButtonByLabels(['next', 'continue'], true);
-                                    }, window.__elite2x ? 180 : 350);
+                                    }, window.__elite2x ? 80 : 150);
                                     return;
                                 }
                             }
@@ -1768,7 +1796,7 @@ class MultiAccountManager(
                 if (!window.__eliteAutoWatcherStarted) {
                     window.__eliteAutoWatcherStarted = true;
                     window.__eliteLastDupText = '';
-                    setInterval(function() {
+                    var checkDupAndAuto = function() {
                         if (window.__eliteAutoCreateActive) {
                             window.__eliteRunAutoFill(false);
                         }
@@ -1797,7 +1825,25 @@ class MultiAccountManager(
                                 }
                             } catch (e) {}
                         }
-                    }, 900);
+                    };
+
+                    try {
+                        var moTimer = null;
+                        var mo = new MutationObserver(function() {
+                            if (!window.__eliteAutoCreateActive) return;
+                            if (moTimer) return;
+                            moTimer = setTimeout(function() {
+                                moTimer = null;
+                                checkDupAndAuto();
+                            }, 90);
+                        });
+                        mo.observe(document.documentElement || document.body, {
+                            childList: true,
+                            subtree: true
+                        });
+                    } catch (e) {}
+
+                    setInterval(checkDupAndAuto, 320);
                 }
             })();
         """.trimIndent()

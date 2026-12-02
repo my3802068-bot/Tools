@@ -351,10 +351,10 @@ class EliteViewModel(
                         count = sl.hits,
                         lastAt = sl.lastAt,
                         bulk = false,
-                        isHot = sl.hits >= 20 || sl.tag.equals("Premium", true),
+                        isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
                         flagEmoji = sl.flagEmoji
                     )
-                }.sortedWith(compareByDescending<FacebookRangeItem> { it.count }.thenByDescending { it.isHot })
+                }.sortedWith(compareByDescending<FacebookRangeItem> { it.count }.thenByDescending { it.lastAt })
                 _smsLyticRangesState.update {
                     it.copy(isLoading = false, ranges = mapped, error = null)
                 }
@@ -465,6 +465,7 @@ class EliteViewModel(
                         it.copy(
                             isLoading = false,
                             hits = snapshot.hits,
+                            perMin = snapshot.perMin,
                             totalHits = snapshot.total,
                             error = null
                         )
@@ -474,7 +475,7 @@ class EliteViewModel(
                         it.copy(isLoading = false, error = err.message ?: "Source 2 console failed")
                     }
                 }
-                delay(5000L)
+                delay(4000L)
             }
         }
     }
@@ -493,6 +494,7 @@ class EliteViewModel(
                     it.copy(
                         isLoading = false,
                         hits = snapshot.hits,
+                        perMin = snapshot.perMin,
                         totalHits = snapshot.total,
                         error = null
                     )
@@ -516,6 +518,7 @@ class EliteViewModel(
                         it.copy(
                             isLoading = false,
                             hits = snapshot.hits,
+                            perMin = snapshot.perMin,
                             totalHits = snapshot.total,
                             error = null
                         )
@@ -525,7 +528,7 @@ class EliteViewModel(
                         it.copy(isLoading = false, error = err.message ?: "Source 3 console failed")
                     }
                 }
-                delay(5000L)
+                delay(4000L)
             }
         }
     }
@@ -544,6 +547,7 @@ class EliteViewModel(
                     it.copy(
                         isLoading = false,
                         hits = snapshot.hits,
+                        perMin = snapshot.perMin,
                         totalHits = snapshot.total,
                         error = null
                     )
@@ -660,7 +664,7 @@ class EliteViewModel(
                                 count = sl.hits,
                                 lastAt = sl.lastAt,
                                 bulk = false,
-                                isHot = sl.hits >= 20 || sl.tag.equals("Premium", true),
+                                isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
                                 flagEmoji = sl.flagEmoji
                             )
                         }
@@ -1055,7 +1059,7 @@ class EliteViewModel(
                         return@launch
                     }
                 } else {
-                    delay(2000L)
+                    delay(600L)
                 }
             }
         }
@@ -1157,7 +1161,7 @@ class EliteViewModel(
                     }
                     return@launch
                 } else {
-                    delay(2000L)
+                    delay(600L)
                 }
             }
         }
@@ -1259,7 +1263,7 @@ class EliteViewModel(
                     }
                     return@launch
                 } else {
-                    delay(2000L)
+                    delay(600L)
                 }
             }
         }

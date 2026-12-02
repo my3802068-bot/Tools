@@ -261,6 +261,8 @@ object CountryFlagHelper {
         "cote d'ivoire" to ("CI" to "225"),
         "côte d'ivoire" to ("CI" to "225"),
         "ivory coast" to ("CI" to "225"),
+        "car" to ("CF" to "236"),
+        "central african republic" to ("CF" to "236"),
         "democratic republic of the congo" to ("CD" to "243"),
         "congo democratic republic" to ("CD" to "243"),
         "dr congo" to ("CD" to "243"),

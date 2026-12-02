@@ -119,6 +119,7 @@ class ArzenSmsApi {
                     .url("$BASE_URL$pathWithQuery")
                     .header("X-API-Key", apiKey)
                     .header("Accept", "application/json")
+                    .header("User-Agent", "EliteAndroid/1.0")
 
                 if (method == "POST") {
                     val bodyStr = jsonBody?.toString() ?: "{}"
@@ -179,8 +180,12 @@ class ArzenSmsApi {
             }
         }
         Result.failure(
-            lastError ?: ArzenApiException("network_error", "Network request to ArzenSms failed")
+            lastError ?: ArzenApiException("network_error", "Network request to Source 1 failed")
         )
+    }
+
+    private fun normalizePrefix(rawRange: String): String {
+        return rawRange.trim().replace("X", "", ignoreCase = true).filter { it.isDigit() }
     }
 
     suspend fun fetchFacebookRanges(): Result<List<FacebookRangeItem>> = coroutineScope {
@@ -195,16 +200,17 @@ class ArzenSmsApi {
         }
 
         val rangesRes = rangesDeferred.await()
-        if (rangesRes.isFailure) {
-            return@coroutineScope Result.failure(
-                rangesRes.exceptionOrNull() ?: Exception("Failed to load Facebook ranges")
-            )
-        }
-
         val hotRes = hotDeferred.await()
         val consoleRes = consoleDeferred.await()
 
-        val hotFacebookRanges = linkedSetOf<String>()
+        if (rangesRes.isFailure && hotRes.isFailure && consoleRes.isFailure) {
+            return@coroutineScope Result.failure(
+                rangesRes.exceptionOrNull() ?: Exception("Failed to load Source 1 Facebook ranges")
+            )
+        }
+
+        // Key hot ranges and console hits by normalized prefix (digits without trailing XXX)
+        val hotFacebookPrefixes = linkedMapOf<String, String>() // prefix -> displayRange
         var hotLastAt = 0L
         val hotArray = hotRes.getOrNull() as? JSONArray
         if (hotArray != null) {
@@ -216,15 +222,18 @@ class ArzenSmsApi {
                     val arr = obj.optJSONArray("ranges") ?: continue
                     for (j in 0 until arr.length()) {
                         val r = arr.optString(j).trim()
-                        if (r.isNotEmpty()) hotFacebookRanges.add(r)
+                        val p = normalizePrefix(r)
+                        if (p.isNotEmpty()) {
+                            hotFacebookPrefixes.putIfAbsent(p, if (r.endsWith("X", ignoreCase = true)) r else "${p}XXX")
+                        }
                     }
                 }
             }
         }
 
-        val consoleRangeCounts = mutableMapOf<String, Int>()
-        val consoleRangeCountry = mutableMapOf<String, String>()
-        val consoleRangeLastAt = mutableMapOf<String, Long>()
+        val consolePrefixCounts = mutableMapOf<String, Int>()
+        val consolePrefixCountry = mutableMapOf<String, String>()
+        val consolePrefixLastAt = mutableMapOf<String, Long>()
         val consoleObj = consoleRes.getOrNull() as? JSONObject
         if (consoleObj != null) {
             val hits = consoleObj.optJSONArray("hits")
@@ -232,19 +241,20 @@ class ArzenSmsApi {
                 for (i in 0 until hits.length()) {
                     val h = hits.optJSONObject(i) ?: continue
                     val svc = h.optString("service", h.optString("sid", ""))
-                    if (!isFacebookService(svc)) continue
+                    if (svc.isNotBlank() && !isFacebookService(svc)) continue
                     val r = h.optString("range", "").trim()
-                    if (r.isEmpty()) continue
-                    consoleRangeCounts[r] = (consoleRangeCounts[r] ?: 0) + 1
+                    val p = normalizePrefix(r)
+                    if (p.isEmpty()) continue
+                    consolePrefixCounts[p] = (consolePrefixCounts[p] ?: 0) + 1
                     val country = h.optString("country", "").trim()
-                    if (country.isNotEmpty()) consoleRangeCountry.putIfAbsent(r, country)
+                    if (country.isNotEmpty()) consolePrefixCountry.putIfAbsent(p, country)
                     val ts = h.optLong("ts", 0L)
-                    consoleRangeLastAt[r] = maxOf(consoleRangeLastAt[r] ?: 0L, ts)
+                    consolePrefixLastAt[p] = maxOf(consolePrefixLastAt[p] ?: 0L, ts)
                 }
             }
         }
 
-        val merged = linkedMapOf<String, FacebookRangeItem>()
+        val mergedByPrefix = linkedMapOf<String, FacebookRangeItem>()
         val rangesObj = rangesRes.getOrNull() as? JSONObject
         val items = rangesObj?.optJSONArray("items")
         if (items != null) {
@@ -254,9 +264,10 @@ class ArzenSmsApi {
                 if (svc.isNotBlank() && !isFacebookService(svc)) continue
                 val range = item.optString("range", "").trim()
                 if (range.isEmpty()) continue
-                val prefix = item.optString("prefix", range.replace("X", "", ignoreCase = true))
+                val prefix = item.optString("prefix", normalizePrefix(range)).ifBlank { normalizePrefix(range) }
+                if (prefix.isEmpty()) continue
                 val rawDial = item.optString("dial", "").trim()
-                val rawCountry = item.optString("country", consoleRangeCountry[range] ?: "")
+                val rawCountry = item.optString("country", consolePrefixCountry[prefix] ?: "")
                 val hint = prefix.ifBlank { rawDial }.ifBlank { range }
                 val country = CountryFlagHelper.countryNameFor(rawCountry, hint)
                 val dial = if (rawDial.isNotBlank()) {
@@ -264,11 +275,12 @@ class ArzenSmsApi {
                 } else {
                     CountryFlagHelper.dialCodeFor(country, hint)
                 }
-                val count = maxOf(item.optInt("count", 0), consoleRangeCounts[range] ?: 0)
-                val lastAt = maxOf(item.optLong("last_at", 0L), consoleRangeLastAt[range] ?: 0L)
+                val consoleCount = consolePrefixCounts[prefix] ?: 0
+                val count = maxOf(item.optInt("count", 0), consoleCount)
+                val lastAt = maxOf(item.optLong("last_at", 0L), consolePrefixLastAt[prefix] ?: 0L)
                 val bulk = item.optBoolean("bulk", false)
-                val isHot = hotFacebookRanges.contains(range) || (consoleRangeCounts[range] ?: 0) >= 2 || count >= 4
-                merged[range] = FacebookRangeItem(
+                val isHot = hotFacebookPrefixes.containsKey(prefix) || consoleCount >= 2 || count >= 4
+                mergedByPrefix[prefix] = FacebookRangeItem(
                     range = range,
                     prefix = prefix,
                     country = country,
@@ -282,19 +294,18 @@ class ArzenSmsApi {
             }
         }
 
-        // Also include any hot Facebook ranges not yet listed in /ranges
-        hotFacebookRanges.forEach { hotRange ->
-            if (!merged.containsKey(hotRange)) {
-                val prefix = hotRange.replace("X", "", ignoreCase = true)
-                val country = CountryFlagHelper.countryNameFor(consoleRangeCountry[hotRange], prefix)
+        // Also include any hot Facebook prefixes not yet listed in /ranges
+        hotFacebookPrefixes.forEach { (prefix, displayRange) ->
+            if (!mergedByPrefix.containsKey(prefix)) {
+                val country = CountryFlagHelper.countryNameFor(consolePrefixCountry[prefix], prefix)
                 val dial = CountryFlagHelper.dialCodeFor(country, prefix)
-                merged[hotRange] = FacebookRangeItem(
-                    range = hotRange,
+                mergedByPrefix[prefix] = FacebookRangeItem(
+                    range = displayRange,
                     prefix = prefix,
                     country = country,
                     dial = dial,
-                    count = maxOf(consoleRangeCounts[hotRange] ?: 1, 1),
-                    lastAt = maxOf(consoleRangeLastAt[hotRange] ?: hotLastAt, 0L),
+                    count = maxOf(consolePrefixCounts[prefix] ?: 1, 1),
+                    lastAt = maxOf(consolePrefixLastAt[prefix] ?: hotLastAt, 0L),
                     bulk = false,
                     isHot = true,
                     flagEmoji = CountryFlagHelper.flagFor(country, prefix)
@@ -302,8 +313,27 @@ class ArzenSmsApi {
             }
         }
 
+        // Also include console ranges if /ranges was unavailable or missing them
+        consolePrefixCounts.forEach { (prefix, count) ->
+            if (!mergedByPrefix.containsKey(prefix)) {
+                val country = CountryFlagHelper.countryNameFor(consolePrefixCountry[prefix], prefix)
+                val dial = CountryFlagHelper.dialCodeFor(country, prefix)
+                mergedByPrefix[prefix] = FacebookRangeItem(
+                    range = "${prefix}XXX",
+                    prefix = prefix,
+                    country = country,
+                    dial = dial,
+                    count = count,
+                    lastAt = consolePrefixLastAt[prefix] ?: 0L,
+                    bulk = false,
+                    isHot = count >= 2,
+                    flagEmoji = CountryFlagHelper.flagFor(country, prefix)
+                )
+            }
+        }
+
         // Sort: High OTP traffic & Hot ranges first, then by recency
-        val sorted = merged.values.sortedWith(
+        val sorted = mergedByPrefix.values.sortedWith(
             compareByDescending<FacebookRangeItem> { it.count }
                 .thenByDescending { it.isHot }
                 .thenByDescending { it.lastAt }
@@ -318,34 +348,46 @@ class ArzenSmsApi {
 
         val hitsList = mutableListOf<LiveConsoleHit>()
         var maxHitId = afterId
+        val rangeCounts = mutableMapOf<String, Int>()
+        val rawHits = mutableListOf<JSONObject>()
         val hitsArr = obj.optJSONArray("hits")
         if (hitsArr != null) {
             for (i in 0 until hitsArr.length()) {
                 val h = hitsArr.optJSONObject(i) ?: continue
                 val svc = h.optString("service", h.optString("sid", ""))
                 if (svc.isNotBlank() && !isFacebookService(svc)) continue
-                val id = h.optLong("id", 0L)
-                maxHitId = maxOf(maxHitId, id)
-                val range = h.optString("range", "")
-                val country = CountryFlagHelper.countryNameFor(h.optString("country", ""), range)
-                val dialCode = CountryFlagHelper.dialCodeFor(country, range)
-                hitsList.add(
-                    LiveConsoleHit(
-                        id = id,
-                        ts = h.optLong("ts", 0L),
-                        range = range,
-                        service = svc.ifBlank { "Facebook" },
-                        message = h.optString("message", ""),
-                        country = country,
-                        dialCode = dialCode,
-                        lang = h.optString("lang", ""),
-                        server = "Source 1",
-                        sourcePanel = 0,
-                        bulk = h.optBoolean("bulk", false),
-                        flagEmoji = CountryFlagHelper.flagFor(country, range)
-                    )
-                )
+                rawHits.add(h)
+                val r = h.optString("range", "").trim()
+                if (r.isNotEmpty()) {
+                    rangeCounts[r] = (rangeCounts[r] ?: 0) + 1
+                }
             }
+        }
+
+        for (h in rawHits) {
+            val svc = h.optString("service", h.optString("sid", ""))
+            val id = h.optLong("id", 0L)
+            maxHitId = maxOf(maxHitId, id)
+            val range = h.optString("range", "").trim()
+            val country = CountryFlagHelper.countryNameFor(h.optString("country", ""), range)
+            val dialCode = CountryFlagHelper.dialCodeFor(country, range)
+            hitsList.add(
+                LiveConsoleHit(
+                    id = id,
+                    ts = h.optLong("ts", 0L),
+                    range = range,
+                    service = svc.ifBlank { "Facebook" },
+                    message = h.optString("message", ""),
+                    country = country,
+                    dialCode = dialCode,
+                    lang = h.optString("lang", ""),
+                    server = "Source 1",
+                    sourcePanel = 0,
+                    hitCount = rangeCounts[range] ?: 1,
+                    bulk = h.optBoolean("bulk", false),
+                    flagEmoji = CountryFlagHelper.flagFor(country, range)
+                )
+            )
         }
 
         val perMin = mutableListOf<Int>()
@@ -496,6 +538,6 @@ class ArzenSmsApi {
     }
 
     companion object {
-        private const val BASE_URL = "http://arzensms.com/api/v1"
+        private const val BASE_URL = "https://arzensms.com/api/v1"
     }
 }

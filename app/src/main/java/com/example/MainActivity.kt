@@ -189,6 +189,10 @@ fun EliteWorkspace(
         mutableStateOf<List<InstalledFacebookApp>>(emptyList())
     }
 
+    LaunchedEffect(Unit) {
+        installedFacebookApps = FacebookAppHelper.discoverInstalledFacebookApps(context)
+    }
+
     val rangesState by eliteViewModel.rangesState.collectAsStateWithLifecycle()
     val smsLyticRangesState by eliteViewModel.smsLyticRangesState.collectAsStateWithLifecycle()
     val cloud2009RangesState by eliteViewModel.cloud2009RangesState.collectAsStateWithLifecycle()
@@ -636,6 +640,18 @@ fun EliteWorkspace(
                 installedApps = installedFacebookApps,
                 selectedPackage = manager.forcedAppPackage,
                 currentPageUrl = manager.getActivePaneUrl(),
+                accountCount = manager.accountCount,
+                onSelectAccountCount = { count ->
+                    manager.updateAccountCount(count)
+                    coroutineScope.launch {
+                        val msg = if (count == 1) {
+                            "1 Cloud active"
+                        } else {
+                            "$count Cloud active • Sync ON"
+                        }
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                },
                 onRefreshApps = {
                     installedFacebookApps = FacebookAppHelper.discoverInstalledFacebookApps(context)
                 },
@@ -647,9 +663,9 @@ fun EliteWorkspace(
                     showForceSheet = false
                     coroutineScope.launch {
                         val msg = if (app == null) {
-                            "Running E lite Default inside app"
+                            "Running Facebook Official inside E lite (${manager.accountCount}C)"
                         } else {
-                            "Running ${app.label} mode inside E lite"
+                            "Running ${app.label} inside E lite (${manager.accountCount}C)"
                         }
                         snackbarHostState.showSnackbar(msg)
                     }

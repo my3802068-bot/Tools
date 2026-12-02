@@ -220,7 +220,7 @@ fun FacebookPaneView(
                                     if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
                                         return false
                                     }
-                                    if (urlStr.startsWith("fb://")) {
+                                    if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
                                         val resolved = manager.resolveInsideFacebookUrl(urlStr)
                                         if (!resolved.isNullOrBlank()) {
                                             view?.loadUrl(resolved)

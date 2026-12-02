@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -365,7 +365,7 @@ fun LiveConsoleSheet(
                         .heightIn(max = 330.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(currentState.hits, key = { "${it.id}_${it.ts}_${it.range}" }) { hit ->
+                    itemsIndexed(currentState.hits, key = { idx, hit -> "${activePanel}_${idx}_${hit.id}_${hit.ts}_${hit.range}" }) { _, hit ->
                         val dialSeed = hit.dialCode.ifBlank { hit.range }
                         val resolvedCountry = CountryFlagHelper.countryNameFor(hit.country, dialSeed)
                         val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, dialSeed)

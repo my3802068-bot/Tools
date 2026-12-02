@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -98,9 +98,9 @@ fun FacebookRangesSheet(
 
     LaunchedEffect(activePanel) {
         when (activePanel) {
-            1 -> if (smsLyticState.ranges.isEmpty() && !smsLyticState.isLoading) onRefreshSmsLytic()
-            2 -> if (cloud2009State.ranges.isEmpty() && !cloud2009State.isLoading) onRefreshCloud2009()
-            else -> if (state.ranges.isEmpty() && !state.isLoading) onRefreshArzen()
+            1 -> if ((smsLyticState.ranges.isEmpty() || !smsLyticState.error.isNullOrBlank()) && !smsLyticState.isLoading) onRefreshSmsLytic()
+            2 -> if ((cloud2009State.ranges.isEmpty() || !cloud2009State.error.isNullOrBlank()) && !cloud2009State.isLoading) onRefreshCloud2009()
+            else -> if ((state.ranges.isEmpty() || !state.error.isNullOrBlank()) && !state.isLoading) onRefreshArzen()
         }
     }
 
@@ -451,7 +451,7 @@ fun FacebookRangesSheet(
                             .heightIn(max = 350.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filtered, key = { it.range }) { item ->
+                        itemsIndexed(filtered, key = { idx, item -> "${activePanel}_${idx}_${item.range}" }) { _, item ->
                             val isSelected = currentState.selectedRange?.range == item.range
                             val dialSeed = item.dial.ifBlank { item.prefix }
                             val resolvedCountry = CountryFlagHelper.countryNameFor(item.country, dialSeed)
