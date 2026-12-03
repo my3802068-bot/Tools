@@ -30,9 +30,10 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import kotlin.math.hypot
 
-const val FACEBOOK_LOGIN_URL = "https://m.facebook.com/"
-const val FACEBOOK_LITE_URL = "https://mbasic.facebook.com/"
-const val FACEBOOK_DESKTOP_URL = "https://www.facebook.com/"
+const val FACEBOOK_LOGIN_URL = "https://m.facebook.com"
+const val FACEBOOK_LITE_URL = "https://mbasic.facebook.com"
+const val FACEBOOK_DESKTOP_URL = "https://www.facebook.com"
+const val FACEBOOK_LIMITED_REG_URL = "https://limited.facebook.com/reg/"
 const val MODERN_MOBILE_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.7049.111 Mobile Safari/537.36"
 const val DESKTOP_USER_AGENT =
@@ -109,7 +110,7 @@ class EliteSyncBridge(
     private val onNumberUsedCaptured: (sourcePane: Int, reason: String) -> Unit,
     private val onNumberFreshCaptured: (sourcePane: Int) -> Unit,
     private val onOtpScreenReachedCaptured: (sourcePane: Int) -> Unit,
-    private val onResendOtpRequestedCaptured: (sourcePane: Int) -> Unit
+    private val onRateLimitCaptured: (sourcePane: Int, url: String) -> Unit
 ) {
     @JavascriptInterface
     fun onAction(payloadJson: String) {
@@ -132,8 +133,8 @@ class EliteSyncBridge(
     }
 
     @JavascriptInterface
-    fun onResendOtpRequested() {
-        onResendOtpRequestedCaptured(paneIndex)
+    fun onRateLimitDetected(url: String) {
+        onRateLimitCaptured(paneIndex, url)
     }
 }
 
@@ -150,7 +151,7 @@ class MultiAccountManager(
     var onFacebookNumberAlreadyUsed: ((paneIndex: Int, reason: String) -> Unit)? = null
     var onNumberFreshVerified: ((paneIndex: Int) -> Unit)? = null
     var onOtpScreenReached: ((paneIndex: Int) -> Unit)? = null
-    var onResendOtpRequested: ((paneIndex: Int) -> Unit)? = null
+    var onRateLimitRecovered: ((message: String) -> Unit)? = null
 
     private var isAutoCreateRunning: Boolean = false
     private var isFreshCheckRunning: Boolean = false
@@ -168,7 +169,8 @@ class MultiAccountManager(
     private var lastDuplicateReportMs: Long = 0L
     private var lastFreshReportMs: Long = 0L
     private var lastOtpScreenReportMs: Long = 0L
-    private var lastResendReportMs: Long = 0L
+    private var lastRateLimitReportMs: Long = 0L
+    private var rateLimitRetryCount: Int = 0
 
     var accountCount by mutableIntStateOf(1)
         private set
@@ -212,11 +214,7 @@ class MultiAccountManager(
         else -> FACEBOOK_LOGIN_URL
     }
 
-    fun getSignupUrl(): String = when {
-        isDesktopMode -> "https://www.facebook.com/r.php"
-        isForcedLiteMode -> "https://mbasic.facebook.com/reg/"
-        else -> "https://m.facebook.com/reg/"
-    }
+    fun getSignupUrl(): String = FACEBOOK_LIMITED_REG_URL
 
     fun getActivePaneUrl(): String? = runCatching {
         webViews[lastActivePane]?.url ?: webViews[0]?.url
@@ -286,39 +284,41 @@ class MultiAccountManager(
     }
 
     fun setFacebookMode(mode: String) {
-        val isBeta = mode.equals("Facebook beta", ignoreCase = true)
-        _facebookMode = if (isBeta) "Facebook beta" else "Facebook base"
+        val isBasic = mode.equals("Facebook basic", ignoreCase = true) ||
+            mode.equals("Facebook beta", ignoreCase = true)
+        val isDesktop = mode.equals("Facebook desktop", ignoreCase = true)
+        _facebookMode = when {
+            isDesktop -> "Facebook desktop"
+            isBasic -> "Facebook basic"
+            else -> "Facebook base"
+        }
         forcedAppPackage = null
         forcedAppLabel = _facebookMode
-        isForcedLiteMode = isBeta
-        if (isDesktopMode) {
-            isDesktopMode = false
+        isForcedLiteMode = isBasic
+        isDesktopMode = isDesktop
+
+        val targetHost = when {
+            isDesktop -> "://www.facebook.com"
+            isBasic -> "://mbasic.facebook.com"
+            else -> "://m.facebook.com"
         }
+        val homeUrl = getInitialUrl()
         for (idx in 0 until accountCount) {
             val view = webViews[idx] ?: continue
             val isCompact = compactFlags[idx] ?: false
-            applyViewSettings(view, idx, isCompact, false)
+            applyViewSettings(view, idx, isCompact, isDesktop)
             val currentUrl = runCatching { view.url.orEmpty() }.getOrDefault("")
             runCatching {
                 when {
-                    currentUrl.isBlank() || currentUrl == "about:blank" -> {
-                        view.loadUrl(getInitialUrl())
-                    }
-                    isBeta && !currentUrl.contains("://mbasic.facebook.com") -> {
-                        view.loadUrl(
-                            currentUrl
-                                .replace("://m.facebook.com", "://mbasic.facebook.com")
-                                .replace("://www.facebook.com", "://mbasic.facebook.com")
-                                .replace("://web.facebook.com", "://mbasic.facebook.com")
-                        )
-                    }
-                    !isBeta && !currentUrl.contains("://m.facebook.com") -> {
-                        view.loadUrl(
-                            currentUrl
-                                .replace("://mbasic.facebook.com", "://m.facebook.com")
-                                .replace("://www.facebook.com", "://m.facebook.com")
-                                .replace("://web.facebook.com", "://m.facebook.com")
-                        )
+                    currentUrl.isBlank() || currentUrl == "about:blank" -> view.loadUrl(homeUrl)
+                    !currentUrl.contains(targetHost) -> {
+                        val rewritten = currentUrl
+                            .replace("://m.facebook.com", targetHost)
+                            .replace("://mbasic.facebook.com", targetHost)
+                            .replace("://www.facebook.com", targetHost)
+                            .replace("://web.facebook.com", targetHost)
+                            .replace("://limited.facebook.com", targetHost)
+                        view.loadUrl(rewritten)
                     }
                     else -> view.reload()
                 }
@@ -328,7 +328,7 @@ class MultiAccountManager(
     }
 
     fun selectForcedApp(app: InstalledFacebookApp?) {
-        setFacebookMode(if (app?.isLite == true) "Facebook beta" else "Facebook base")
+        setFacebookMode(if (app?.isLite == true) "Facebook basic" else "Facebook base")
     }
 
     fun runForceInsideElite(app: InstalledFacebookApp?, rawTargetUrl: String?) {
@@ -408,38 +408,13 @@ class MultiAccountManager(
 
     fun updateDesktopMode(enabled: Boolean) {
         if (isDesktopMode == enabled) return
-        isDesktopMode = enabled
-        for (idx in 0 until accountCount) {
-            val view = webViews[idx] ?: continue
-            val isCompact = compactFlags[idx] ?: false
-            applyViewSettings(view, idx, isCompact, enabled)
-            val currentUrl = view.url ?: ""
-            if (enabled) {
-                if (currentUrl.contains("://m.facebook.com") || currentUrl.contains("://mbasic.facebook.com")) {
-                    view.loadUrl(
-                        currentUrl
-                            .replace("://m.facebook.com", "://www.facebook.com")
-                            .replace("://mbasic.facebook.com", "://www.facebook.com")
-                    )
-                } else if (currentUrl.isBlank() || currentUrl == "about:blank") {
-                    view.loadUrl(FACEBOOK_DESKTOP_URL)
-                } else {
-                    view.reload()
-                }
-            } else {
-                if (currentUrl.contains("://www.facebook.com") || currentUrl.contains("://web.facebook.com")) {
-                    view.loadUrl(
-                        currentUrl
-                            .replace("://www.facebook.com", "://m.facebook.com")
-                            .replace("://web.facebook.com", "://m.facebook.com")
-                    )
-                } else if (currentUrl.isBlank() || currentUrl == "about:blank") {
-                    view.loadUrl(FACEBOOK_LOGIN_URL)
-                } else {
-                    view.reload()
-                }
+        setFacebookMode(
+            when {
+                enabled -> "Facebook desktop"
+                isForcedLiteMode -> "Facebook basic"
+                else -> "Facebook base"
             }
-        }
+        )
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -496,7 +471,7 @@ class MultiAccountManager(
                 onNumberUsedCaptured = { sourcePane, reason ->
                     mainHandler.post {
                         val now = System.currentTimeMillis()
-                        if (activeTargetFullNumber != null && now - lastDuplicateReportMs > 2200L) {
+                        if (activeTargetFullNumber != null && now - lastDuplicateReportMs > 900L) {
                             lastDuplicateReportMs = now
                             isFreshCheckRunning = false
                             isAutoCreateRunning = false
@@ -507,7 +482,7 @@ class MultiAccountManager(
                 onNumberFreshCaptured = { sourcePane ->
                     mainHandler.post {
                         val now = System.currentTimeMillis()
-                        if (isFreshCheckRunning && activeTargetFullNumber != null && now - lastFreshReportMs > 1200L) {
+                        if (isFreshCheckRunning && activeTargetFullNumber != null && now - lastFreshReportMs > 900L) {
                             lastFreshReportMs = now
                             onNumberFreshVerified?.invoke(sourcePane)
                         }
@@ -523,12 +498,12 @@ class MultiAccountManager(
                         }
                     }
                 },
-                onResendOtpRequestedCaptured = { sourcePane ->
+                onRateLimitCaptured = { sourcePane, url ->
                     mainHandler.post {
                         val now = System.currentTimeMillis()
-                        if (activeTargetFullNumber != null && now - lastResendReportMs > 1200L) {
-                            lastResendReportMs = now
-                            onResendOtpRequested?.invoke(sourcePane)
+                        if (now - lastRateLimitReportMs > 2500L) {
+                            lastRateLimitReportMs = now
+                            handleRateLimitDetected(sourcePane, url)
                         }
                     }
                 }
@@ -657,6 +632,7 @@ class MultiAccountManager(
         isFreshCheckRunning = checkFreshFirst
         pendingRunAutomationAfterFreshCheck = runAutomation
         isAutoCreateRunning = runAutomation && !checkFreshFirst
+        rateLimitRetryCount = 0
         activeTargetFullNumber = cleanFull
         activeTargetNoPlusNumber = cleanDigits
         activeTargetFirstName = firstName
@@ -686,20 +662,26 @@ class MultiAccountManager(
                 window.__eliteDupBlocked = false;
                 window.__eliteFreshSubmitted = false;
                 window.__eliteFreshNotified = false;
+                window.__eliteRateLimitHandled = false;
                 window.__eliteLastDupText = '';
                 """.trimIndent()
             )
             if (checkFreshFirst && orderIdx == 0) {
                 pushAutoFillTargetsToView(view, forceFill = false)
-                runCatching { view.loadUrl(identifyUrl) }
+                clearCookiesQuietly(idx) {
+                    runCatching { view.loadUrl(identifyUrl) }
+                }
             } else if (checkFreshFirst) {
                 pushAutoFillTargetsToView(view, forceFill = false)
             } else if (runAutomation) {
                 val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
-                val alreadyInReg = cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")
+                val alreadyInReg = (cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")) &&
+                    cur.contains("limited.facebook.com")
                 if (!alreadyInReg) {
                     pushAutoFillTargetsToView(view, forceFill = false)
-                    runCatching { view.loadUrl(signupUrl) }
+                    clearCookiesQuietly(idx) {
+                        runCatching { view.loadUrl(signupUrl) }
+                    }
                 } else {
                     pushAutoFillTargetsToView(view, forceFill = true)
                 }
@@ -713,8 +695,10 @@ class MultiAccountManager(
         val full = activeTargetFullNumber ?: return
         if (full.isBlank()) return
         isFreshCheckRunning = true
-        pendingRunAutomationAfterFreshCheck = isAutoCreateRunning
+        // Always auto-create on https://limited.facebook.com/reg/ once verified fresh
+        pendingRunAutomationAfterFreshCheck = true
         isAutoCreateRunning = false
+        rateLimitRetryCount = 0
         val primaryIdx = lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
         val view = webViews[primaryIdx] ?: return
         evalJsSafely(
@@ -723,11 +707,14 @@ class MultiAccountManager(
             window.__eliteDupBlocked = false;
             window.__eliteFreshSubmitted = false;
             window.__eliteFreshNotified = false;
+            window.__eliteRateLimitHandled = false;
             window.__eliteLastDupText = '';
             """.trimIndent()
         )
         pushAutoFillTargetsToView(view, forceFill = false)
-        runCatching { view.loadUrl("https://mbasic.facebook.com/login/identify/?ctx=recover") }
+        clearCookiesQuietly(primaryIdx) {
+            runCatching { view.loadUrl("https://mbasic.facebook.com/login/identify/?ctx=recover") }
+        }
     }
 
     fun proceedToSignupAfterFreshCheck() {
@@ -747,17 +734,68 @@ class MultiAccountManager(
                 """
                 window.__eliteFreshCheckActive = false;
                 window.__eliteDupBlocked = false;
+                window.__eliteRateLimitHandled = false;
                 """.trimIndent()
             )
             pushAutoFillTargetsToView(view, forceFill = false)
             if (pendingRunAutomationAfterFreshCheck) {
-                runCatching { view.loadUrl(signupUrl) }
+                clearCookiesQuietly(idx) {
+                    runCatching { view.loadUrl(signupUrl) }
+                }
             } else {
                 val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
                 if (cur.contains("login/identify") || cur.contains("recover")) {
-                    runCatching { view.loadUrl(signupUrl) }
+                    clearCookiesQuietly(idx) {
+                        runCatching { view.loadUrl(signupUrl) }
+                    }
                 }
             }
+        }
+    }
+
+    private fun clearCookiesQuietly(paneIndex: Int, onDone: () -> Unit) {
+        val cm = getCookieManagerForPane(paneIndex)
+        runCatching {
+            webViews[paneIndex]?.clearCache(false)
+            cm.removeAllCookies {
+                runCatching { cm.flush() }
+                mainHandler.post { onDone() }
+            }
+        }.onFailure {
+            mainHandler.post { onDone() }
+        }
+    }
+
+    private fun handleRateLimitDetected(paneIndex: Int, url: String) {
+        val view = webViews[paneIndex] ?: return
+        rateLimitRetryCount++
+        val lowerUrl = url.lowercase()
+        val useMobileFallback = rateLimitRetryCount >= 2 && lowerUrl.contains("limited.facebook.com")
+        val nextUrl = when {
+            isFreshCheckRunning -> "https://mbasic.facebook.com/login/identify/?ctx=recover"
+            useMobileFallback -> "https://m.facebook.com/reg/"
+            lowerUrl.contains("/reg") || isAutoCreateRunning -> FACEBOOK_LIMITED_REG_URL
+            else -> getInitialUrl()
+        }
+        if (rateLimitRetryCount > 3) {
+            stopAutoCreateAutomationOnly()
+            onRateLimitRecovered?.invoke("Facebook temporarily rate-limited this IP. Please toggle Airplane mode or wait a moment.")
+            return
+        }
+        onRateLimitRecovered?.invoke(
+            if (useMobileFallback) {
+                "limited.facebook rate-limited — resetting cookies & switching to m.facebook.com/reg/..."
+            } else {
+                "Facebook rate-limit cleared — reloading fresh session..."
+            }
+        )
+        clearCookiesQuietly(paneIndex) {
+            runCatching { WebStorage.getInstance().deleteAllData() }
+            mainHandler.postDelayed({
+                evalJsSafely(view, "window.__eliteRateLimitHandled = false; window.__eliteFreshSubmitted = false;")
+                pushAutoFillTargetsToView(view, forceFill = false)
+                runCatching { view.loadUrl(nextUrl) }
+            }, 900L)
         }
     }
 
@@ -959,7 +997,8 @@ class MultiAccountManager(
         val domains = listOf(
             "https://m.facebook.com",
             "https://www.facebook.com",
-            "https://mbasic.facebook.com"
+            "https://mbasic.facebook.com",
+            "https://limited.facebook.com"
         )
         val merged = linkedMapOf<String, String>()
         for (domain in domains) {
@@ -1082,7 +1121,11 @@ class MultiAccountManager(
                 val other = webViews[idx] ?: continue
                 val otherPath = extractSyncableFacebookPath(other.url)
                 if (otherPath != null && otherPath != targetPath && !isAuthOrCheckpointPath(otherPath)) {
-                    val base = if (isDesktopMode) "https://www.facebook.com" else "https://m.facebook.com"
+                    val base = when {
+                        isDesktopMode -> "https://www.facebook.com"
+                        isForcedLiteMode -> "https://mbasic.facebook.com"
+                        else -> "https://m.facebook.com"
+                    }
                     other.loadUrl(base + targetPath)
                 }
             }
@@ -1673,7 +1716,7 @@ class MultiAccountManager(
                 function canRunStep(stepKey) {
                     window.__eliteStepLast = window.__eliteStepLast || {};
                     var now = Date.now();
-                    var cooldown = window.__elite2x ? 300 : 580;
+                    var cooldown = window.__elite2x ? 450 : 900;
                     var prev = window.__eliteStepLast[stepKey] || 0;
                     if (now - prev < cooldown) return false;
                     window.__eliteStepLast[stepKey] = now;
@@ -1694,18 +1737,23 @@ class MultiAccountManager(
                             'already associated',
                             'existing account',
                             'account already exists',
+                            'we found an existing account',
                             'is this your account',
                             'we found an account',
                             'no, create new account',
                             'log in to existing',
                             'log in instead',
                             'use a different number',
+                            'use another mobile number',
                             'enter a different mobile',
+                            'enter a different number',
+                            'number is already in use',
                             'phone number is already',
                             'mobile number is already',
                             'this number is already',
                             'already registered',
-                            'account with that phone'
+                            'account with that phone',
+                            'account with that number'
                         ];
                         for (var i = 0; i < dupPatterns.length; i++) {
                             if (bodyText.indexOf(dupPatterns[i]) !== -1) {
@@ -1732,6 +1780,14 @@ class MultiAccountManager(
 
                         if (window.__eliteCheckDuplicatePage()) return;
 
+                        if (urlLower.indexOf('/recover/initiate') !== -1 || urlLower.indexOf('/recover/code') !== -1 || urlLower.indexOf('account_recovery') !== -1) {
+                            window.__eliteDupBlocked = true;
+                            window.__eliteFreshCheckActive = false;
+                            window.__eliteAutoCreateActive = false;
+                            try { EliteBridge.onNumberAlreadyUsed('Facebook account already exists on this number'); } catch (err) {}
+                            return;
+                        }
+
                         // Check if identify results show an existing Facebook account
                         var existingIdentifyPatterns = [
                             'reset your password',
@@ -1739,9 +1795,13 @@ class MultiAccountManager(
                             'this wasn\'t me',
                             'not you?',
                             'send code via sms',
+                            'send code via whatsapp',
                             'we\'ll send you a code',
                             'enter your password',
                             'select your account',
+                            'accounts matched',
+                            'choose a way to log in',
+                            'we found your account',
                             'confirm via sms',
                             'get code'
                         ];
@@ -1751,7 +1811,7 @@ class MultiAccountManager(
                             'input[id="identify_email"]'
                         ]);
                         for (var ei = 0; ei < existingIdentifyPatterns.length; ei++) {
-                            if (bodyText.indexOf(existingIdentifyPatterns[ei]) !== -1 && !hasSearchInput) {
+                            if (bodyText.indexOf(existingIdentifyPatterns[ei]) !== -1 && (!hasSearchInput || bodyText.indexOf('try another way') !== -1 || bodyText.indexOf('not you?') !== -1)) {
                                 window.__eliteDupBlocked = true;
                                 window.__eliteFreshCheckActive = false;
                                 window.__eliteAutoCreateActive = false;
@@ -1765,8 +1825,12 @@ class MultiAccountManager(
                             'no search results',
                             'your search did not return any results',
                             'couldn\'t find your account',
+                            'couldn\'t find an account',
+                            'we couldn\'t find',
                             'no account matches',
+                            'no account found',
                             'did not match any account',
+                            'doesn\'t match any account',
                             'please try again with other information'
                         ];
                         for (var fi = 0; fi < freshPatterns.length; fi++) {
@@ -1807,9 +1871,33 @@ class MultiAccountManager(
                     } catch (e) {}
                 };
 
+                window.__eliteCheckRateLimitPage = function() {
+                    if (window.__eliteRateLimitHandled) return true;
+                    try {
+                        var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').toLowerCase();
+                        var limitPatterns = [
+                            'we limit how often you can post',
+                            'help protect the community from spam',
+                            'you\'re temporarily blocked',
+                            'it looks like you were misusing this feature',
+                            'you can\'t use this feature right now',
+                            'going too fast'
+                        ];
+                        for (var li = 0; li < limitPatterns.length; li++) {
+                            if (bodyText.indexOf(limitPatterns[li]) !== -1) {
+                                window.__eliteRateLimitHandled = true;
+                                try { EliteBridge.onRateLimitDetected(location.href || ''); } catch (err) {}
+                                return true;
+                            }
+                        }
+                    } catch (e) {}
+                    return false;
+                };
+
                 window.__eliteRunAutoFill = function(forceFill) {
                     try {
                         if (window.__eliteDupBlocked) return;
+                        if (window.__eliteCheckRateLimitPage()) return;
                         if (window.__eliteFreshCheckActive) {
                             window.__eliteRunFreshCheck();
                             return;
@@ -1954,7 +2042,7 @@ class MultiAccountManager(
                         var monthSel = findVisibleInput(['select[name="birthday_month"]']);
                         var yearSel = findVisibleInput(['select[name="birthday_year"]']);
                         var dateInp = findVisibleInput(['input[type="date"]']);
-                        var ageInp = findVisibleInput(['input[aria-label*="Age" i]', 'input[placeholder*="Age" i]']);
+                        var ageInp = findVisibleInput(['input[name="birthday_age"]', 'input[aria-label*="Age" i]', 'input[placeholder*="Age" i]']);
 
                         if (daySel && monthSel && yearSel) {
                             if (daySel.dataset.eliteDob !== ('' + birthYear)) {
@@ -2114,28 +2202,10 @@ class MultiAccountManager(
                     window.__eliteAutoWatcherStarted = true;
                     window.__eliteLastDupText = '';
 
-                    document.addEventListener('click', function(e) {
-                        try {
-                            if (!e || !e.isTrusted) return;
-                            var el = e.target && e.target.closest
-                                ? (e.target.closest('button, a, [role="button"], input[type="submit"], span') || e.target)
-                                : e.target;
-                            if (!el) return;
-                            var txt = (el.innerText || el.value || el.getAttribute && el.getAttribute('aria-label') || '').toLowerCase();
-                            if (
-                                txt.indexOf('resend') !== -1 ||
-                                txt.indexOf('send code again') !== -1 ||
-                                txt.indexOf('send sms again') !== -1 ||
-                                txt.indexOf('send again') !== -1 ||
-                                txt.indexOf('didn\'t receive') !== -1 ||
-                                txt.indexOf('didn\'t get a code') !== -1
-                            ) {
-                                try { EliteBridge.onResendOtpRequested(); } catch (err) {}
-                            }
-                        } catch (err) {}
-                    }, true);
-
                     var checkDupAndAuto = function() {
+                        if (window.__eliteCheckRateLimitPage && window.__eliteCheckRateLimitPage()) {
+                            return;
+                        }
                         if (window.__eliteFreshCheckActive) {
                             window.__eliteRunFreshCheck();
                             return;

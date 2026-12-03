@@ -39,7 +39,7 @@ class LocalEliteStore(context: Context) {
     val autoVirtualNameEnabled: StateFlow<Boolean> = _autoVirtualNameEnabled.asStateFlow()
 
     private val _freshNumberCheckEnabled = MutableStateFlow(
-        prefs.getBoolean(KEY_FRESH_NUMBER_CHECK, true)
+        prefs.getBoolean(KEY_FRESH_NUMBER_CHECK, false)
     )
     val freshNumberCheckEnabled: StateFlow<Boolean> = _freshNumberCheckEnabled.asStateFlow()
 
@@ -103,6 +103,31 @@ class LocalEliteStore(context: Context) {
             prefs.getStringSet(KEY_KNOWN_USED_NUMBERS, emptySet())?.toMutableSet() ?: mutableSetOf()
         } catch (_: Throwable) {
             mutableSetOf()
+        }
+    }
+
+    fun savePendingAutoCopyOtp(otp: String, fullNumber: String, alreadyCopied: Boolean) {
+        val cleanOtp = otp.trim()
+        if (cleanOtp.isBlank()) return
+        prefs.edit()
+            .putString(KEY_PENDING_AUTO_COPY_OTP, cleanOtp)
+            .putString(KEY_PENDING_AUTO_COPY_NUMBER, fullNumber.trim())
+            .putBoolean(KEY_PENDING_AUTO_COPY_DONE, alreadyCopied)
+            .apply()
+    }
+
+    fun peekPendingAutoCopyOtp(): Pair<String, String>? {
+        val pendingOtp = prefs.getString(KEY_PENDING_AUTO_COPY_OTP, null).orEmpty().trim()
+        val done = prefs.getBoolean(KEY_PENDING_AUTO_COPY_DONE, true)
+        if (pendingOtp.isBlank() || done) return null
+        val num = prefs.getString(KEY_PENDING_AUTO_COPY_NUMBER, "").orEmpty()
+        return pendingOtp to num
+    }
+
+    fun markPendingAutoCopyOtpDone(otp: String? = null) {
+        val cur = prefs.getString(KEY_PENDING_AUTO_COPY_OTP, null).orEmpty().trim()
+        if (otp == null || otp.trim() == cur) {
+            prefs.edit().putBoolean(KEY_PENDING_AUTO_COPY_DONE, true).apply()
         }
     }
 
@@ -212,5 +237,8 @@ class LocalEliteStore(context: Context) {
         private const val KEY_FRESH_NUMBER_CHECK = "fresh_number_check_enabled"
         private const val KEY_KNOWN_USED_NUMBERS = "known_used_facebook_numbers_v1"
         private const val KEY_NUMBER_HISTORY = "number_otp_history_no_pass_v1"
+        private const val KEY_PENDING_AUTO_COPY_OTP = "pending_auto_copy_otp_v1"
+        private const val KEY_PENDING_AUTO_COPY_NUMBER = "pending_auto_copy_number_v1"
+        private const val KEY_PENDING_AUTO_COPY_DONE = "pending_auto_copy_done_v1"
     }
 }

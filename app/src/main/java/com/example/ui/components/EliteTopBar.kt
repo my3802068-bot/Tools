@@ -156,7 +156,9 @@ fun EliteTopBar(
                             }
                         }
 
-                        val isBetaMode = facebookMode.equals("Facebook beta", ignoreCase = true)
+                        val isBasicMode = facebookMode.equals("Facebook basic", ignoreCase = true) ||
+                            facebookMode.equals("Facebook beta", ignoreCase = true)
+                        val isDesktopSel = facebookMode.equals("Facebook desktop", ignoreCase = true)
                         val statusText = buildString {
                             append(if (accountCount == 1) "1 Cloud" else "$accountCount Cloud")
                             if (accountCount > 1) {
@@ -173,7 +175,8 @@ fun EliteTopBar(
                             text = statusText,
                             color = when {
                                 !activeRangeLabel.isNullOrBlank() -> Color(0xFFFB923C)
-                                isBetaMode -> Color(0xFF34D399)
+                                isDesktopSel -> Color(0xFFC4B5FD)
+                                isBasicMode -> Color(0xFF34D399)
                                 accountCount > 1 && isAutoMode -> Color(0xFF34D399)
                                 accountCount > 1 -> Color(0xFFFBBF24)
                                 else -> Color(0xFF60A5FA)
@@ -214,21 +217,26 @@ fun EliteTopBar(
                         }
                     }
 
-                    // Arrow dropdown button (replaces Force Join): Facebook base / Facebook beta
+                    // Arrow dropdown button: Facebook base / Facebook basic / Facebook desktop
                     Box {
-                        val isBeta = facebookMode.equals("Facebook beta", ignoreCase = true)
+                        val isBasic = facebookMode.equals("Facebook basic", ignoreCase = true) ||
+                            facebookMode.equals("Facebook beta", ignoreCase = true)
+                        val isDesktop = facebookMode.equals("Facebook desktop", ignoreCase = true)
+                        val pillColor = when {
+                            isDesktop -> Color(0xFFA78BFA)
+                            isBasic -> Color(0xFF34D399)
+                            else -> Color(0xFF38BDF8)
+                        }
+                        val pillLabel = when {
+                            isDesktop -> "Desktop"
+                            isBasic -> "Basic"
+                            else -> "Base"
+                        }
                         Surface(
                             onClick = { fbModeMenuExpanded = true },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isBeta) {
-                                Color(0xFF10B981).copy(alpha = 0.2f)
-                            } else {
-                                Color(0xFF38BDF8).copy(alpha = 0.16f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isBeta) Color(0xFF34D399).copy(alpha = 0.65f) else Color(0xFF38BDF8).copy(alpha = 0.55f)
-                            ),
+                            color = pillColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .height(36.dp)
                                 .testTag("facebook_mode_dropdown")
@@ -238,16 +246,16 @@ fun EliteTopBar(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (isBeta) "Beta" else "Base",
-                                    color = if (isBeta) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                    text = pillLabel,
+                                    color = pillColor,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Select Facebook base or beta",
-                                    tint = if (isBeta) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                    contentDescription = "Select Facebook mode",
+                                    tint = pillColor,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -260,8 +268,13 @@ fun EliteTopBar(
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, Color(0xFF2E4369))
                         ) {
-                            listOf("Facebook base", "Facebook beta").forEach { option ->
-                                val selected = facebookMode.equals(option, ignoreCase = true)
+                            listOf(
+                                Triple("Facebook base", "https://m.facebook.com", "fb_mode_base_item"),
+                                Triple("Facebook basic", "https://mbasic.facebook.com", "fb_mode_basic_item"),
+                                Triple("Facebook desktop", "https://www.facebook.com", "fb_mode_desktop_item")
+                            ).forEach { (option, urlLabel, tag) ->
+                                val selected = facebookMode.equals(option, ignoreCase = true) ||
+                                    (option == "Facebook basic" && facebookMode.equals("Facebook beta", ignoreCase = true))
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -272,7 +285,7 @@ fun EliteTopBar(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = if (option == "Facebook beta") "mbasic.facebook.com" else "m.facebook.com",
+                                                text = urlLabel,
                                                 color = Color(0xFF94A3B8),
                                                 fontSize = 10.sp
                                             )
@@ -292,9 +305,7 @@ fun EliteTopBar(
                                         fbModeMenuExpanded = false
                                         onSelectFacebookMode(option)
                                     },
-                                    modifier = Modifier.testTag(
-                                        if (option == "Facebook beta") "fb_mode_beta_item" else "fb_mode_base_item"
-                                    )
+                                    modifier = Modifier.testTag(tag)
                                 )
                             }
                         }

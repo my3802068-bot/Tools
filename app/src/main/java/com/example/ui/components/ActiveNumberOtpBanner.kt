@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,7 +50,6 @@ fun ActiveNumberOtpBanner(
     onCopyAndPasteOtp: (String) -> Unit,
     onSwapNumber: () -> Unit,
     onCheckFreshNow: () -> Unit,
-    onRecheckOtp: () -> Unit,
     onCancelSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -352,34 +350,6 @@ fun ActiveNumberOtpBanner(
                                             else -> "Check"
                                         },
                                         color = if (session.isFreshVerified) Color(0xFF34D399) else Color(0xFF7DD3FC),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = onRecheckOtp,
-                                enabled = !session.isAllocating && !session.isSwapping,
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFF18243E),
-                                border = BorderStroke(1.dp, Color(0xFFA78BFA).copy(alpha = 0.65f)),
-                                modifier = Modifier.testTag("recheck_otp_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = "Fetch Resent OTP",
-                                        tint = Color(0xFFC4B5FD),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = "Resend OTP",
-                                        color = Color(0xFFE9D5FF),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )

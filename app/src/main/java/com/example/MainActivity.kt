@@ -1,10 +1,14 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.ValueCallback
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,7 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -60,6 +67,7 @@ import com.example.data.DEV_TELEGRAM_HANDLE
 import com.example.data.LocalEliteStore
 import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
+import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
 import com.example.ui.components.ActiveNumberOtpBanner
 import com.example.ui.components.AutoCreateSetupSheet
@@ -76,14 +84,34 @@ import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var notificationOtpState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractNotificationOtp(intent)
         ensureWebViewCacheDirs()
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme(darkTheme = true) {
-                EliteRootApp()
+                EliteRootApp(
+                    notificationOtp = notificationOtpState.value,
+                    onNotificationOtpHandled = { notificationOtpState.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractNotificationOtp(intent)
+    }
+
+    private fun extractNotificationOtp(intent: Intent?) {
+        val otp = intent?.getStringExtra(OtpWatchService.EXTRA_COPY_OTP)?.trim().orEmpty()
+        if (otp.isNotBlank()) {
+            notificationOtpState.value = otp
+            intent?.removeExtra(OtpWatchService.EXTRA_COPY_OTP)
         }
     }
 
@@ -98,7 +126,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun EliteRootApp() {
+fun EliteRootApp(
+    notificationOtp: String? = null,
+    onNotificationOtpHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
     var showIntroSplash by rememberSaveable { mutableStateOf(true) }
     var showWelcomeMsg by rememberSaveable { mutableStateOf(false) }
@@ -125,7 +156,8 @@ fun EliteRootApp() {
                     localStore = LocalEliteStore(app),
                     arzenApi = ArzenSmsApi(),
                     smsLyticApi = SmsLyticApi(),
-                    cloud2009Api = Cloud2009Api()
+                    cloud2009Api = Cloud2009Api(),
+                    appContext = app
                 )
             }
         }
@@ -136,7 +168,11 @@ fun EliteRootApp() {
             .fillMaxSize()
             .background(Color(0xFF070B14))
     ) {
-        EliteWorkspace(eliteViewModel = eliteViewModel)
+        EliteWorkspace(
+            eliteViewModel = eliteViewModel,
+            notificationOtp = notificationOtp,
+            onNotificationOtpHandled = onNotificationOtpHandled
+        )
 
         // Dynamic 1-second Welcome message banner
         androidx.compose.animation.AnimatedVisibility(
@@ -176,9 +212,12 @@ fun EliteRootApp() {
 
 @Composable
 fun EliteWorkspace(
-    eliteViewModel: EliteViewModel
+    eliteViewModel: EliteViewModel,
+    notificationOtp: String? = null,
+    onNotificationOtpHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -270,20 +309,72 @@ fun EliteWorkspace(
             }
         }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    var askedNotificationOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(autoCreateSession.isPollingOtp) {
+        if (autoCreateSession.isPollingOtp &&
+            !askedNotificationOnce &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            askedNotificationOnce = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     val onOtpReceivedCallback: (String, String, ArzenNumberData) -> Unit =
-        remember(manager) {
+        remember(manager, eliteViewModel) {
             { otp, _, _ ->
                 manager.injectOtpIntoFacebook(otp, copyToClipboardAlso = true, fillIntoPage = false)
+                eliteViewModel.markAutoCopyOtpDone(otp)
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("OTP $otp ready (copied) • Auto Create OFF")
+                    snackbarHostState.showSnackbar("OTP $otp auto-copied • Auto Create OFF")
                 }
             }
         }
 
+    // Auto-copy OTP received in background as soon as app returns to foreground
+    DisposableEffect(lifecycleOwner, manager, eliteViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val pending = eliteViewModel.consumePendingAutoCopyOtp()
+                if (pending != null) {
+                    val (pendingOtp, pendingNum) = pending
+                    manager.copyPlainText("Facebook OTP", pendingOtp)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("OTP $pendingOtp auto-copied for $pendingNum")
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(notificationOtp) {
+        val otpFromNotif = notificationOtp?.trim().orEmpty()
+        if (otpFromNotif.isNotBlank()) {
+            manager.copyPlainText("Facebook OTP", otpFromNotif)
+            eliteViewModel.markAutoCopyOtpDone(otpFromNotif)
+            onNotificationOtpHandled()
+            snackbarHostState.showSnackbar("OTP $otpFromNotif copied!")
+        }
+    }
+
     // Timeout failsafe for Fresh Number Check so login/identify captcha never stalls
     LaunchedEffect(autoCreateSession.isCheckingFresh, autoCreateSession.currentNumber?.noPlusNumber) {
         if (autoCreateSession.isCheckingFresh && autoCreateSession.currentNumber != null) {
-            kotlinx.coroutines.delay(6500L)
+            kotlinx.coroutines.delay(11000L)
             eliteViewModel.onFreshCheckTimedOut()
             manager.proceedToSignupAfterFreshCheck()
         }
@@ -303,7 +394,7 @@ fun EliteWorkspace(
             eliteViewModel.onNumberFreshVerified()
             manager.proceedToSignupAfterFreshCheck()
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("✅ Number is fresh (no existing FB) — creating account!")
+                snackbarHostState.showSnackbar("✅ Fresh number! Creating account via limited.facebook.com...")
             }
         }
         manager.onOtpScreenReached = {
@@ -312,17 +403,16 @@ fun EliteWorkspace(
                 snackbarHostState.showSnackbar("OTP screen reached — Auto Create OFF (Manual mode)")
             }
         }
-        manager.onResendOtpRequested = {
-            eliteViewModel.onResendOtpRequested(onOtpReceived = onOtpReceivedCallback)
+        manager.onRateLimitRecovered = { msg ->
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("Resend Code detected • Waiting for new OTP...")
+                snackbarHostState.showSnackbar(msg)
             }
         }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
             manager.onNumberFreshVerified = null
             manager.onOtpScreenReached = null
-            manager.onResendOtpRequested = null
+            manager.onRateLimitRecovered = null
         }
     }
 
@@ -564,13 +654,7 @@ fun EliteWorkspace(
                         eliteViewModel.beginManualFreshCheck()
                         manager.triggerFreshNumberCheckOnCurrentTarget()
                         coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Checking if number has an existing FB account...")
-                        }
-                    },
-                    onRecheckOtp = {
-                        eliteViewModel.onResendOtpRequested(onOtpReceived = onOtpReceivedCallback)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Checking fast for resent / new OTP...")
+                            snackbarHostState.showSnackbar("Checking number • Swaps if used, auto-creates if fresh...")
                         }
                     },
                     onCancelSession = {
