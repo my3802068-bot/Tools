@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -47,6 +50,8 @@ fun ActiveNumberOtpBanner(
     onCopyText: (label: String, value: String) -> Unit,
     onCopyAndPasteOtp: (String) -> Unit,
     onSwapNumber: () -> Unit,
+    onCheckFreshNow: () -> Unit,
+    onRecheckOtp: () -> Unit,
     onCancelSession: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -248,11 +253,12 @@ fun ActiveNumberOtpBanner(
                     }
                 }
 
-                // Virtual Name + Custom Password Badges
-                if (identity != null || session.passwordUsed.isNotBlank()) {
+                // Virtual Name + Custom Password + Fresh Check & Resend OTP Actions
+                if (identity != null || session.passwordUsed.isNotBlank() || numberObj != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (identity != null) {
                             Surface(
@@ -263,20 +269,20 @@ fun ActiveNumberOtpBanner(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Person,
                                         contentDescription = "Copy Virtual Name",
                                         tint = Color(0xFF38BDF8),
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = identity.fullName,
                                         color = Color(0xFFE2E8F0),
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -290,27 +296,92 @@ fun ActiveNumberOtpBanner(
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color(0xFF1F1D14),
                                 border = BorderStroke(1.dp, Color(0xFFFACC15).copy(alpha = 0.45f)),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(0.95f)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Key,
                                         contentDescription = "Password Protected",
                                         tint = Color(0xFFFACC15),
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Pass: •••••• (Hidden)",
+                                        text = "Pass: ••••••",
                                         color = Color(0xFFFEF08A),
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (numberObj != null) {
+                            Surface(
+                                onClick = onCheckFreshNow,
+                                enabled = !session.isCheckingFresh && !session.isAllocating && !session.isSwapping,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (session.isFreshVerified) Color(0xFF0A2E23) else Color(0xFF12233B),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (session.isFreshVerified) Color(0xFF10B981) else Color(0xFF38BDF8).copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier.testTag("check_fresh_number_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (session.isFreshVerified) Icons.Default.CheckCircle else Icons.Default.Shield,
+                                        contentDescription = "Check Fresh Number",
+                                        tint = if (session.isFreshVerified) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = when {
+                                            session.isCheckingFresh -> "Checking"
+                                            session.isFreshVerified -> "Fresh"
+                                            else -> "Check"
+                                        },
+                                        color = if (session.isFreshVerified) Color(0xFF34D399) else Color(0xFF7DD3FC),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onRecheckOtp,
+                                enabled = !session.isAllocating && !session.isSwapping,
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF18243E),
+                                border = BorderStroke(1.dp, Color(0xFFA78BFA).copy(alpha = 0.65f)),
+                                modifier = Modifier.testTag("recheck_otp_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Fetch Resent OTP",
+                                        tint = Color(0xFFC4B5FD),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "Resend OTP",
+                                        color = Color(0xFFE9D5FF),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                             }

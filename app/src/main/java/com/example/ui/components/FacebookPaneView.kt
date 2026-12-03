@@ -251,6 +251,7 @@ fun FacebookPaneView(
                                     super.onPageStarted(view, url, favicon)
                                     manager.paneErrors[paneIndex] = null
                                     manager.paneLoadingProgress[paneIndex] = 10
+                                    manager.refreshBackState()
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -259,6 +260,7 @@ fun FacebookPaneView(
                                     if (view != null) {
                                         manager.injectAppAndSyncScripts(view)
                                     }
+                                    manager.refreshBackState()
                                     manager.onPaneNavigated(paneIndex, url)
                                 }
 
@@ -268,10 +270,11 @@ fun FacebookPaneView(
                                     isReload: Boolean
                                 ) {
                                     super.doUpdateVisitedHistory(view, url, isReload)
-                                    if (view != null) {
-                                        manager.injectAppAndSyncScripts(view)
-                                    }
+                                    manager.refreshBackState()
                                     if (!isReload) {
+                                        if (view != null) {
+                                            manager.injectAppAndSyncScripts(view)
+                                        }
                                         manager.onPaneNavigated(paneIndex, url)
                                     }
                                 }
@@ -293,6 +296,14 @@ fun FacebookPaneView(
                                         manager.paneErrors[paneIndex] =
                                             desc.ifBlank { "Unable to connect to Facebook" }
                                     }
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: android.webkit.RenderProcessGoneDetail?
+                                ): Boolean {
+                                    manager.handleRenderProcessCrash(paneIndex)
+                                    return true
                                 }
                             }
 

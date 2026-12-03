@@ -1,15 +1,17 @@
+package com.example
+
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.ValueCallback
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -30,11 +32,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,25 +53,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
-import com.example.auth.LocalAuthStore
-import com.example.data.AccessControlRepository
-import com.example.data.AppRunMode
 import com.example.data.ArzenNumberData
 import com.example.data.ArzenSmsApi
 import com.example.data.Cloud2009Api
 import com.example.data.DEV_TELEGRAM_HANDLE
-import com.example.data.DeviceKeyStatus
 import com.example.data.LocalEliteStore
 import com.example.data.SmsLyticApi
-import com.example.data.UiState
 import com.example.data.VirtualIdentity
-import com.example.data.buildDeviceDisplayName
 import com.example.ui.EliteViewModel
-import com.example.ui.PasswordAccessViewModel
 import com.example.ui.components.ActiveNumberOtpBanner
-import com.example.ui.components.AdminControlSheet
-import com.example.ui.components.AppStatusLockScreen
 import com.example.ui.components.AutoCreateSetupSheet
 import com.example.ui.components.DeveloperSplashOverlay
 import com.example.ui.components.EliteBottomControls
@@ -76,17 +69,10 @@ import com.example.ui.components.EliteTopBar
 import com.example.ui.components.FacebookAppHelper
 import com.example.ui.components.FacebookPaneView
 import com.example.ui.components.FacebookRangesSheet
-import com.example.ui.components.ForceFacebookAppSheet
-import com.example.ui.components.InstalledFacebookApp
-import com.example.ui.components.KeyApprovalScreen
 import com.example.ui.components.LiveConsoleSheet
 import com.example.ui.components.MultiAccountManager
 import com.example.ui.components.NumberOtpHistorySheet
-import com.example.ui.components.PasswordGateScreen
-import com.example.ui.components.SecurityErrorGateScreen
-import com.example.ui.components.SecurityVerificationLoadingScreen
 import com.example.ui.theme.MyApplicationTheme
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -114,27 +100,47 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun EliteRootApp() {
     val context = LocalContext.current
-    var showIntroSplash by remember { mutableStateOf(true) }
-    var showWelcomeMsg by remember { mutableStateOf(true) }
+    var showIntroSplash by rememberSaveable { mutableStateOf(true) }
+    var showWelcomeMsg by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(1000L)
-        showWelcomeMsg = false
+    // Parent failsafe: guarantee splash always dismisses even if animation recomposes
+    LaunchedEffect(showIntroSplash) {
+        if (showIntroSplash) {
+            kotlinx.coroutines.delay(5400L)
+            showIntroSplash = false
+        } else {
+            showWelcomeMsg = true
+            kotlinx.coroutines.delay(1400L)
+            showWelcomeMsg = false
+        }
     }
+
+    val eliteViewModel: EliteViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                EliteViewModel(
+                    localStore = LocalEliteStore(app),
+                    arzenApi = ArzenSmsApi(),
+                    smsLyticApi = SmsLyticApi(),
+                    cloud2009Api = Cloud2009Api()
+                )
+            }
+        }
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF070B14))
     ) {
-        PasswordProtectedEliteSession(
-            isAdmin = true,
-            onSignOut = {}
-        )
+        EliteWorkspace(eliteViewModel = eliteViewModel)
 
         // Dynamic 1-second Welcome message banner
         androidx.compose.animation.AnimatedVisibility(
-            visible = showWelcomeMsg,
+            visible = showWelcomeMsg && !showIntroSplash,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
@@ -155,11 +161,7 @@ fun EliteRootApp() {
         }
 
         // 5-Second Welcome Overlay: @shakib_Ahmed_007 & clickable "Developed by Shakib"
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showIntroSplash,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
+        if (showIntroSplash) {
             DeveloperSplashOverlay(
                 onOpenTelegramProfile = {
                     FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
@@ -173,185 +175,8 @@ fun EliteRootApp() {
 }
 
 @Composable
-private fun PasswordProtectedEliteSession(
-    isAdmin: Boolean,
-    onSignOut: () -> Unit
-) {
-    val context = LocalContext.current
-    val localStore = remember(context.applicationContext) { LocalEliteStore(context.applicationContext) }
-    val localDeviceKey = remember(localStore) { localStore.getOrCreateDeviceKey() }
-    val deviceName = remember { buildDeviceDisplayName() }
-
-    val accessViewModel: PasswordAccessViewModel = viewModel(
-        key = if (isAdmin) "admin_vm" else "user_vm_$localDeviceKey",
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                PasswordAccessViewModel(
-                    repository = AccessControlRepository(db),
-                    isAdmin = isAdmin,
-                    localDeviceKey = localDeviceKey,
-                    deviceName = deviceName
-                )
-            }
-        }
-    )
-
-    val appConfigState by accessViewModel.appConfigState.collectAsStateWithLifecycle()
-    val deviceKeyState by accessViewModel.deviceKeyState.collectAsStateWithLifecycle()
-    val allDeviceKeysState by accessViewModel.allDeviceKeysState.collectAsStateWithLifecycle()
-    val syncError by accessViewModel.syncMessage.collectAsStateWithLifecycle()
-
-    var showAdminSheet by remember { mutableStateOf(false) }
-
-    val resolvedAppConfig = (appConfigState as? UiState.Success)?.data
-    val appRunMode = resolvedAppConfig?.runMode() ?: AppRunMode.ACTIVE
-
-    val canEnterWorkspace = if (isAdmin) {
-        true
-    } else {
-        when {
-            appConfigState is UiState.Success &&
-                appRunMode == AppRunMode.ACTIVE &&
-                deviceKeyState is UiState.Success -> {
-                val license = (deviceKeyState as UiState.Success).data
-                license != null && license.keyStatus() == DeviceKeyStatus.APPROVED
-            }
-            else -> false
-        }
-    }
-
-    if (canEnterWorkspace) {
-        val eliteViewModel: EliteViewModel = viewModel(
-            key = "elite_vm_main",
-            factory = viewModelFactory {
-                initializer {
-                    val app = checkNotNull(this[APPLICATION_KEY]) {
-                        "APPLICATION_KEY missing from CreationExtras"
-                    }
-                    EliteViewModel(
-                        localStore = LocalEliteStore(app),
-                        arzenApi = ArzenSmsApi(),
-                        smsLyticApi = SmsLyticApi(),
-                        cloud2009Api = Cloud2009Api()
-                    )
-                }
-            }
-        )
-
-        EliteWorkspace(
-            eliteViewModel = eliteViewModel,
-            isAdmin = isAdmin,
-            appRunMode = appRunMode,
-            userEmail = if (isAdmin) "Leader Admin" else "User Key: $localDeviceKey",
-            onOpenAdminPanel = {
-                if (isAdmin) {
-                    showAdminSheet = true
-                }
-            },
-            onSignOut = onSignOut
-        )
-
-        if (showAdminSheet && isAdmin) {
-            AdminControlSheet(
-                appConfigState = appConfigState,
-                allKeysState = allDeviceKeysState,
-                adminEmail = "Shakib Admin (Shakib1290@#)",
-                onUpdateAppConfig = { mode, msg, ver ->
-                    accessViewModel.updateAppConfig(mode, msg, ver) { res ->
-                        val toastMsg = res.fold(
-                            onSuccess = { "App status updated to ${mode.name}" },
-                            onFailure = { err -> err.localizedMessage ?: "Failed to update app status" }
-                        )
-                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onUpdateKeyStatus = { keyId, newStatus ->
-                    accessViewModel.setDeviceKeyStatus(keyId, newStatus) { res ->
-                        val toastMsg = res.fold(
-                            onSuccess = { "Key $keyId → ${newStatus.name}" },
-                            onFailure = { err -> err.localizedMessage ?: "Failed to update key" }
-                        )
-                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onDeleteKey = { keyId ->
-                    accessViewModel.deleteDeviceKey(keyId) { res ->
-                        val toastMsg = res.fold(
-                            onSuccess = { "Deleted key $keyId" },
-                            onFailure = { err -> err.localizedMessage ?: "Failed to delete key" }
-                        )
-                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onDismiss = { showAdminSheet = false }
-            )
-        }
-    } else {
-        when {
-            appConfigState is UiState.Loading -> {
-                SecurityVerificationLoadingScreen()
-            }
-            appConfigState is UiState.Error -> {
-                SecurityErrorGateScreen(
-                    errorMessage = (appConfigState as UiState.Error).message,
-                    userEmail = "Device Key: $localDeviceKey",
-                    onRetry = { accessViewModel.refreshAll() },
-                    onSignOut = onSignOut
-                )
-            }
-            resolvedAppConfig != null && resolvedAppConfig.runMode() != AppRunMode.ACTIVE -> {
-                AppStatusLockScreen(
-                    mode = resolvedAppConfig.runMode(),
-                    statusMessage = resolvedAppConfig.statusMessage,
-                    latestVersion = resolvedAppConfig.latestVersion,
-                    userEmail = "Device Key: $localDeviceKey",
-                    onRefresh = { accessViewModel.refreshAll() },
-                    onOpenTelegramLeader = {
-                        FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
-                    },
-                    onSignOut = onSignOut
-                )
-            }
-            deviceKeyState is UiState.Loading -> {
-                SecurityVerificationLoadingScreen()
-            }
-            deviceKeyState is UiState.Error -> {
-                SecurityErrorGateScreen(
-                    errorMessage = (deviceKeyState as UiState.Error).message,
-                    userEmail = "Device Key: $localDeviceKey",
-                    onRetry = { accessViewModel.refreshAll() },
-                    onSignOut = onSignOut
-                )
-            }
-            else -> {
-                val license = (deviceKeyState as? UiState.Success)?.data
-                KeyApprovalScreen(
-                    deviceKey = localDeviceKey,
-                    deviceName = deviceName,
-                    userEmail = "E lite User",
-                    keyStatus = license?.keyStatus() ?: DeviceKeyStatus.PENDING,
-                    syncErrorMessage = syncError,
-                    onRefreshStatus = { accessViewModel.refreshAll() },
-                    onSignOut = onSignOut
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun EliteWorkspace(
-    eliteViewModel: EliteViewModel,
-    isAdmin: Boolean = false,
-    appRunMode: AppRunMode = AppRunMode.ACTIVE,
-    userEmail: String = "",
-    onOpenAdminPanel: () -> Unit = {},
-    onSignOut: () -> Unit = {}
+    eliteViewModel: EliteViewModel
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -361,6 +186,7 @@ fun EliteWorkspace(
     var showConsoleSheet by remember { mutableStateOf(false) }
     var showAutoSetupSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
     val rangesState by eliteViewModel.rangesState.collectAsStateWithLifecycle()
     val smsLyticRangesState by eliteViewModel.smsLyticRangesState.collectAsStateWithLifecycle()
@@ -371,6 +197,7 @@ fun EliteWorkspace(
     val historyState by eliteViewModel.historyState.collectAsStateWithLifecycle()
     val selectedPanel by eliteViewModel.selectedPanel.collectAsStateWithLifecycle()
     val autoCreateOnRangeSelect by eliteViewModel.autoCreateOnRangeSelect.collectAsStateWithLifecycle()
+    val freshCheckEnabled by eliteViewModel.freshNumberCheckEnabled.collectAsStateWithLifecycle()
     val autoCreateSession by eliteViewModel.autoCreateState.collectAsStateWithLifecycle()
     val customPassword by eliteViewModel.customPassword.collectAsStateWithLifecycle()
     val autoVirtualNameEnabled by eliteViewModel.autoVirtualNameEnabled.collectAsStateWithLifecycle()
@@ -416,9 +243,9 @@ fun EliteWorkspace(
         }
     }
 
-    val onSessionReadyCallback: (ArzenNumberData, VirtualIdentity, String, Boolean) -> Unit =
+    val onSessionReadyCallback: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
         remember(manager) {
-            { number, identity, password, runAutomation ->
+            { number, identity, password, runAutomation, checkFreshFirst ->
                 manager.startFacebookAutoCreateWithNumber(
                     fullNumber = number.fullNumber,
                     noPlusNumber = number.noPlusNumber,
@@ -429,13 +256,14 @@ fun EliteWorkspace(
                     birthMonth = identity.birthMonth,
                     birthYear = identity.birthYear,
                     gender = identity.gender,
-                    runAutomation = runAutomation
+                    runAutomation = runAutomation,
+                    checkFreshFirst = checkFreshFirst
                 )
                 coroutineScope.launch {
-                    val msg = if (runAutomation) {
-                        "Auto Create ON: ${identity.fullName} • ${number.fullNumber}"
-                    } else {
-                        "Auto Create OFF (Manual): ${number.fullNumber} ready"
+                    val msg = when {
+                        checkFreshFirst -> "Checking fresh status for ${number.fullNumber}..."
+                        runAutomation -> "Auto Create ON: ${identity.fullName} • ${number.fullNumber}"
+                        else -> "Auto Create OFF (Manual): ${number.fullNumber} ready"
                     }
                     snackbarHostState.showSnackbar(msg)
                 }
@@ -452,6 +280,15 @@ fun EliteWorkspace(
             }
         }
 
+    // Timeout failsafe for Fresh Number Check so login/identify captcha never stalls
+    LaunchedEffect(autoCreateSession.isCheckingFresh, autoCreateSession.currentNumber?.noPlusNumber) {
+        if (autoCreateSession.isCheckingFresh && autoCreateSession.currentNumber != null) {
+            kotlinx.coroutines.delay(6500L)
+            eliteViewModel.onFreshCheckTimedOut()
+            manager.proceedToSignupAfterFreshCheck()
+        }
+    }
+
     // Auto-swap number when Facebook reports existing account; auto-turn OFF Auto Create on OTP step
     DisposableEffect(manager, eliteViewModel) {
         manager.onFacebookNumberAlreadyUsed = { _, reason ->
@@ -462,15 +299,30 @@ fun EliteWorkspace(
                 onOtpReceived = onOtpReceivedCallback
             )
         }
+        manager.onNumberFreshVerified = {
+            eliteViewModel.onNumberFreshVerified()
+            manager.proceedToSignupAfterFreshCheck()
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("✅ Number is fresh (no existing FB) — creating account!")
+            }
+        }
         manager.onOtpScreenReached = {
             eliteViewModel.onOtpScreenReached()
             coroutineScope.launch {
                 snackbarHostState.showSnackbar("OTP screen reached — Auto Create OFF (Manual mode)")
             }
         }
+        manager.onResendOtpRequested = {
+            eliteViewModel.onResendOtpRequested(onOtpReceived = onOtpReceivedCallback)
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Resend Code detected • Waiting for new OTP...")
+            }
+        }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
+            manager.onNumberFreshVerified = null
             manager.onOtpScreenReached = null
+            manager.onResendOtpRequested = null
         }
     }
 
@@ -493,14 +345,24 @@ fun EliteWorkspace(
         }
     }
 
-    val anyOverlayOpen = showRangesSheet || showConsoleSheet || showAutoSetupSheet || showHistorySheet
-    BackHandler(enabled = anyOverlayOpen || manager.canAnyGoBack()) {
+    BackHandler(enabled = true) {
         when {
             showRangesSheet -> showRangesSheet = false
             showConsoleSheet -> showConsoleSheet = false
             showAutoSetupSheet -> showAutoSetupSheet = false
             showHistorySheet -> showHistorySheet = false
-            else -> manager.handleSystemBack()
+            manager.handleSystemBack() -> Unit
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressMs = now
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Press back again to exit E lite")
+                    }
+                }
+            }
         }
     }
 
@@ -529,7 +391,7 @@ fun EliteWorkspace(
                     accountCount = manager.accountCount,
                     isAutoMode = manager.isAutoMode,
                     isTwoXSpeed = manager.isTwoXSpeed,
-                    forcedAppLabel = manager.forcedAppLabel,
+                    facebookMode = manager.facebookMode,
                     activeRangeLabel = autoCreateSession.selectedRange?.let { "${it.flagEmoji} ${it.range}" },
                     onClearAllData = {
                         manager.clearAllData {
@@ -589,35 +451,8 @@ fun EliteWorkspace(
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar("Reloading Facebook...")
                         }
-                    },
-                    isAdmin = isAdmin,
-                    appRunMode = appRunMode,
-                    userEmail = userEmail,
-                    onOpenAdminPanel = onOpenAdminPanel,
-                    onSignOut = onSignOut
+                    }
                 )
-
-                if (isAdmin && appRunMode != AppRunMode.ACTIVE) {
-                    val bannerColor = if (appRunMode == AppRunMode.OFF) Color(0xFF9F1239) else Color(0xFFB45309)
-                    val bannerText = if (appRunMode == AppRunMode.OFF) {
-                        "ADMIN NOTICE: App is currently OFF for users • Tap to turn ON"
-                    } else {
-                        "ADMIN NOTICE: App Update screen is active for users • Tap to manage"
-                    }
-                    androidx.compose.material3.Surface(
-                        onClick = onOpenAdminPanel,
-                        color = bannerColor,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = bannerText,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
 
                 // Control Deck: Dark Mode & Desktop Site + UID, Cookies, 2x Speed + Pass Setup & 1-Tap Auto Create
                 EliteBottomControls(
@@ -725,6 +560,19 @@ fun EliteWorkspace(
                             onOtpReceived = onOtpReceivedCallback
                         )
                     },
+                    onCheckFreshNow = {
+                        eliteViewModel.beginManualFreshCheck()
+                        manager.triggerFreshNumberCheckOnCurrentTarget()
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("Checking if number has an existing FB account...")
+                        }
+                    },
+                    onRecheckOtp = {
+                        eliteViewModel.onResendOtpRequested(onOtpReceived = onOtpReceivedCallback)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("Checking fast for resent / new OTP...")
+                        }
+                    },
                     onCancelSession = {
                         eliteViewModel.cancelActiveNumber()
                         manager.clearAutoCreateTargets()
@@ -783,11 +631,12 @@ fun EliteWorkspace(
             }
         }
 
-        // Auto Create Setup Sheet (Custom Password + Auto Virtual Name + Range Picker)
+        // Auto Create Setup Sheet (Custom Password + Auto Virtual Name + Fresh Number Check + Range Picker)
         if (showAutoSetupSheet) {
             AutoCreateSetupSheet(
                 customPassword = customPassword,
                 autoVirtualNameEnabled = autoVirtualNameEnabled,
+                freshCheckEnabled = freshCheckEnabled,
                 virtualIdentity = virtualIdentity,
                 selectedRange = eliteViewModel.activeSelectedRange(),
                 onSavePassword = { pwd ->
@@ -798,6 +647,9 @@ fun EliteWorkspace(
                 },
                 onToggleAutoVirtualName = { enabled ->
                     eliteViewModel.setAutoVirtualNameEnabled(enabled)
+                },
+                onToggleFreshCheck = { enabled ->
+                    eliteViewModel.setFreshNumberCheckEnabled(enabled)
                 },
                 onRegenerateVirtualName = {
                     eliteViewModel.regenerateVirtualIdentity()
@@ -831,8 +683,6 @@ fun EliteWorkspace(
             )
         }
 
-
-
         // 3-Dot -> Facebook Ranges Sheet (Auto Facebook Create or Manual Number)
         if (showRangesSheet) {
             FacebookRangesSheet(
@@ -841,8 +691,12 @@ fun EliteWorkspace(
                 cloud2009State = cloud2009RangesState,
                 activePanel = selectedPanel,
                 autoCreateEnabled = autoCreateOnRangeSelect,
+                freshCheckEnabled = freshCheckEnabled,
                 onToggleAutoCreateEnabled = { enabled ->
                     eliteViewModel.setAutoCreateOnRangeSelect(enabled)
+                },
+                onToggleFreshCheck = { enabled ->
+                    eliteViewModel.setFreshNumberCheckEnabled(enabled)
                 },
                 onSelectPanel = { panelIdx ->
                     eliteViewModel.selectPanel(panelIdx)

@@ -309,13 +309,18 @@ class Cloud2009Api {
         )
     }
 
-    suspend fun pollNumberOtp(numberWithoutPlus: String, waitSeconds: Int = 25): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
+    suspend fun pollNumberOtp(
+        numberWithoutPlus: String,
+        waitSeconds: Int = 25,
+        ignoreKeys: Set<String> = emptySet(),
+        minTimestampSec: Long = 0L
+    ): Result<SmsLyticNumberData> = withContext(Dispatchers.IO) {
         val cleanTarget = numberWithoutPlus.filter { it.isDigit() }
         if (cleanTarget.isBlank()) {
             return@withContext Result.failure(Exception("Invalid target number"))
         }
         val startMs = System.currentTimeMillis()
-        val timeoutMs = (waitSeconds * 1000L).coerceAtLeast(5000L)
+        val timeoutMs = (waitSeconds * 1000L).coerceAtLeast(3000L)
 
         while (true) {
             val res = executeGet("/success-otp")
@@ -323,7 +328,10 @@ class Cloud2009Api {
                 val data = root.optJSONObject("data") ?: JSONObject()
                 val otps = data.optJSONArray("otps")
                 if (otps != null) {
-                    for (i in otps.length() - 1 downTo 0) {
+                    val candidates = mutableListOf<Triple<Long, String, SmsLyticNumberData>>()
+                    val country = CountryFlagHelper.countryNameFor("", cleanTarget)
+                    val dial = CountryFlagHelper.dialCodeFor(country, cleanTarget)
+                    for (i in 0 until otps.length()) {
                         val latest = otps.optJSONObject(i) ?: continue
                         val num = latest.optString("number", "").filter { it.isDigit() }
                         val matched = num.isNotBlank() && (
@@ -331,28 +339,40 @@ class Cloud2009Api {
                                 (num.length >= 7 && cleanTarget.length >= 7 &&
                                     (cleanTarget.endsWith(num) || num.endsWith(cleanTarget)))
                             )
-                        if (matched) {
-                            val msg = latest.optString("message", "").trim()
-                            val code = extractOtpCode(msg)
-                            if (msg.isBlank() && code.isBlank()) continue
-                            val country = CountryFlagHelper.countryNameFor("", cleanTarget)
-                            return@withContext Result.success(
+                        if (!matched) continue
+                        val msg = latest.optString("message", "").trim()
+                        val code = extractOtpCode(msg)
+                        if (code.isBlank()) continue
+                        val tsSec = normalizeUnixSeconds(latest.optLong("time", 0L))
+                        val otpId = latest.optString("otp_id", "").trim()
+                        val key = "${otpId}_${tsSec}_${code}_${msg.take(24)}"
+                        if (key in ignoreKeys || "${code}_${msg.take(24)}" in ignoreKeys) continue
+                        if (minTimestampSec > 0L && tsSec in 1 until (minTimestampSec - 8L) && code in ignoreKeys) continue
+                        candidates.add(
+                            Triple(
+                                tsSec,
+                                key,
                                 SmsLyticNumberData(
                                     id = System.currentTimeMillis(),
                                     number = "+$cleanTarget",
                                     fullNumber = "+$cleanTarget",
                                     noPlusNumber = cleanTarget,
                                     country = country,
-                                    dialCode = CountryFlagHelper.dialCodeFor(country, cleanTarget),
+                                    dialCode = dial,
                                     operator = "Facebook",
                                     status = "success",
                                     otp = code,
                                     message = msg,
                                     range = "",
-                                    timestampSec = normalizeUnixSeconds(latest.optLong("time", 0L))
+                                    timestampSec = tsSec,
+                                    smsKey = key
                                 )
                             )
-                        }
+                        )
+                    }
+                    val best = candidates.maxByOrNull { it.first }?.third
+                    if (best != null) {
+                        return@withContext Result.success(best)
                     }
                 }
             }
@@ -360,7 +380,7 @@ class Cloud2009Api {
             if (System.currentTimeMillis() - startMs >= timeoutMs) {
                 break
             }
-            delay(2500L)
+            delay(1100L)
         }
 
         val fallbackCountry = CountryFlagHelper.countryNameFor("", cleanTarget)
@@ -385,8 +405,10 @@ class Cloud2009Api {
         if (text.isBlank()) return ""
         val fbMatch = Regex("""FB[-\s:]*(\d{4,8})\b""", RegexOption.IGNORE_CASE).find(text)
         if (fbMatch != null) return fbMatch.groupValues[1]
+        val kwMatch = Regex("""(?:code|otp|pin|is)[:\s-]*(\d{4,8})\b""", RegexOption.IGNORE_CASE).find(text)
+        if (kwMatch != null) return kwMatch.groupValues[1]
         val match = Regex("""\b(\d{4,8})\b""").find(text)
-        return match?.groupValues?.getOrNull(1).orEmpty().ifBlank { text.take(10) }
+        return match?.groupValues?.getOrNull(1).orEmpty()
     }
 
     private fun isFacebookService(name: String): Boolean {

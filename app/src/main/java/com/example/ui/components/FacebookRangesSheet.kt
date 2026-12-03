@@ -76,7 +76,9 @@ fun FacebookRangesSheet(
     cloud2009State: RangesUiState,
     activePanel: Int, // 0 = Source 1, 1 = Source 2, 2 = Source 3
     autoCreateEnabled: Boolean,
+    freshCheckEnabled: Boolean,
     onToggleAutoCreateEnabled: (Boolean) -> Unit,
+    onToggleFreshCheck: (Boolean) -> Unit,
     onSelectPanel: (Int) -> Unit,
     onRefreshArzen: () -> Unit,
     onRefreshSmsLytic: () -> Unit,
@@ -288,6 +290,63 @@ fun FacebookRangesSheet(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Fresh Number Check ON / OFF Toggle Pill
+            Surface(
+                onClick = { onToggleFreshCheck(!freshCheckEnabled) },
+                shape = RoundedCornerShape(13.dp),
+                color = if (freshCheckEnabled) Color(0xFF0A2430) else Color(0xFF1A1E2B),
+                border = BorderStroke(
+                    1.2.dp,
+                    if (freshCheckEnabled) NeonCyan else Color(0xFF334155)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ranges_fresh_check_toggle")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (freshCheckEnabled) "🛡️ Fresh Number Check: ON" else "⚠️ Fresh Number Check: OFF",
+                            color = if (freshCheckEnabled) NeonCyan else Color(0xFF94A3B8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (freshCheckEnabled) {
+                                "Checks FB & blocks numbers that already have an ID"
+                            } else {
+                                "Only blocks existing accounts detected during signup"
+                            },
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (freshCheckEnabled) NeonCyanDeep else Color(0xFF334155)
+                    ) {
+                        Text(
+                            text = if (freshCheckEnabled) "ON" else "OFF",
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }

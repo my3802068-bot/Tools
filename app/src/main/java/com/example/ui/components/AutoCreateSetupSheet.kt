@@ -77,10 +77,12 @@ import com.example.ui.theme.NeonVioletDeep
 fun AutoCreateSetupSheet(
     customPassword: String,
     autoVirtualNameEnabled: Boolean,
+    freshCheckEnabled: Boolean,
     virtualIdentity: VirtualIdentity,
     selectedRange: FacebookRangeItem?,
     onSavePassword: (String) -> Unit,
     onToggleAutoVirtualName: (Boolean) -> Unit,
+    onToggleFreshCheck: (Boolean) -> Unit,
     onRegenerateVirtualName: () -> Unit,
     onUpdateManualName: (firstName: String, lastName: String) -> Unit,
     onOpenRangePicker: () -> Unit,
@@ -440,6 +442,74 @@ fun AutoCreateSetupSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // 2.5 Fresh Number Check Card (Emerald / Blue Jewel Border)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = FbSurfaceDark,
+                border = BorderStroke(
+                    1.2.dp,
+                    if (freshCheckEnabled) NeonEmeraldBright.copy(alpha = 0.6f) else Color(0xFF283A5A)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (freshCheckEnabled) NeonEmerald.copy(alpha = 0.22f) else Color(0xFF1E293B)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Fresh Number Check",
+                                tint = if (freshCheckEnabled) NeonEmeraldBright else Color(0xFF94A3B8),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Fresh Number Check",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (freshCheckEnabled) {
+                                    "Verifies number has NO existing FB ID before creating"
+                                } else {
+                                    "Off — creates directly without pre-checking number"
+                                },
+                                color = if (freshCheckEnabled) NeonEmeraldBright else Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Switch(
+                        checked = freshCheckEnabled,
+                        onCheckedChange = onToggleFreshCheck,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = NeonEmerald,
+                            uncheckedThumbColor = Color(0xFFCBD5E1),
+                            uncheckedTrackColor = Color(0xFF283A5A)
+                        ),
+                        modifier = Modifier.testTag("setup_fresh_check_switch")
+                    )
                 }
             }
 

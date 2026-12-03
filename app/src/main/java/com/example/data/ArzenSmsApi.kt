@@ -66,7 +66,8 @@ data class ArzenNumberData(
     val message: String,
     val range: String,
     val createdAt: Long,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val latestSmsKey: String = ""
 )
 
 class ArzenApiException(
@@ -480,16 +481,25 @@ class ArzenSmsApi {
         val messagesArr = obj.optJSONArray("messages")
         var msgOtp = ""
         var msgText = ""
-        if (messagesArr != null) {
-            for (i in messagesArr.length() - 1 downTo 0) {
+        var msgKeyPart = ""
+        if (messagesArr != null && messagesArr.length() > 0) {
+            var bestScore = Long.MIN_VALUE
+            for (i in 0 until messagesArr.length()) {
                 val m = messagesArr.optJSONObject(i) ?: continue
-                val candidateOtp = m.optString("otp", "").trim()
+                val candidateOtp = m.optString("otp", "").trim().ifBlank {
+                    val mTxt = m.optString("message", "").trim()
+                    Regex("""\b(\d{4,8})\b""").find(mTxt)?.groupValues?.getOrNull(1).orEmpty()
+                }
                 val candidateMsg = m.optString("message", "").trim()
-                if (msgText.isBlank() && candidateMsg.isNotBlank()) msgText = candidateMsg
-                if (msgOtp.isBlank() && candidateOtp.isNotBlank()) {
+                if (candidateOtp.isBlank() && candidateMsg.isBlank()) continue
+                val ts = maxOf(m.optLong("created_at", 0L), m.optLong("time", 0L))
+                val msgId = m.optLong("id", 0L)
+                val score = if (ts > 0L) ts * 1000L + i else i.toLong()
+                if (score >= bestScore) {
+                    bestScore = score
                     msgOtp = candidateOtp
-                    if (candidateMsg.isNotBlank()) msgText = candidateMsg
-                    break
+                    msgText = candidateMsg
+                    msgKeyPart = "${msgId}_${ts}_${i}"
                 }
             }
         }
@@ -501,6 +511,9 @@ class ArzenSmsApi {
                     Regex("""\b(\d{4,8})\b""").find(parsedMessage)?.groupValues?.getOrNull(1).orEmpty()
                 } else ""
             }
+        val computedKey = if (parsedOtp.isNotBlank() || parsedMessage.isNotBlank()) {
+            "${parsedOtp}_${msgKeyPart}_${parsedMessage.take(24)}"
+        } else ""
         return ArzenNumberData(
             id = obj.optLong("id", 0L),
             number = rawNumber.ifBlank { fullNumber },
@@ -516,7 +529,8 @@ class ArzenSmsApi {
             message = parsedMessage,
             range = rangeStr,
             createdAt = obj.optLong("created_at", 0L),
-            expiresAt = obj.optLong("expires_at", 0L)
+            expiresAt = obj.optLong("expires_at", 0L),
+            latestSmsKey = computedKey
         )
     }
 

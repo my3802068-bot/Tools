@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,20 +54,33 @@ fun DeveloperSplashOverlay(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currentOnFinished by rememberUpdatedState(onFinished)
+    val startTimeMs = remember { System.currentTimeMillis() }
     var secondsLeft by remember { mutableIntStateOf(5) }
     val progress by animateFloatAsState(
-        targetValue = (5 - secondsLeft) / 5f,
-        animationSpec = tween(durationMillis = 450),
+        targetValue = ((5 - secondsLeft) / 5f).coerceIn(0.05f, 1f),
+        animationSpec = tween(durationMillis = 320),
         label = "splash_progress"
     )
 
-    LaunchedEffect(Unit) {
-        for (tick in 5 downTo 1) {
-            secondsLeft = tick
-            delay(1000L)
+    BackHandler(enabled = true) {
+        currentOnFinished()
+    }
+
+    LaunchedEffect(startTimeMs) {
+        try {
+            while (true) {
+                val elapsed = System.currentTimeMillis() - startTimeMs
+                if (elapsed >= 5000L) {
+                    secondsLeft = 0
+                    break
+                }
+                secondsLeft = ((5000L - elapsed + 999L) / 1000L).toInt().coerceIn(1, 5)
+                delay(200L)
+            }
+        } finally {
+            currentOnFinished()
         }
-        secondsLeft = 0
-        onFinished()
     }
 
     Box(

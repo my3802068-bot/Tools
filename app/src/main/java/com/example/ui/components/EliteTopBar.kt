@@ -17,18 +17,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Refresh
-import com.example.data.AppRunMode
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -59,7 +57,7 @@ fun EliteTopBar(
     accountCount: Int,
     isAutoMode: Boolean,
     isTwoXSpeed: Boolean,
-    forcedAppLabel: String?,
+    facebookMode: String,
     activeRangeLabel: String?,
     onClearAllData: () -> Unit,
     onSelectFacebookMode: (String) -> Unit,
@@ -70,14 +68,10 @@ fun EliteTopBar(
     onSelectAccountCount: (Int) -> Unit,
     onSetAutoMode: (Boolean) -> Unit,
     onReloadAll: () -> Unit,
-    isAdmin: Boolean = false,
-    appRunMode: AppRunMode = AppRunMode.ACTIVE,
-    userEmail: String = "",
-    onOpenAdminPanel: () -> Unit = {},
-    onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var fbModeMenuExpanded by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -162,6 +156,7 @@ fun EliteTopBar(
                             }
                         }
 
+                        val isBetaMode = facebookMode.equals("Facebook beta", ignoreCase = true)
                         val statusText = buildString {
                             append(if (accountCount == 1) "1 Cloud" else "$accountCount Cloud")
                             if (accountCount > 1) {
@@ -170,7 +165,7 @@ fun EliteTopBar(
                             if (!activeRangeLabel.isNullOrBlank()) {
                                 append(" • $activeRangeLabel")
                             } else {
-                                append(" • ${forcedAppLabel ?: "Official FB"}")
+                                append(" • $facebookMode")
                             }
                         }
 
@@ -178,8 +173,8 @@ fun EliteTopBar(
                             text = statusText,
                             color = when {
                                 !activeRangeLabel.isNullOrBlank() -> Color(0xFFFB923C)
+                                isBetaMode -> Color(0xFF34D399)
                                 accountCount > 1 && isAutoMode -> Color(0xFF34D399)
-                                !forcedAppLabel.isNullOrBlank() -> Color(0xFF38BDF8)
                                 accountCount > 1 -> Color(0xFFFBBF24)
                                 else -> Color(0xFF60A5FA)
                             },
@@ -192,47 +187,11 @@ fun EliteTopBar(
                     }
                 }
 
-                // Top Bar Action Icons: Admin (if verified admin), Clear Data, Force/Official App Selector, and 3-Dot Menu
+                // Top Bar Action Icons: Clear Data, FB Base / Beta Arrow Dropdown, and 3-Dot Menu
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (isAdmin) {
-                        val modeDotColor = when (appRunMode) {
-                            AppRunMode.ACTIVE -> Color(0xFF10B981)
-                            AppRunMode.UPDATING -> Color(0xFFF59E0B)
-                            AppRunMode.OFF -> Color(0xFFFB7185)
-                        }
-                        IconButton(
-                            onClick = onOpenAdminPanel,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("top_admin_panel_button")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFFACC15).copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AdminPanelSettings,
-                                    contentDescription = "Leader Admin Panel",
-                                    tint = Color(0xFFFACC15),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(modeDotColor)
-                                )
-                            }
-                        }
-                    }
                     IconButton(
                         onClick = onClearAllData,
                         modifier = Modifier
@@ -255,32 +214,41 @@ fun EliteTopBar(
                         }
                     }
 
+                    // Arrow dropdown button (replaces Force Join): Facebook base / Facebook beta
                     Box {
-                        var fbModeMenuExpanded by remember { mutableStateOf(false) }
+                        val isBeta = facebookMode.equals("Facebook beta", ignoreCase = true)
                         Surface(
                             onClick = { fbModeMenuExpanded = true },
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF38BDF8).copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)),
-                            modifier = Modifier.height(34.dp).testTag("facebook_mode_dropdown")
+                            color = if (isBeta) {
+                                Color(0xFF10B981).copy(alpha = 0.2f)
+                            } else {
+                                Color(0xFF38BDF8).copy(alpha = 0.16f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isBeta) Color(0xFF34D399).copy(alpha = 0.65f) else Color(0xFF38BDF8).copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("facebook_mode_dropdown")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = forcedAppLabel ?: "Facebook base",
-                                    color = Color(0xFF38BDF8),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    text = if (isBeta) "Beta" else "Base",
+                                    color = if (isBeta) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
+                                Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Select FB Mode",
-                                    tint = Color(0xFF38BDF8),
-                                    modifier = Modifier.size(20.dp)
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Select Facebook base or beta",
+                                    tint = if (isBeta) Color(0xFF34D399) else Color(0xFF38BDF8),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -292,20 +260,43 @@ fun EliteTopBar(
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, Color(0xFF2E4369))
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Facebook base", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                                onClick = {
-                                    fbModeMenuExpanded = false
-                                    onSelectFacebookMode("Facebook base")
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Facebook beta", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                                onClick = {
-                                    fbModeMenuExpanded = false
-                                    onSelectFacebookMode("Facebook beta")
-                                }
-                            )
+                            listOf("Facebook base", "Facebook beta").forEach { option ->
+                                val selected = facebookMode.equals(option, ignoreCase = true)
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = option,
+                                                color = if (selected) Color(0xFF34D399) else Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = if (option == "Facebook beta") "mbasic.facebook.com" else "m.facebook.com",
+                                                color = Color(0xFF94A3B8),
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = Color(0xFF34D399),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        fbModeMenuExpanded = false
+                                        onSelectFacebookMode(option)
+                                    },
+                                    modifier = Modifier.testTag(
+                                        if (option == "Facebook beta") "fb_mode_beta_item" else "fb_mode_base_item"
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -550,46 +541,6 @@ fun EliteTopBar(
                                 onClick = {
                                     menuExpanded = false
                                     onReloadAll()
-                                }
-                            )
-
-                            if (isAdmin) {
-                                val adminBadge = when (appRunMode) {
-                                    AppRunMode.ACTIVE -> "ON"
-                                    AppRunMode.OFF -> "OFF"
-                                    AppRunMode.UPDATING -> "UPDATE"
-                                }
-                                val adminBadgeColor = when (appRunMode) {
-                                    AppRunMode.ACTIVE -> Color(0xFF10B981)
-                                    AppRunMode.OFF -> Color(0xFFFB7185)
-                                    AppRunMode.UPDATING -> Color(0xFFF59E0B)
-                                }
-                                MenuActionRow(
-                                    icon = Icons.Default.AdminPanelSettings,
-                                    iconTint = Color(0xFFFACC15),
-                                    title = "Admin Control Panel",
-                                    badgeText = adminBadge,
-                                    badgeColor = adminBadgeColor,
-                                    testTag = "menu_admin_panel_button",
-                                    onClick = {
-                                        menuExpanded = false
-                                        onOpenAdminPanel()
-                                    }
-                                )
-                            }
-
-                            HorizontalDivider(color = Color(0xFF1F2D45))
-
-                            MenuActionRow(
-                                icon = Icons.AutoMirrored.Filled.Logout,
-                                iconTint = Color(0xFF94A3B8),
-                                title = if (userEmail.isNotBlank()) "Sign Out (${userEmail.substringBefore('@')})" else "Sign Out",
-                                badgeText = "EXIT",
-                                badgeColor = Color(0xFF64748B),
-                                testTag = "menu_sign_out_button",
-                                onClick = {
-                                    menuExpanded = false
-                                    onSignOut()
                                 }
                             )
                         }

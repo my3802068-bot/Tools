@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.SecureRandom
 
 const val DEV_TELEGRAM_HANDLE = "shakib_Ahmed_007"
 const val DEFAULT_CUSTOM_PASSWORD = "Elite@2026"
@@ -39,8 +38,16 @@ class LocalEliteStore(context: Context) {
     )
     val autoVirtualNameEnabled: StateFlow<Boolean> = _autoVirtualNameEnabled.asStateFlow()
 
+    private val _freshNumberCheckEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_FRESH_NUMBER_CHECK, true)
+    )
+    val freshNumberCheckEnabled: StateFlow<Boolean> = _freshNumberCheckEnabled.asStateFlow()
+
     private val _numberHistory = MutableStateFlow(loadNumberHistory())
     val numberHistory: StateFlow<List<NumberHistoryEntry>> = _numberHistory.asStateFlow()
+
+    private val knownUsedLock = Any()
+    private val knownUsedSet: MutableSet<String> = loadKnownUsedNumbers()
 
     private fun loadCustomPassword(): String {
         val saved = prefs.getString(KEY_CUSTOM_PASSWORD, null).orEmpty().trim()
@@ -58,23 +65,45 @@ class LocalEliteStore(context: Context) {
         _autoVirtualNameEnabled.value = enabled
     }
 
-    /**
-     * Generates and persists a unique per-install device key formatted safely
-     * for Firestore document IDs (^[a-zA-Z0-9_-]+$).
-     */
-    fun getOrCreateDeviceKey(): String {
-        val existing = prefs.getString(KEY_DEVICE_LICENSE_KEY, null).orEmpty().trim()
-        if (existing.length in 10..64 && existing.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) {
-            return existing
+    fun setFreshNumberCheckEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FRESH_NUMBER_CHECK, enabled).apply()
+        _freshNumberCheckEnabled.value = enabled
+    }
+
+    fun markNumberKnownUsed(numberDigits: String) {
+        val clean = numberDigits.filter { it.isDigit() }
+        if (clean.length < 7) return
+        synchronized(knownUsedLock) {
+            if (knownUsedSet.add(clean)) {
+                if (knownUsedSet.size > 400) {
+                    val trimmed = knownUsedSet.toList().takeLast(350)
+                    knownUsedSet.clear()
+                    knownUsedSet.addAll(trimmed)
+                }
+                prefs.edit().putStringSet(KEY_KNOWN_USED_NUMBERS, knownUsedSet.toSet()).apply()
+            }
         }
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val random = SecureRandom()
-        fun segment(len: Int): String = buildString(len) {
-            repeat(len) { append(alphabet[random.nextInt(alphabet.length)]) }
+    }
+
+    fun isNumberKnownUsed(numberDigits: String): Boolean {
+        val clean = numberDigits.filter { it.isDigit() }
+        if (clean.length < 7) return false
+        synchronized(knownUsedLock) {
+            if (knownUsedSet.contains(clean)) return true
+            val histUsed = _numberHistory.value.any {
+                val hDigits = it.number.filter { ch -> ch.isDigit() }
+                hDigits == clean && (it.otp.isNotBlank() || it.message.isNotBlank())
+            }
+            return histUsed
         }
-        val freshKey = "ELITE-${segment(4)}-${segment(4)}-${segment(4)}"
-        prefs.edit().putString(KEY_DEVICE_LICENSE_KEY, freshKey).apply()
-        return freshKey
+    }
+
+    private fun loadKnownUsedNumbers(): MutableSet<String> {
+        return try {
+            prefs.getStringSet(KEY_KNOWN_USED_NUMBERS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        } catch (_: Throwable) {
+            mutableSetOf()
+        }
     }
 
     fun recordNumberHistory(entry: NumberHistoryEntry) {
@@ -180,7 +209,8 @@ class LocalEliteStore(context: Context) {
         private const val PREFS_NAME = "elite_local_store_v1"
         private const val KEY_CUSTOM_PASSWORD = "custom_password"
         private const val KEY_AUTO_VIRTUAL_NAME = "auto_virtual_name_enabled"
+        private const val KEY_FRESH_NUMBER_CHECK = "fresh_number_check_enabled"
+        private const val KEY_KNOWN_USED_NUMBERS = "known_used_facebook_numbers_v1"
         private const val KEY_NUMBER_HISTORY = "number_otp_history_no_pass_v1"
-        private const val KEY_DEVICE_LICENSE_KEY = "elite_unique_device_key_v1"
     }
 }
