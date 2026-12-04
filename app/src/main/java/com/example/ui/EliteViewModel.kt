@@ -1526,9 +1526,22 @@ class EliteViewModel(
                     onSlotOtpReceived = onSlotOtpReceived
                 )
 
-                    if (slotIdx < batchCount - 1) {
-                        delay(280L)
+                if (slotIdx < batchCount - 1) {
+                    val waitStart = System.currentTimeMillis()
+                    val maxWaitPerAccountMs = 60000L
+                    while (isActive && (System.currentTimeMillis() - waitStart) < maxWaitPerAccountMs) {
+                        val slotState = _accountSlots.value.firstOrNull { it.slotIndex == slotIdx }
+                        val isComplete = slotState != null && (
+                            slotState.otpCode.isNotBlank() ||
+                            slotState.statusText.contains("OTP", ignoreCase = true) ||
+                            slotState.statusText.contains("success", ignoreCase = true) ||
+                            slotState.statusText.contains("reached", ignoreCase = true)
+                        )
+                        if (isComplete) break
+                        delay(1200L)
                     }
+                    delay(1500L)
+                }
                 }
                 batchAllocationComplete = true
                 checkBatchAutoStopCondition()

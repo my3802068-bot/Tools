@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JsPromptResult
@@ -349,6 +351,19 @@ fun EliteWorkspace(
             } catch (_: Exception) {
                 fileUploadCallback = null
                 false
+            }
+        }
+    }
+
+    // Welcome voice greeting on first app entry
+    LaunchedEffect(Unit) {
+        runCatching {
+            var tts: TextToSpeech? = null
+            tts = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.language = Locale.US
+                    tts?.speak("Welcome to E lite. Ready for high speed account creation.", TextToSpeech.QUEUE_FLUSH, null, "elite_welcome")
+                }
             }
         }
     }
