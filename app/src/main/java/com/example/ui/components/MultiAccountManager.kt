@@ -534,7 +534,9 @@ class MultiAccountManager(
 
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
-        webView.isHapticFeedbackEnabled = true
+        webView.isHapticFeedbackEnabled = false
+        webView.isSoundEffectsEnabled = false
+        evalJsSafely(webView, "window.__eliteMuteCreation = true;")
 
         webView.onUserInteractStart = {
             lastActivePane = paneIndex
@@ -652,7 +654,7 @@ class MultiAccountManager(
             databaseEnabled = true
             allowFileAccess = true
             allowContentAccess = true
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = (paneIndex != LOGIN_PANE_INDEX)
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = desktopMode
@@ -713,6 +715,7 @@ class MultiAccountManager(
 
     fun injectAppAndSyncScripts(webView: WebView) {
         val paneIndex = webViews.entries.firstOrNull { it.value === webView }?.key ?: -1
+        evalJsSafely(webView, "window.__eliteMuteCreation = true;")
         evalJsSafely(webView, APP_SHELL_JS)
         evalJsSafely(webView, SYNC_LISTENER_JS)
         evalJsSafely(webView, AUTO_CREATE_WATCHER_JS)
@@ -1223,7 +1226,7 @@ class MultiAccountManager(
     }
 
     fun stopAutoCreateAutomationOnly() {
-        for (idx in 0 until accountCount) {
+        for (idx in 0 until 5) {
             stopAutoCreateAutomationForPane(idx)
         }
     }
@@ -1747,6 +1750,32 @@ class MultiAccountManager(
 
         private val APP_SHELL_JS = """
             (function() {
+                if (window.__eliteMuteCreation && !window.__eliteAudioSilenced) {
+                    window.__eliteAudioSilenced = true;
+                    try {
+                        var origPlay = HTMLMediaElement.prototype.play;
+                        HTMLMediaElement.prototype.play = function() {
+                            if (window.__eliteMuteCreation) {
+                                try { this.muted = true; this.volume = 0; this.pause(); } catch (e) {}
+                                return Promise.resolve();
+                            }
+                            return origPlay.apply(this, arguments);
+                        };
+                        var silenceMedia = function() {
+                            if (!window.__eliteMuteCreation) return;
+                            var els = document.querySelectorAll('audio, video');
+                            for (var i = 0; i < els.length; i++) {
+                                try {
+                                    els[i].muted = true;
+                                    els[i].volume = 0;
+                                    if (!els[i].paused) els[i].pause();
+                                } catch (e) {}
+                            }
+                        };
+                        silenceMedia();
+                        setInterval(silenceMedia, 900);
+                    } catch (e) {}
+                }
                 if (window.__eliteAppStyled) return;
                 window.__eliteAppStyled = true;
 

@@ -263,6 +263,12 @@ class LocalEliteStore(context: Context) {
         }
     }
 
+    fun reloadCreatedAccountsFromDisk() {
+        synchronized(this) {
+            _createdAccounts.value = loadCreatedAccounts()
+        }
+    }
+
     private fun loadCreatedAccounts(): List<CreatedAccountRecord> {
         val raw = prefs.getString(KEY_CREATED_ACCOUNTS, null).orEmpty()
         if (raw.isBlank()) return emptyList()

@@ -626,7 +626,7 @@ fun AutoCreateSetupSheet(
                 }
             }
 
-            // Bottom CTA: Forces explicit range selection if none chosen yet
+            // Bottom CTA: Save configuration (creation only starts when user taps Start on Home)
             Surface(
                 onClick = {
                     onSavePassword(passwordDraft)
@@ -666,17 +666,17 @@ fun AutoCreateSetupSheet(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = if (selectedRange == null) Icons.Default.Public else Icons.Default.Bolt,
+                        imageVector = if (selectedRange == null) Icons.Default.Public else Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = if (selectedRange == null) AmberSoft else PureWhite,
+                        tint = if (selectedRange == null) AmberSoft else EmeraldBright,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (selectedRange == null) {
-                            "Select Country Range to Start"
+                            "Select Country Range"
                         } else {
-                            "Start Auto Create Now"
+                            "Save & Ready (Tap Start)"
                         },
                         color = PureWhite,
                         fontFamily = DisplayFontFamily,

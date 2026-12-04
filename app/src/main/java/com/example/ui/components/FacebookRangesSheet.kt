@@ -163,7 +163,7 @@ fun FacebookRangesSheet(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Pick a country range to start creating accounts",
+                            text = "Pick a country range, then tap Start on Home",
                             color = SoftGray,
                             fontFamily = BodyFontFamily,
                             fontSize = 11.5.sp
@@ -691,7 +691,7 @@ fun FacebookRangesSheet(
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = if (autoCreateEnabled) "Auto" else "Get",
+                                                text = if (isSelected) "Picked" else "Select",
                                                 color = PureWhite,
                                                 fontFamily = DisplayFontFamily,
                                                 fontSize = 12.sp,

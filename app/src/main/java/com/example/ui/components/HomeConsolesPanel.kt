@@ -91,6 +91,7 @@ fun HomeConsolesPanel(
     consoleLogs: List<ConsoleLogEntry>,
     autoCreateSession: AutoCreateSessionState,
     selectedRange: FacebookRangeItem?,
+    watchedNumbers: Set<String> = emptySet(),
     batchAccountCount: Int,
     activePaneIndex: Int,
     onSelectPane: (Int) -> Unit,
@@ -202,7 +203,7 @@ fun HomeConsolesPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val isRunning = autoCreateSession.isActive || accountSlots.isNotEmpty()
+                        val isRunning = autoCreateSession.isActive
                         val beaconAlpha = if (isRunning) {
                             val inf = rememberInfiniteTransition(label = "console_live_pulse")
                             val a by inf.animateFloat(
@@ -611,15 +612,21 @@ fun HomeConsolesPanel(
                         }
 
                         persistedConsole2Accounts.forEachIndexed { idx, rec ->
+                            val cleanNoPlus = rec.noPlusNumber.filter { c -> c.isDigit() }
+                            val isActivelyWatched = rec.otp.isBlank() && (cleanNoPlus in watchedNumbers)
                             CreatedAccountMaskedCard(
                                 slotNumber = rec.slotNumber,
                                 flagEmoji = rec.flagEmoji,
                                 name = rec.name,
                                 dob = rec.dob,
                                 country = rec.country.ifBlank { "Global" },
-                                status = rec.status,
+                                status = if (isActivelyWatched && !rec.status.contains("OTP", true)) {
+                                    "Waiting SMS OTP"
+                                } else {
+                                    rec.status
+                                },
                                 otp = rec.otp,
-                                isWaitingOtp = false,
+                                isWaitingOtp = isActivelyWatched,
                                 isHighlighted = false,
                                 testTagPrefix = "saved_$idx",
                                 onCopyName = { onCopyText("Name", rec.name) },
@@ -634,7 +641,11 @@ fun HomeConsolesPanel(
                                         onCopyText("OTP", rec.otp)
                                     }
                                 },
-                                onOpenFb = null
+                                onOpenFb = if (rec.slotNumber in 1..batchAccountCount) {
+                                    { onOpenFbPane(rec.slotNumber - 1) }
+                                } else {
+                                    null
+                                }
                             )
                         }
                     }

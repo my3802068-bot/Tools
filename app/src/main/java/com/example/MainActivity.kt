@@ -105,6 +105,7 @@ import com.example.data.DEV_TELEGRAM_HANDLE
 import com.example.data.LocalEliteStore
 import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
+import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
 import com.example.ui.components.AutoCreateSetupSheet
@@ -118,6 +119,7 @@ import com.example.ui.components.HomeConsolesPanel
 import com.example.ui.components.LiveConsoleSheet
 import com.example.ui.components.LoginModeTopBar
 import com.example.ui.components.MultiAccountManager
+import com.example.ui.components.MusicPlayerSheet
 import com.example.ui.components.NumberOtpHistorySheet
 import com.example.ui.components.SyncWebView
 import com.example.ui.theme.BodyFontFamily
@@ -285,6 +287,7 @@ fun EliteWorkspace(
     var showConsoleSheet by remember { mutableStateOf(false) }
     var showAutoSetupSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showMusicSheet by remember { mutableStateOf(false) }
     var isLoginMode by rememberSaveable { mutableStateOf(false) }
     var showFbBrowser by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
@@ -307,6 +310,8 @@ fun EliteWorkspace(
     val customPassword by eliteViewModel.customPassword.collectAsStateWithLifecycle()
     val autoVirtualNameEnabled by eliteViewModel.autoVirtualNameEnabled.collectAsStateWithLifecycle()
     val virtualIdentity by eliteViewModel.virtualIdentity.collectAsStateWithLifecycle()
+    val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
+    val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
 
     // File chooser for photo/file uploads inside Facebook WebViews
     var fileUploadCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -397,8 +402,8 @@ fun EliteWorkspace(
     ) { _ -> }
 
     var askedNotificationOnce by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(autoCreateSession.isPollingOtp, accountSlots.size) {
-        val pollingAny = autoCreateSession.isPollingOtp || accountSlots.any { it.isPollingOtp }
+    LaunchedEffect(autoCreateSession.isPollingOtp, accountSlots.size, musicState.isActive) {
+        val pollingAny = autoCreateSession.isPollingOtp || accountSlots.any { it.isPollingOtp } || musicState.isActive
         if (pollingAny &&
             !askedNotificationOnce &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -437,6 +442,7 @@ fun EliteWorkspace(
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     manager.resumeAllBackgroundWebViews()
+                    eliteViewModel.syncPersistedStateFromDisk()
                     val pending = eliteViewModel.consumePendingAutoCopyOtp()
                     if (pending != null) {
                         val (pendingOtp, pendingNum) = pending
@@ -515,12 +521,19 @@ fun EliteWorkspace(
         manager.onAutoCreatePhaseChanged = { paneIdx, phase ->
             eliteViewModel.updateSlotPhase(paneIdx, phase)
         }
+        eliteViewModel.onAutoStoppedAfterCreation = { createdCount, reason ->
+            manager.stopAutoCreateAutomationOnly()
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(reason)
+            }
+        }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
             manager.onNumberFreshVerified = null
             manager.onOtpScreenReached = null
             manager.onRateLimitRecovered = null
             manager.onAutoCreatePhaseChanged = null
+            eliteViewModel.onAutoStoppedAfterCreation = null
         }
     }
 
@@ -545,6 +558,7 @@ fun EliteWorkspace(
 
     BackHandler(enabled = true) {
         when {
+            showMusicSheet -> showMusicSheet = false
             showRangesSheet -> showRangesSheet = false
             showConsoleSheet -> showConsoleSheet = false
             showAutoSetupSheet -> showAutoSetupSheet = false
@@ -607,13 +621,18 @@ fun EliteWorkspace(
                         isAutoMode = manager.isAutoMode,
                         isTwoXSpeed = manager.isTwoXSpeed,
                         facebookMode = manager.facebookMode,
-                        activeRangeLabel = autoCreateSession.selectedRange?.let { "${it.flagEmoji} ${it.range}" },
+                        activeRangeLabel = eliteViewModel.activeSelectedRange()?.let { "${it.flagEmoji} ${it.range}" },
+                        isMusicActive = musicState.isActive,
+                        isMusicPlaying = musicState.isPlaying,
                         onClearAllData = {
                             manager.clearAllData {
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar("All Facebook data & cookies cleared!")
                                 }
                             }
+                        },
+                        onOpenMusicSheet = {
+                            showMusicSheet = true
                         },
                         onOpenLogin = {
                             isLoginMode = true
@@ -678,7 +697,7 @@ fun EliteWorkspace(
                         isDarkMode = manager.isDarkMode,
                         isDesktopMode = manager.isDesktopMode,
                         isTwoXSpeed = manager.isTwoXSpeed,
-                        isRunningSession = autoCreateSession.isActive || accountSlots.isNotEmpty(),
+                        isRunningSession = autoCreateSession.isActive,
                         customPasswordPreview = customPassword,
                         autoVirtualNameEnabled = autoVirtualNameEnabled,
                         selectedRange = eliteViewModel.activeSelectedRange(),
@@ -764,7 +783,7 @@ fun EliteWorkspace(
                             eliteViewModel.cancelActiveNumber()
                             manager.clearAutoCreateTargets()
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar("Stopped account creation")
+                                snackbarHostState.showSnackbar("Stopped creation • Created accounts still receive OTPs")
                             }
                         }
                     )
@@ -929,6 +948,7 @@ fun EliteWorkspace(
                                 consoleLogs = consoleLogs,
                                 autoCreateSession = autoCreateSession,
                                 selectedRange = eliteViewModel.activeSelectedRange(),
+                                watchedNumbers = watchedNumbers,
                                 batchAccountCount = batchAccountCount,
                                 activePaneIndex = manager.lastActivePane,
                                 onSelectPane = { idx ->
@@ -1049,22 +1069,15 @@ fun EliteWorkspace(
                 },
                 onStartAutoCreate = {
                     showAutoSetupSheet = false
-                    eliteViewModel.startOneTapAutoCreate(
-                        runAutomation = true,
-                        onSlotSessionReady = onSlotSessionReadyCallback,
-                        onSlotOtpReceived = onSlotOtpReceivedCallback,
-                        onFallbackError = { errMsg ->
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(errMsg)
-                            }
-                        }
-                    )
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Setup saved! Tap Start to create accounts")
+                    }
                 },
                 onDismiss = { showAutoSetupSheet = false }
             )
         }
 
-        // 3-Dot -> Facebook Ranges Sheet (Auto Facebook Create or Manual Number)
+        // 3-Dot -> Facebook Ranges Sheet (Select range only; waits for explicit Start button tap)
         if (showRangesSheet) {
             FacebookRangesSheet(
                 state = rangesState,
@@ -1087,30 +1100,24 @@ fun EliteWorkspace(
                 onRefreshCloud2009 = { eliteViewModel.loadCloud2009Ranges() },
                 onSelectArzenRange = { rangeItem ->
                     showRangesSheet = false
-                    eliteViewModel.startAutoCreateWithRange(
-                        rangeItem = rangeItem,
-                        runAutomation = autoCreateOnRangeSelect,
-                        onSlotSessionReady = onSlotSessionReadyCallback,
-                        onSlotOtpReceived = onSlotOtpReceivedCallback
-                    )
+                    eliteViewModel.selectFacebookRange(0, rangeItem)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Range selected: ${rangeItem.flagEmoji} ${rangeItem.range} • Tap Start to create")
+                    }
                 },
                 onSelectSmsLyticRange = { rangeItem ->
                     showRangesSheet = false
-                    eliteViewModel.startSmsLyticAutoCreateWithRange(
-                        rangeItem = rangeItem,
-                        runAutomation = autoCreateOnRangeSelect,
-                        onSlotSessionReady = onSlotSessionReadyCallback,
-                        onSlotOtpReceived = onSlotOtpReceivedCallback
-                    )
+                    eliteViewModel.selectFacebookRange(1, rangeItem)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Range selected: ${rangeItem.flagEmoji} ${rangeItem.range} • Tap Start to create")
+                    }
                 },
                 onSelectCloud2009Range = { rangeItem ->
                     showRangesSheet = false
-                    eliteViewModel.startCloud2009AutoCreateWithRange(
-                        rangeItem = rangeItem,
-                        runAutomation = autoCreateOnRangeSelect,
-                        onSlotSessionReady = onSlotSessionReadyCallback,
-                        onSlotOtpReceived = onSlotOtpReceivedCallback
-                    )
+                    eliteViewModel.selectFacebookRange(2, rangeItem)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Range selected: ${rangeItem.flagEmoji} ${rangeItem.range} • Tap Start to create")
+                    }
                 },
                 onDismiss = { showRangesSheet = false }
             )
@@ -1148,29 +1155,38 @@ fun EliteWorkspace(
                         isHot = true,
                         flagEmoji = hit.flagEmoji
                     )
-                    when (hit.sourcePanel) {
-                        1 -> eliteViewModel.startSmsLyticAutoCreateWithRange(
-                            rangeItem = rangeObj,
-                            runAutomation = autoCreateOnRangeSelect,
-                            onSlotSessionReady = onSlotSessionReadyCallback,
-                            onSlotOtpReceived = onSlotOtpReceivedCallback
-                        )
-                        2 -> eliteViewModel.startCloud2009AutoCreateWithRange(
-                            rangeItem = rangeObj,
-                            runAutomation = autoCreateOnRangeSelect,
-                            onSlotSessionReady = onSlotSessionReadyCallback,
-                            onSlotOtpReceived = onSlotOtpReceivedCallback
-                        )
-                        else -> eliteViewModel.startAutoCreateFromRangeString(
-                            rangeCode = hit.range,
-                            country = hit.country,
-                            runAutomation = autoCreateOnRangeSelect,
-                            onSlotSessionReady = onSlotSessionReadyCallback,
-                            onSlotOtpReceived = onSlotOtpReceivedCallback
-                        )
+                    eliteViewModel.selectFacebookRange(hit.sourcePanel, rangeObj)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Range selected: ${rangeObj.flagEmoji} ${rangeObj.range} • Tap Start to create")
                     }
                 },
                 onDismiss = { showConsoleSheet = false }
+            )
+        }
+
+        // Music Player Sheet (Beside Clear Data — keeps playing in background until turned OFF)
+        if (showMusicSheet) {
+            MusicPlayerSheet(
+                musicState = musicState,
+                onPlayTrack = { trackIdx ->
+                    MusicPlayerService.playTrack(context, trackIdx)
+                },
+                onTogglePlayPause = {
+                    MusicPlayerService.togglePlayPause(context)
+                },
+                onNextTrack = {
+                    MusicPlayerService.nextTrack(context)
+                },
+                onToggleLoopSingle = {
+                    MusicPlayerService.toggleLoopSingle(context)
+                },
+                onStopMusic = {
+                    MusicPlayerService.stopMusic(context)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Music turned OFF")
+                    }
+                },
+                onDismiss = { showMusicSheet = false }
             )
         }
 

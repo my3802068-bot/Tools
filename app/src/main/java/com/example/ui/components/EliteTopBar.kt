@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
@@ -87,7 +88,10 @@ fun EliteTopBar(
     isTwoXSpeed: Boolean,
     facebookMode: String,
     activeRangeLabel: String?,
+    isMusicActive: Boolean,
+    isMusicPlaying: Boolean,
     onClearAllData: () -> Unit,
+    onOpenMusicSheet: () -> Unit,
     onOpenLogin: () -> Unit,
     onSelectFacebookMode: (String) -> Unit,
     onOpenAutoSetup: () -> Unit,
@@ -241,20 +245,20 @@ fun EliteTopBar(
                     }
                 }
 
-                // Top Bar Action Icons: Clear Data, Login, FB Mode Selector, and 3-Dot Menu
+                // Top Bar Action Icons: Clear Data, Music, Login, FB Mode Selector, and 3-Dot Menu
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
                         onClick = onClearAllData,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(36.dp)
                             .testTag("top_clear_data_button")
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(33.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(RoseAlert.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
@@ -263,12 +267,47 @@ fun EliteTopBar(
                                 imageVector = Icons.Default.DeleteSweep,
                                 contentDescription = "Clear Data",
                                 tint = RoseSoft,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
 
-                    // Login button right beside Clear Data
+                    // Music option right beside Clear Data (plays 2 embedded songs in background until turned OFF)
+                    Surface(
+                        onClick = onOpenMusicSheet,
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            isMusicPlaying -> Color(0xFF0B2921)
+                            isMusicActive -> Color(0xFF1D1A2B)
+                            else -> SlateElevated
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                isMusicPlaying -> EmeraldSuccess.copy(alpha = 0.75f)
+                                isMusicActive -> SoftVioletBright.copy(alpha = 0.6f)
+                                else -> HairlineBorder
+                            }
+                        ),
+                        modifier = Modifier
+                            .size(35.dp)
+                            .testTag("top_music_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = "Music",
+                                tint = when {
+                                    isMusicPlaying -> EmeraldBright
+                                    isMusicActive -> SoftVioletBright
+                                    else -> ElectricBlueSoft
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    // Login button
                     Surface(
                         onClick = onOpenLogin,
                         shape = RoundedCornerShape(10.dp),
@@ -279,21 +318,21 @@ fun EliteTopBar(
                             .testTag("top_login_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Login,
                                 contentDescription = "Facebook Login",
                                 tint = EmeraldBright,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = "Login",
                                 color = PureWhite,
                                 fontFamily = BodyFontFamily,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -324,22 +363,22 @@ fun EliteTopBar(
                                 .testTag("facebook_mode_dropdown")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = pillLabel,
                                     color = pillColor,
                                     fontFamily = BodyFontFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.width(2.dp))
+                                Spacer(modifier = Modifier.width(1.dp))
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Select Facebook mode",
                                     tint = pillColor,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }

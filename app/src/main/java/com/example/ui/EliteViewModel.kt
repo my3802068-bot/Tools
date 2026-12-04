@@ -69,6 +69,7 @@ data class AccountSlotState(
     val isSwapping: Boolean = false,
     val isCheckingFresh: Boolean = false,
     val isFreshVerified: Boolean = false,
+    val otpScreenReached: Boolean = false,
     val attemptNumber: Int = 1,
     val error: String? = null
 ) {
@@ -148,6 +149,15 @@ class EliteViewModel(
 
     fun clearCreatedAccountsConsole() {
         localStore.clearCreatedAccounts()
+        if (!_autoCreateState.value.isActive) {
+            slotOtpJobs.values.forEach { it.cancel() }
+            slotOtpJobs.clear()
+            appContext?.let { OtpWatchService.stopWatching(it) }
+        }
+    }
+
+    fun syncPersistedStateFromDisk() {
+        localStore.reloadCreatedAccountsFromDisk()
     }
 
     private val _virtualIdentity = MutableStateFlow(VirtualNameGenerator.generate())
@@ -198,8 +208,11 @@ class EliteViewModel(
     private var checkLoopActive: Boolean = false
     private val seenOtpKeys = mutableSetOf<String>()
     private var resendRequestedAtSec: Long = 0L
+    @Volatile
+    private var batchAllocationComplete: Boolean = false
 
     private var activeSlotOtpCallback: ((slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit)? = null
+    var onAutoStoppedAfterCreation: ((createdCount: Int, reason: String) -> Unit)? = null
 
     private val vmExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
@@ -343,6 +356,30 @@ class EliteViewModel(
                 if (matchedSlots.isEmpty()) {
                     activeSlotOtpCallback?.invoke(0, otp, message, updated)
                 }
+            } else if (matchedSlots.isEmpty()) {
+                val savedRec = localStore.createdAccounts.value.firstOrNull {
+                    it.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus
+                }
+                val nowSec = System.currentTimeMillis() / 1000L
+                val fallbackNum = ArzenNumberData(
+                    id = 0L,
+                    number = savedRec?.number ?: "+$cleanNoPlus",
+                    fullNumber = savedRec?.number ?: "+$cleanNoPlus",
+                    nationalNumber = cleanNoPlus,
+                    noPlusNumber = cleanNoPlus,
+                    dial = savedRec?.dialCode.orEmpty(),
+                    country = savedRec?.country.orEmpty(),
+                    operator = "",
+                    service = "Facebook",
+                    status = status.ifBlank { "success" },
+                    otp = otp,
+                    message = message,
+                    range = activeSelectedRange()?.range.orEmpty(),
+                    createdAt = savedRec?.timestampSec ?: nowSec,
+                    expiresAt = nowSec + 1200L
+                )
+                recordToHistory(fallbackNum, sourcePanel = _selectedPanel.value, otp = otp, message = message)
+                activeSlotOtpCallback?.invoke(((savedRec?.slotNumber ?: 1) - 1).coerceIn(0, 4), otp, message, fallbackNum)
             }
         } else if (status.isNotBlank()) {
             val firstMatched = matchedSlots.firstOrNull()
@@ -402,6 +439,25 @@ class EliteViewModel(
         val next = VirtualNameGenerator.generate(countryHint)
         _virtualIdentity.value = next
         return next
+    }
+
+    fun selectFacebookRange(sourcePanel: Int, rangeItem: FacebookRangeItem) {
+        val cleanPanel = sourcePanel.coerceIn(0, 2)
+        _selectedPanel.value = cleanPanel
+        when (cleanPanel) {
+            1 -> _smsLyticRangesState.update { it.copy(selectedRange = rangeItem) }
+            2 -> _cloud2009RangesState.update { it.copy(selectedRange = rangeItem) }
+            else -> _rangesState.update { it.copy(selectedRange = rangeItem) }
+        }
+        val resolvedCountry = CountryFlagHelper.countryNameFor(rangeItem.country, rangeItem.dial.ifBlank { rangeItem.prefix })
+        val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, rangeItem.dial.ifBlank { rangeItem.prefix })
+        appendConsoleLog(
+            slotIndex = 0,
+            flagEmoji = resolvedFlag,
+            title = "Range Selected: ${rangeItem.range}",
+            detail = "$resolvedCountry • Press Start (${localStore.batchAccountCount.value}x) when ready",
+            level = ConsoleLogLevel.INFO
+        )
     }
 
     fun activeSelectedRange(): FacebookRangeItem? {
@@ -1066,26 +1122,71 @@ class EliteViewModel(
                 if (s.slotIndex == slotIndex) {
                     s.copy(
                         isCheckingFresh = false,
+                        otpScreenReached = true,
                         statusText = if (s.otpCode.isNotBlank()) "OTP Ready: ${s.otpCode}" else "OTP Step • Waiting SMS"
                     )
                 } else s
             }
         }
-        val allReachedOrSingle = _accountSlots.value.size <= 1 || slotIndex == 0
-        if (allReachedOrSingle) {
-            _autoCreateState.update { current ->
-                if (!current.isActive) current
-                else current.copy(
-                    isAutoLoopActive = false,
-                    isCheckingFresh = false,
-                    statusText = if (current.otpCode.isNotBlank()) {
-                        "OTP Ready: ${current.otpCode} • Auto Create OFF"
-                    } else {
-                        "OTP option reached • Auto Create OFF (Manual mode)"
-                    }
-                )
-            }
+        checkBatchAutoStopCondition()
+    }
+
+    private fun checkBatchAutoStopCondition() {
+        if (!_autoCreateState.value.isActive) return
+        val slots = _accountSlots.value
+        if (slots.isEmpty()) return
+
+        val createdDoneCount = slots.count {
+            it.number != null && !it.isAllocating && !it.isSwapping && !it.isCheckingFresh &&
+                (it.otpScreenReached || it.otpCode.isNotBlank())
         }
+        val allFinished = slots.all {
+            !it.isAllocating && !it.isSwapping && !it.isCheckingFresh &&
+                (it.otpScreenReached || it.otpCode.isNotBlank() || it.error != null)
+        }
+
+        if (createdDoneCount >= 5 || (batchAllocationComplete && allFinished)) {
+            completeAndAutoStopCreation(createdDoneCount)
+        }
+    }
+
+    private fun completeAndAutoStopCreation(createdCount: Int) {
+        otpPollingJob?.cancel()
+        otpPollingJob = null
+        checkLoopActive = false
+        lastSwappedNoPlusNumber = ""
+        appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
+
+        val summary = if (createdCount > 0) {
+            "$createdCount Account(s) Created • Stopped (Waiting OTPs)"
+        } else {
+            "Stopped • No account created"
+        }
+        appendConsoleLog(
+            slotIndex = 0,
+            flagEmoji = if (createdCount > 0) "✅" else "⏹️",
+            title = summary,
+            detail = if (createdCount > 0) {
+                "OTP monitoring stays active for created accounts even after Stop or app exit"
+            } else {
+                "Check range or connection and try again"
+            },
+            level = if (createdCount > 0) ConsoleLogLevel.SUCCESS else ConsoleLogLevel.WARNING
+        )
+
+        _accountSlots.value = emptyList()
+        _autoCreateState.update {
+            it.copy(
+                isActive = false,
+                isAutoLoopActive = false,
+                isAllocating = false,
+                isSwapping = false,
+                isCheckingFresh = false,
+                isPollingOtp = false,
+                statusText = summary
+            )
+        }
+        onAutoStoppedAfterCreation?.invoke(createdCount, summary)
     }
 
     fun startOneTapAutoCreate(
@@ -1210,9 +1311,7 @@ class EliteViewModel(
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         otpPollingJob?.cancel()
-        slotOtpJobs.values.forEach { it.cancel() }
-        slotOtpJobs.clear()
-        appContext?.let { OtpWatchService.stopWatching(it) }
+        batchAllocationComplete = false
         seenOtpKeys.clear()
         resendRequestedAtSec = 0L
         lastAutoSwapMs = 0L
@@ -1423,7 +1522,7 @@ class EliteViewModel(
                     slotIndex = slotIdx,
                     allocated = allocated,
                     sourcePanel = sourcePanel,
-                    keepExisting = slotIdx > 0,
+                    keepExisting = true,
                     onSlotOtpReceived = onSlotOtpReceived
                 )
 
@@ -1431,6 +1530,8 @@ class EliteViewModel(
                         delay(280L)
                     }
                 }
+                batchAllocationComplete = true
+                checkBatchAutoStopCondition()
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -1911,14 +2012,12 @@ class EliteViewModel(
     fun cancelActiveNumber() {
         otpPollingJob?.cancel()
         otpPollingJob = null
-        slotOtpJobs.values.forEach { it.cancel() }
-        slotOtpJobs.clear()
-        appContext?.let { OtpWatchService.stopWatching(it) }
+        batchAllocationComplete = false
+        // Keep OtpWatchService & fallback OTP pollers alive for accounts already created so arriving OTPs still show & auto-copy
+        appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
         checkLoopActive = false
         lastSwappedNoPlusNumber = ""
-        seenOtpKeys.clear()
         resendRequestedAtSec = 0L
-        val slotsSnapshot = _accountSlots.value
         val state = _autoCreateState.value
         val activeNum = state.currentNumber
         appendConsoleLog(
@@ -1926,22 +2025,15 @@ class EliteViewModel(
             number = activeNum?.fullNumber.orEmpty(),
             flagEmoji = "⏹️",
             title = "Stopped Account Creation",
-            detail = "Stopped active creation sessions by user",
+            detail = "Creation stopped • Created accounts stay in Console 2 & keep receiving OTPs",
             level = ConsoleLogLevel.WARNING
         )
         _accountSlots.value = emptyList()
-        _autoCreateState.value = AutoCreateSessionState(isActive = false, isAutoLoopActive = false)
-        viewModelScope.launch(vmExceptionHandler) {
-            slotsSnapshot.forEach { s ->
-                val num = s.number
-                if (s.sourcePanel == 0 && num != null && num.status == "pending") {
-                    arzenApi.cancelNumber(num.id)
-                }
-            }
-            if (slotsSnapshot.isEmpty() && state.sourcePanel == 0 && activeNum != null && activeNum.status == "pending") {
-                arzenApi.cancelNumber(activeNum.id)
-            }
-        }
+        _autoCreateState.value = AutoCreateSessionState(
+            isActive = false,
+            isAutoLoopActive = false,
+            statusText = "Stopped • Watching created accounts for OTP"
+        )
     }
 
     override fun onCleared() {
