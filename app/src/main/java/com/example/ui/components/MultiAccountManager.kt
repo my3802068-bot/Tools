@@ -2260,7 +2260,8 @@ class MultiAccountManager(
                     window.__eliteStepLast = window.__eliteStepLast || {};
                     var now = Date.now();
                     var jitter = Math.floor(Math.random() * 450);
-                    var cooldown = (window.__elite2x ? 650 : 1150) + jitter;
+                    var baseCd = (stepKey === 'step_agree') ? 1800 : (window.__elite2x ? 650 : 1150);
+                    var cooldown = baseCd + jitter;
                     var prev = window.__eliteStepLast[stepKey] || 0;
                     if (now - prev < cooldown) return false;
                     window.__eliteStepLast[stepKey] = now;
@@ -2896,13 +2897,20 @@ class MultiAccountManager(
 
                         // 6. Landing / "Get started" or Terms "I agree" / "Save your login info"
                         if (!firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !otpInput) {
+                            if (!window.__eliteAgreeReadyAt) {
+                                window.__eliteAgreeReadyAt = Date.now() + (window.__elite2x ? 900 : 1800);
+                            }
+                            if (Date.now() < window.__eliteAgreeReadyAt) return;
+
                             if (agreeVisible && canRunStep('step_agree')) {
-                                reportPhase('Submitting Signup...');
+                                reportPhase('Submitting Agreement...');
+                                window.__eliteAgreeReadyAt = Date.now() + 3500;
                                 clickButtonByLabels(['i agree', 'agree'], true);
                                 return;
                             }
                             if ((bodyText.indexOf('agree to facebook') !== -1 || bodyText.indexOf('agree to meta') !== -1 || bodyText.indexOf('terms and privacy') !== -1 || bodyText.indexOf('privacy policy') !== -1 || bodyText.indexOf('finish signing up') !== -1) && canRunStep('step_agree')) {
-                                reportPhase('Submitting Signup...');
+                                reportPhase('Submitting Agreement...');
+                                window.__eliteAgreeReadyAt = Date.now() + 3500;
                                 clickButtonByLabels(['i agree', 'agree', 'sign up', 'create account', 'yes, continue', 'continue'], false);
                                 return;
                             }
