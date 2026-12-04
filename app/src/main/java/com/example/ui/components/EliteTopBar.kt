@@ -742,6 +742,7 @@ fun LoginModeTopBar(
     onBackToHome: () -> Unit,
     onCopyUid: () -> Unit,
     onCopyCookies: () -> Unit,
+    onClearLogin: () -> Unit,
     onReloadLogin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -763,14 +764,14 @@ fun LoginModeTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 IconButton(
                     onClick = onBackToHome,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .testTag("login_back_button")
                 ) {
                     Icon(
@@ -785,7 +786,7 @@ fun LoginModeTopBar(
                     text = "FB Login",
                     color = PureWhite,
                     fontFamily = DisplayFontFamily,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -798,25 +799,25 @@ fun LoginModeTopBar(
                     color = SlateElevated,
                     border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
                     modifier = Modifier
-                        .height(38.dp)
+                        .height(36.dp)
                         .testTag("login_uid_copy_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Badge,
                             contentDescription = "UID Copy",
                             tint = ElectricBlueSoft,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "UID Copy",
                             color = PureWhite,
                             fontFamily = BodyFontFamily,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -828,41 +829,55 @@ fun LoginModeTopBar(
                     color = SlateElevated,
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.6f)),
                     modifier = Modifier
-                        .height(38.dp)
+                        .height(36.dp)
                         .testTag("login_cookies_copy_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Cookie,
                             contentDescription = "Cookies Copy",
                             tint = EmeraldBright,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Cookies Copy",
                             color = PureWhite,
                             fontFamily = BodyFontFamily,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
                 IconButton(
+                    onClick = onClearLogin,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("login_clear_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = "Clear Login Session",
+                        tint = RoseSoft,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
                     onClick = onReloadLogin,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(36.dp)
                         .testTag("login_reload_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Reload Login Page",
                         tint = SoftGray,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

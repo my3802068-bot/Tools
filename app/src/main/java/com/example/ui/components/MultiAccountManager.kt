@@ -200,7 +200,6 @@ class MultiAccountManager(
     fun setBrowserVisibility(visible: Boolean) {
         isBrowserVisible = visible
         webViews.values.forEach { applyFocusInteractionFlags(it, visible) }
-        loginWebView?.let { applyFocusInteractionFlags(it, true) }
     }
 
     fun resumeAllBackgroundWebViews() {
@@ -736,12 +735,30 @@ class MultiAccountManager(
     fun configureLoginWebView(webView: SyncWebView) {
         loginWebView = webView
         runCatching {
-            val cm = CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            cm.setAcceptThirdPartyCookies(webView, true)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                val profileCache = java.io.File(context.cacheDir, "WebView/$LOGIN_PROFILE_NAME/HTTP Cache/Code Cache")
+                java.io.File(profileCache, "js").mkdirs()
+                java.io.File(profileCache, "wasm").mkdirs()
+                WebViewCompat.setProfile(webView, LOGIN_PROFILE_NAME)
+                val profile = ProfileStore.getInstance().getProfile(LOGIN_PROFILE_NAME)
+                val cm = profile?.cookieManager ?: CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+                cm.setAcceptThirdPartyCookies(webView, true)
+            } else {
+                val cm = CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+                cm.setAcceptThirdPartyCookies(webView, true)
+            }
         }
 
-        applyViewSettings(webView, paneIndex = 99, isCompactWidth = false, desktopMode = false)
+        defaultUserAgents[LOGIN_PANE_INDEX] =
+            runCatching { webView.settings.userAgentString }.getOrDefault(MODERN_MOBILE_USER_AGENT)
+        applyViewSettings(webView, paneIndex = LOGIN_PANE_INDEX, isCompactWidth = false, desktopMode = false)
+        applyFocusInteractionFlags(webView, true)
+        runCatching {
+            webView.onResume()
+            webView.resumeTimers()
+        }
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
         webView.isHapticFeedbackEnabled = true
@@ -751,6 +768,7 @@ class MultiAccountManager(
     fun unregisterLoginWebView() {
         destroyWebViewSafely(loginWebView)
         loginWebView = null
+        defaultUserAgents.remove(LOGIN_PANE_INDEX)
         loginLoadingProgress = 100
         loginError = null
         canLoginGoBack = false
@@ -785,13 +803,77 @@ class MultiAccountManager(
         }
     }
 
-    fun openLoginUrl(url: String = "https://m.facebook.com/login/") {
+    fun resolveLoginFacebookUrl(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val base = "https://m.facebook.com"
+        return when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> {
+                try {
+                    val uri = Uri.parse(trimmed)
+                    if (uri.host?.contains("l.facebook.com", ignoreCase = true) == true) {
+                        val unwrapped = uri.getQueryParameter("u")
+                        if (!unwrapped.isNullOrBlank()) return unwrapped
+                    }
+                } catch (_: Throwable) {
+                }
+                trimmed
+            }
+            trimmed.startsWith("fb://") -> "$base/"
+            trimmed.startsWith("fb-messenger://") -> "$base/messages/"
+            else -> "$base/${trimmed.trimStart('/')}"
+        }
+    }
+
+    fun clearLoginSessionData(onComplete: () -> Unit) {
         loginError = null
-        loginWebView?.let { runCatching { it.loadUrl(url) } }
+        runCatching {
+            loginWebView?.apply {
+                clearCache(true)
+                clearHistory()
+                clearFormData()
+                clearSslPreferences()
+            }
+        }
+        val invoked = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finishOnce = {
+            if (invoked.compareAndSet(false, true)) {
+                mainHandler.post {
+                    runCatching { loginWebView?.loadUrl("https://m.facebook.com/login/") }
+                    refreshLoginBackState()
+                    onComplete()
+                }
+            }
+        }
+        mainHandler.postDelayed(finishOnce, 600L)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            val handled = runCatching {
+                val profile = ProfileStore.getInstance().getProfile(LOGIN_PROFILE_NAME)
+                if (profile != null) {
+                    runCatching { profile.webStorage.deleteAllData() }
+                    profile.cookieManager.removeAllCookies {
+                        runCatching { profile.cookieManager.flush() }
+                        finishOnce()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (handled) return
+        }
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies {
+                runCatching { cm.flush() }
+                finishOnce()
+            }
+        }.onFailure {
+            finishOnce()
+        }
     }
 
     fun copyLoginUid(onResult: (success: Boolean, message: String) -> Unit) {
-        val cookies = collectFacebookCookies(0)
+        val cookies = collectFacebookCookies(LOGIN_PANE_INDEX)
         val cookieUid = Regex("""(?:^|;\s*)c_user=(\d+)""").find(cookies)?.groupValues?.getOrNull(1)
         if (!cookieUid.isNullOrBlank() && cookieUid != "0") {
             copyToClipboard("Facebook UID", cookieUid)
@@ -807,7 +889,7 @@ class MultiAccountManager(
     }
 
     fun copyLoginCookies(onResult: (success: Boolean, message: String) -> Unit) {
-        val cookieStr = collectFacebookCookies(0)
+        val cookieStr = collectFacebookCookies(LOGIN_PANE_INDEX)
         if (cookieStr.isNotBlank()) {
             copyToClipboard("Facebook Cookies", cookieStr)
             val count = cookieStr.split(";").size
@@ -1262,14 +1344,24 @@ class MultiAccountManager(
     }
 
     private fun getCookieManagerForPane(paneIndex: Int): CookieManager {
-        if (paneIndex > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            try {
-                val profileName = "nusha_acc_${paneIndex + 1}"
-                val profile = ProfileStore.getInstance().getProfile(profileName)
-                if (profile?.cookieManager != null) {
-                    return profile.cookieManager
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            if (paneIndex == LOGIN_PANE_INDEX) {
+                try {
+                    val profile = ProfileStore.getInstance().getProfile(LOGIN_PROFILE_NAME)
+                    if (profile?.cookieManager != null) {
+                        return profile.cookieManager
+                    }
+                } catch (_: Throwable) {
                 }
-            } catch (_: Throwable) {
+            } else if (paneIndex > 0) {
+                try {
+                    val profileName = "nusha_acc_${paneIndex + 1}"
+                    val profile = ProfileStore.getInstance().getProfile(profileName)
+                    if (profile?.cookieManager != null) {
+                        return profile.cookieManager
+                    }
+                } catch (_: Throwable) {
+                }
             }
         }
         return CookieManager.getInstance()
@@ -1650,6 +1742,9 @@ class MultiAccountManager(
     }
 
     companion object {
+        private const val LOGIN_PANE_INDEX = 99
+        private const val LOGIN_PROFILE_NAME = "elite_login_dedicated"
+
         private val APP_SHELL_JS = """
             (function() {
                 if (window.__eliteAppStyled) return;

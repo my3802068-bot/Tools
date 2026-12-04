@@ -355,8 +355,8 @@ fun EliteWorkspace(
         }
     }
 
-    LaunchedEffect(showFbBrowser) {
-        manager.setBrowserVisibility(showFbBrowser)
+    LaunchedEffect(showFbBrowser, isLoginMode) {
+        manager.setBrowserVisibility(showFbBrowser && !isLoginMode)
     }
 
     val onSlotSessionReadyCallback: (Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
@@ -617,7 +617,6 @@ fun EliteWorkspace(
                         },
                         onOpenLogin = {
                             isLoginMode = true
-                            manager.openLoginUrl("https://m.facebook.com/login/")
                         },
                         onSelectFacebookMode = { mode ->
                             manager.setFacebookMode(mode)
@@ -1222,6 +1221,11 @@ private fun LoginModeOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(MidnightBg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
         LoginModeTopBar(
             onBackToHome = onBackToHome,
@@ -1230,6 +1234,11 @@ private fun LoginModeOverlay(
             },
             onCopyCookies = {
                 manager.copyLoginCookies { _, msg -> onShowMessage(msg) }
+            },
+            onClearLogin = {
+                manager.clearLoginSessionData {
+                    onShowMessage("Login session & cookies cleared!")
+                }
             },
             onReloadLogin = {
                 manager.reloadLoginWebView()
@@ -1290,6 +1299,14 @@ private fun LoginModeOverlay(
                                 isUserGesture: Boolean,
                                 resultMsg: android.os.Message?
                             ): Boolean = false
+
+                            override fun onShowFileChooser(
+                                webView: WebView?,
+                                filePathCallback: ValueCallback<Array<Uri>>?,
+                                fileChooserParams: FileChooserParams?
+                            ): Boolean {
+                                return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                            }
                         }
 
                         webViewClient = object : WebViewClient() {
@@ -1302,7 +1319,7 @@ private fun LoginModeOverlay(
                                     return false
                                 }
                                 if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
-                                    val resolved = manager.resolveInsideFacebookUrl(urlStr)
+                                    val resolved = manager.resolveLoginFacebookUrl(urlStr)
                                     if (!resolved.isNullOrBlank()) {
                                         view?.loadUrl(resolved)
                                     }
