@@ -67,7 +67,7 @@ class LocalEliteStore(context: Context) {
     val autoVirtualNameEnabled: StateFlow<Boolean> = _autoVirtualNameEnabled.asStateFlow()
 
     private val _freshNumberCheckEnabled = MutableStateFlow(
-        prefs.getBoolean(KEY_FRESH_NUMBER_CHECK, false)
+        prefs.getBoolean(KEY_FRESH_NUMBER_CHECK, true)
     )
     val freshNumberCheckEnabled: StateFlow<Boolean> = _freshNumberCheckEnabled.asStateFlow()
 

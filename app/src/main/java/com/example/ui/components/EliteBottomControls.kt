@@ -167,137 +167,49 @@ fun EliteBottomControls(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1 (Home Deck): Dark Mode, 2x Speed, and Tir ("Options" Arrow Dropdown)
+                // Row 1 (Home Deck): Dark Mode, 2x Speed, and Tir ("Options") with Colored Backgrounds & Original Text
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
+                    TelegramStyleButton(
+                        text = if (isDarkMode) "Dark: ON" else "Dark: OFF",
                         onClick = { onToggleDarkMode(!isDarkMode) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isDarkMode) SlateElevated else SlateCard,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isDarkMode) ElectricBlueBright.copy(alpha = 0.55f) else AmberGold.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier
-                            .weight(1.05f)
-                            .height(48.dp)
-                            .testTag("toggle_dark_mode_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                contentDescription = "Dark Mode",
-                                tint = if (isDarkMode) ElectricBlueSoft else AmberSoft,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isDarkMode) "Dark: ON" else "Dark: OFF",
-                                color = if (isDarkMode) PureWhite else AmberSoft,
-                                fontFamily = BodyFontFamily,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                        emojiOrIcon = "",
+                        gradientColors = if (isDarkMode) listOf(Color(0xFF1E3A8A), Color(0xFF1E40AF)) else listOf(Color(0xFF374151), Color(0xFF4B5563)),
+                        borderColor = ElectricBlueSoft,
+                        cornerRadius = 12.dp,
+                        height = 48.dp,
+                        textSize = 11.5.sp,
+                        modifier = Modifier.weight(1.05f)
+                    )
 
-                    Surface(
+                    TelegramStyleButton(
+                        text = if (isTwoXSpeed) "2× ON" else "2×",
                         onClick = { onToggleTwoXSpeed(!isTwoXSpeed) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isTwoXSpeed) Color(0xFF231B0E) else SlateCard,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isTwoXSpeed) AmberGold.copy(alpha = 0.7f) else HairlineBorder
-                        ),
-                        modifier = Modifier
-                            .weight(0.8f)
-                            .height(48.dp)
-                            .testTag("speed_2x_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = "2x Speed",
-                                tint = if (isTwoXSpeed) AmberSoft else SoftGray,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                text = if (isTwoXSpeed) "2× ON" else "2×",
-                                color = if (isTwoXSpeed) AmberSoft else SoftGray,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                        emojiOrIcon = "",
+                        gradientColors = if (isTwoXSpeed) listOf(Color(0xFFD97706), Color(0xFFF59E0B)) else listOf(Color(0xFF374151), Color(0xFF4B5563)),
+                        borderColor = AmberGold,
+                        cornerRadius = 12.dp,
+                        height = 48.dp,
+                        textSize = 11.5.sp,
+                        modifier = Modifier.weight(0.8f)
+                    )
 
-                    // Tir ("Options") Arrow Button containing Pass Set, Count 1-5, Range Select & Tools
-                    Surface(
+                    TelegramStyleButton(
+                        text = if (selectedRange == null) "Options • Range!" else "Options (${batchAccountCount}x)",
                         onClick = { toolsExpanded = !toolsExpanded },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (toolsExpanded) Color(0xFF171E38) else SlateCard,
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                toolsExpanded -> SoftVioletBright.copy(alpha = 0.75f)
-                                selectedRange == null -> AmberGold.copy(alpha = 0.6f)
-                                else -> RoyalIndigo.copy(alpha = 0.65f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1.22f)
-                            .height(48.dp)
-                            .testTag("tools_arrow_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = if (selectedRange == null) {
-                                    "Options • Range!"
-                                } else {
-                                    "Options (${batchAccountCount}x)"
-                                },
-                                color = when {
-                                    toolsExpanded -> PureWhite
-                                    selectedRange == null -> AmberSoft
-                                    else -> SoftVioletBright
-                                },
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Icon(
-                                imageVector = if (toolsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = if (toolsExpanded) "Hide Options" else "Open Options",
-                                tint = if (toolsExpanded) SoftVioletBright else SoftGray,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
+                        emojiOrIcon = "",
+                        gradientColors = if (toolsExpanded) listOf(Color(0xFF7C3AED), Color(0xFF8B5CF6)) else listOf(Color(0xFF4C1D95), Color(0xFF6D28D9)),
+                        borderColor = SoftVioletBright,
+                        cornerRadius = 12.dp,
+                        height = 48.dp,
+                        textSize = 11.5.sp,
+                        modifier = Modifier.weight(1.22f)
+                    )
                 }
 
-                // Expandable Tir Drawer:
-                // 1. Pass Set + 2. Range Select + 3. Account Count (1-5) + Utility Tools (UID, Cookies, Desktop)
+                // Expandable Tir Drawer with Colored Backgrounds & Original Text
                 AnimatedVisibility(
                     visible = toolsExpanded,
                     enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
@@ -315,162 +227,51 @@ fun EliteBottomControls(
                                 .padding(11.dp),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            // 1. Pass Set & 2. Range Select
+                            // 1. Pass Set & 2. Range Select Colored Buttons
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Surface(
+                                TelegramStyleButton(
+                                    text = if (customPasswordPreview.isNotBlank()) "Pass Saved" else "Pass Set",
                                     onClick = {
                                         toolsExpanded = false
                                         onOpenAutoSetup()
                                     },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = SlateElevated,
-                                    border = BorderStroke(1.dp, HairlineBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
-                                        .testTag("open_auto_setup_pill")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .background(
-                                                    AmberGold.copy(alpha = 0.14f),
-                                                    RoundedCornerShape(8.dp)
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Key,
-                                                contentDescription = "Set Password",
-                                                tint = AmberSoft,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (customPasswordPreview.isNotBlank()) "Pass Saved" else "Pass Set",
-                                                color = PureWhite,
-                                                fontFamily = BodyFontFamily,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (autoVirtualNameEnabled) "Auto Name: ON" else "Manual Name",
-                                                color = ElectricBlueSoft,
-                                                fontFamily = BodyFontFamily,
-                                                fontSize = 9.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
+                                    emojiOrIcon = "",
+                                    gradientColors = listOf(Color(0xFF0EA5E9), Color(0xFF0284C7)),
+                                    borderColor = ElectricBlueBright,
+                                    cornerRadius = 12.dp,
+                                    height = 46.dp,
+                                    textSize = 11.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
 
-                                Surface(
+                                TelegramStyleButton(
+                                    text = "Range Select",
                                     onClick = {
                                         toolsExpanded = false
                                         onOpenRangesSheet()
                                     },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selectedRange == null) Color(0xFF21161C) else SlateElevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selectedRange == null) {
-                                            AmberGold.copy(alpha = 0.65f)
-                                        } else {
-                                            EmeraldSuccess.copy(alpha = 0.5f)
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
-                                        .testTag("tir_select_range_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .background(
-                                                    (if (selectedRange == null) AmberGold else EmeraldSuccess).copy(alpha = 0.16f),
-                                                    RoundedCornerShape(8.dp)
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.LocalFireDepartment,
-                                                contentDescription = "Range Select",
-                                                tint = if (selectedRange == null) AmberSoft else EmeraldBright,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Range Select",
-                                                color = PureWhite,
-                                                fontFamily = BodyFontFamily,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                            Text(
-                                                text = selectedRange?.let { "${it.flagEmoji} ${it.country}" } ?: "Required • Pick country",
-                                                color = if (selectedRange != null) EmeraldBright else AmberSoft,
-                                                fontFamily = BodyFontFamily,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
+                                    emojiOrIcon = "",
+                                    gradientColors = if (selectedRange == null) listOf(Color(0xFFD97706), Color(0xFFB45309)) else listOf(Color(0xFF059669), Color(0xFF10B981)),
+                                    borderColor = if (selectedRange == null) AmberGold else EmeraldBright,
+                                    cornerRadius = 12.dp,
+                                    height = 46.dp,
+                                    textSize = 11.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
 
-                            // 3. How Many Accounts to Create (1 to 5)
+                            // 3. How Many Accounts to Create (1 to 5) Colored Buttons
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.Groups,
-                                            contentDescription = "Account Count",
-                                            tint = ElectricBlueSoft,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Account Create Count",
-                                            color = PureWhite,
-                                            fontFamily = BodyFontFamily,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Text(
-                                        text = "Min 1 • Max 5",
-                                        color = MutedSlate,
-                                        fontFamily = MonoFontFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
+                                Text(
+                                    text = "Account Create Count",
+                                    color = PureWhite,
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -478,267 +279,108 @@ fun EliteBottomControls(
                                 ) {
                                     (1..5).forEach { count ->
                                         val isSelected = batchAccountCount == count
-                                        Surface(
+                                        TelegramStyleButton(
+                                            text = "${count}x",
                                             onClick = { onSelectBatchCount(count) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isSelected) ElectricBlue.copy(alpha = 0.25f) else SlateElevated,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isSelected) ElectricBlueBright else HairlineBorder
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(40.dp)
-                                                .testTag("batch_count_$count")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "${count}x",
-                                                    color = if (isSelected) PureWhite else SoftGray,
-                                                    fontFamily = DisplayFontFamily,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
+                                            emojiOrIcon = "",
+                                            gradientColors = if (isSelected) listOf(Color(0xFF7C3AED), Color(0xFFEC4899)) else listOf(Color(0xFF374151), Color(0xFF4B5563)),
+                                            borderColor = if (isSelected) PureWhite else HairlineBorder,
+                                            cornerRadius = 10.dp,
+                                            height = 38.dp,
+                                            textSize = 12.5.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
                                 }
                             }
 
-                            // Utility Tools Row: UID Copy, Cookies Copy, Desktop Site
+                            // Utility Tools Row: UID Copy, Cookies Copy, Desktop Site Colored Buttons
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Surface(
+                                TelegramStyleButton(
+                                    text = if (totalPanes > 1) "UID #${activePaneNumber}" else "UID Copy",
                                     onClick = onCopyUid,
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = SlateElevated,
-                                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .testTag("uid_copy_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Badge,
-                                            contentDescription = "UID Copy",
-                                            tint = ElectricBlueSoft,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (totalPanes > 1) "UID #$activePaneNumber" else "UID Copy",
-                                            color = PureWhite,
-                                            fontFamily = BodyFontFamily,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                    emojiOrIcon = "",
+                                    gradientColors = listOf(Color(0xFF2563EB), Color(0xFF1D4ED8)),
+                                    borderColor = ElectricBlueSoft,
+                                    cornerRadius = 11.dp,
+                                    height = 40.dp,
+                                    textSize = 10.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
 
-                                Surface(
+                                TelegramStyleButton(
+                                    text = if (totalPanes > 1) "Cookies #${activePaneNumber}" else "Cookies",
                                     onClick = onCopyCookies,
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = SlateElevated,
-                                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .testTag("cookies_copy_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Cookie,
-                                            contentDescription = "Cookies Copy",
-                                            tint = EmeraldBright,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (totalPanes > 1) "Cookies #$activePaneNumber" else "Cookies",
-                                            color = PureWhite,
-                                            fontFamily = BodyFontFamily,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                    emojiOrIcon = "",
+                                    gradientColors = listOf(Color(0xFF059669), Color(0xFF047857)),
+                                    borderColor = EmeraldSuccess,
+                                    cornerRadius = 11.dp,
+                                    height = 40.dp,
+                                    textSize = 10.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
 
-                                Surface(
+                                TelegramStyleButton(
+                                    text = if (isDesktopMode) "Desk: ON" else "Desktop",
                                     onClick = { onToggleDesktopMode(!isDesktopMode) },
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = if (isDesktopMode) Color(0xFF211842) else SlateElevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isDesktopMode) SoftVioletBright.copy(alpha = 0.65f) else HairlineBorder
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .testTag("toggle_desktop_site_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isDesktopMode) Icons.Default.DesktopWindows else Icons.Default.Smartphone,
-                                            contentDescription = "Desktop Site",
-                                            tint = if (isDesktopMode) SoftVioletBright else SoftGray,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (isDesktopMode) "Desk: ON" else "Desktop",
-                                            color = if (isDesktopMode) PureWhite else SoftGray,
-                                            fontFamily = BodyFontFamily,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                    emojiOrIcon = "",
+                                    gradientColors = if (isDesktopMode) listOf(Color(0xFF7C3AED), Color(0xFF6D28D9)) else listOf(Color(0xFF374151), Color(0xFF4B5563)),
+                                    borderColor = SoftVioletBright,
+                                    cornerRadius = 11.dp,
+                                    height = 40.dp,
+                                    textSize = 10.5.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
                 }
 
-                // Row 2 (Home Deck): Premium Start & Stop Gradient Buttons
+                // Row 2 (Home Deck): Start (Green) & Stop (Red) Colored Keyboard Buttons with Original Text
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Surface(
+                    TelegramStyleButton(
+                        text = when {
+                            isRunningSession -> "Running (${batchAccountCount}x) • BG"
+                            selectedRange == null -> "Pick Range to Start"
+                            else -> "Start (${batchAccountCount}x)"
+                        },
                         onClick = onStartAutoCreate,
-                        interactionSource = startInteraction,
-                        shape = RoundedCornerShape(13.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                isRunningSession -> EmeraldBright.copy(alpha = 0.75f)
-                                selectedRange == null -> SoftVioletBright.copy(alpha = 0.6f)
-                                else -> ElectricBlueSoft.copy(alpha = 0.7f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(50.dp)
-                            .scale(startScale)
-                            .background(
-                                brush = Brush.horizontalGradient(
-                                    colors = when {
-                                        isRunningSession -> listOf(Color(0xFF047857), EmeraldSuccess)
-                                        selectedRange == null -> listOf(SlateCard, Color(0xFF1F2A44))
-                                        else -> listOf(ElectricBlue, RoyalIndigo, SoftViolet)
-                                    }
-                                ),
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                            .testTag("start_auto_create_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            if (isRunningSession) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(9.dp)
-                                        .alpha(livePulse)
-                                        .clip(CircleShape)
-                                        .background(PureWhite)
-                                )
-                                Spacer(modifier = Modifier.width(7.dp))
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Start Account Create",
-                                    tint = if (selectedRange == null) AmberSoft else PureWhite,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                            }
-                            Text(
-                                text = when {
-                                    isRunningSession -> "Running (${batchAccountCount}x) • BG"
-                                    selectedRange == null -> "Pick Range to Start"
-                                    else -> "Start (${batchAccountCount}x)"
-                                },
-                                color = PureWhite,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                        emojiOrIcon = "",
+                        isFullWidth = false,
+                        gradientColors = when {
+                            isRunningSession -> listOf(Color(0xFF065F46), Color(0xFF059669))
+                            selectedRange == null -> listOf(Color(0xFFD97706), Color(0xFFB45309)) // Yellow/Amber
+                            else -> listOf(Color(0xFF047857), Color(0xFF10B981)) // Green
+                        },
+                        borderColor = EmeraldBright,
+                        cornerRadius = 14.dp,
+                        height = 54.dp,
+                        textSize = 13.sp,
+                        modifier = Modifier.weight(1.3f)
+                    )
 
-                    Surface(
+                    TelegramStyleButton(
+                        text = "Stop",
                         onClick = onStopAutoCreate,
-                        interactionSource = stopInteraction,
-                        shape = RoundedCornerShape(13.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isRunningSession) RoseAlert.copy(alpha = 0.8f) else HairlineBorder
-                        ),
-                        modifier = Modifier
-                            .weight(0.95f)
-                            .height(50.dp)
-                            .scale(stopScale)
-                            .background(
-                                brush = Brush.horizontalGradient(
-                                    colors = if (isRunningSession) {
-                                        listOf(Color(0xFF7F1D1D), Color(0xFFBE123C))
-                                    } else {
-                                        listOf(SlateCard, Color(0xFF1A1522))
-                                    }
-                                ),
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                            .testTag("stop_auto_create_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Stop,
-                                contentDescription = "Stop Account Create",
-                                tint = if (isRunningSession) PureWhite else RoseSoft,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Stop",
-                                color = if (isRunningSession) PureWhite else RoseSoft,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                        emojiOrIcon = "",
+                        isFullWidth = false,
+                        gradientColors = if (isRunningSession) {
+                            listOf(Color(0xFF991B1B), Color(0xFFDC2626)) // Red
+                        } else {
+                            listOf(Color(0xFF4B5563), Color(0xFF374151))
+                        },
+                        borderColor = RoseAlert,
+                        cornerRadius = 14.dp,
+                        height = 54.dp,
+                        textSize = 13.sp,
+                        modifier = Modifier.weight(0.9f)
+                    )
                 }
             }
 

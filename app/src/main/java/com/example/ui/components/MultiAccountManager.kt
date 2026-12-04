@@ -1166,8 +1166,9 @@ class MultiAccountManager(
         val lowerUrl = url.lowercase()
         val nextUrl = when {
             target.isFreshCheckRunning -> "https://mbasic.facebook.com/login/identify/?ctx=recover"
-            lowerUrl.contains("/reg") || lowerUrl.contains("/r.php") || target.isAutoCreateRunning -> FACEBOOK_LIMITED_REG_URL
-            else -> getInitialUrl()
+            target.rateLimitRetryCount % 3 == 1 -> FACEBOOK_LIMITED_REG_URL
+            target.rateLimitRetryCount % 3 == 2 -> "https://m.facebook.com/reg/"
+            else -> "https://mbasic.facebook.com/reg/"
         }
         if (target.rateLimitRetryCount > 3) {
             stopAutoCreateAutomationForPane(paneIndex)
@@ -2472,6 +2473,7 @@ class MultiAccountManager(
                             if (bodyText.indexOf(limitPatterns[li]) !== -1) {
                                 window.__eliteRateLimitHandled = true;
                                 reportPhase('FB rate limit — cooling down...');
+                                clickButtonByLabels(['ok', 'continue', 'close', 'got it', 'dismiss'], true);
                                 try { EliteBridge.onRateLimitDetected(location.href || ''); } catch (err) {}
                                 return true;
                             }
