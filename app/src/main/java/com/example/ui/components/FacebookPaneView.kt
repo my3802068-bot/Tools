@@ -212,7 +212,11 @@ fun FacebookPaneView(
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
+                                    val prev = manager.paneLoadingProgress[paneIndex] ?: 100
                                     manager.paneLoadingProgress[paneIndex] = newProgress
+                                    if (view != null && prev < 85 && newProgress >= 85) {
+                                        manager.injectAppAndSyncScripts(view)
+                                    }
                                 }
 
                                 override fun onJsAlert(
@@ -346,8 +350,9 @@ fun FacebookPaneView(
                                         return
                                     }
                                     if (request?.isForMainFrame == true) {
-                                        manager.paneErrors[paneIndex] =
-                                            desc.ifBlank { "Unable to connect to Facebook" }
+                                        val msg = desc.ifBlank { "Unable to connect to Facebook" }
+                                        manager.paneErrors[paneIndex] = msg
+                                        manager.reportConnectionErrorPhase(paneIndex, msg)
                                     }
                                 }
 

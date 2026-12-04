@@ -1,7 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
@@ -48,6 +53,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -124,6 +131,22 @@ fun EliteBottomControls(
         label = "stop_scale"
     )
 
+    val livePulse = if (isRunningSession) {
+        val transition = rememberInfiniteTransition(label = "running_pulse")
+        val alpha by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse_alpha"
+        )
+        alpha
+    } else {
+        1f
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = ObsidianSurface,
@@ -159,7 +182,7 @@ fun EliteBottomControls(
                         ),
                         modifier = Modifier
                             .weight(1.05f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("toggle_dark_mode_button")
                     ) {
                         Row(
@@ -196,7 +219,7 @@ fun EliteBottomControls(
                         ),
                         modifier = Modifier
                             .weight(0.8f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("speed_2x_button")
                     ) {
                         Row(
@@ -237,7 +260,7 @@ fun EliteBottomControls(
                         ),
                         modifier = Modifier
                             .weight(1.22f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("tools_arrow_button")
                     ) {
                         Row(
@@ -616,7 +639,7 @@ fun EliteBottomControls(
                         ),
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(48.dp)
+                            .height(50.dp)
                             .scale(startScale)
                             .background(
                                 brush = Brush.horizontalGradient(
@@ -635,16 +658,27 @@ fun EliteBottomControls(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Start Account Create",
-                                tint = if (selectedRange == null && !isRunningSession) AmberSoft else PureWhite,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            if (isRunningSession) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .alpha(livePulse)
+                                        .clip(CircleShape)
+                                        .background(PureWhite)
+                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Start Account Create",
+                                    tint = if (selectedRange == null) AmberSoft else PureWhite,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                            }
                             Text(
                                 text = when {
-                                    isRunningSession -> "Running (${batchAccountCount}x)"
+                                    isRunningSession -> "Running (${batchAccountCount}x) • BG"
                                     selectedRange == null -> "Pick Range to Start"
                                     else -> "Start (${batchAccountCount}x)"
                                 },
@@ -669,7 +703,7 @@ fun EliteBottomControls(
                         ),
                         modifier = Modifier
                             .weight(0.95f)
-                            .height(48.dp)
+                            .height(50.dp)
                             .scale(stopScale)
                             .background(
                                 brush = Brush.horizontalGradient(

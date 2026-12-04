@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,8 +43,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -195,6 +203,22 @@ fun HomeConsolesPanel(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val isRunning = autoCreateSession.isActive || accountSlots.isNotEmpty()
+                        val beaconAlpha = if (isRunning) {
+                            val inf = rememberInfiniteTransition(label = "console_live_pulse")
+                            val a by inf.animateFloat(
+                                initialValue = 0.35f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(850),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "beacon_alpha"
+                            )
+                            a
+                        } else {
+                            1f
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = when {
@@ -206,27 +230,41 @@ fun HomeConsolesPanel(
                                 0.8.dp,
                                 when {
                                     hasAnyError -> RoseAlert.copy(alpha = 0.45f)
-                                    isRunning -> EmeraldSuccess.copy(alpha = 0.45f)
+                                    isRunning -> EmeraldSuccess.copy(alpha = 0.5f)
                                     else -> HairlineBorder
                                 }
                             )
                         ) {
-                            Text(
-                                text = when {
-                                    hasAnyError -> "Alert"
-                                    isRunning -> "${batchAccountCount}x Live"
-                                    else -> "Idle"
-                                },
-                                color = when {
-                                    hasAnyError -> RoseSoft
-                                    isRunning -> EmeraldBright
-                                    else -> SoftGray
-                                },
-                                fontFamily = MonoFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isRunning && !hasAnyError) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .alpha(beaconAlpha)
+                                            .clip(CircleShape)
+                                            .background(EmeraldBright)
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        hasAnyError -> "Alert"
+                                        isRunning -> "${batchAccountCount}x BG Live"
+                                        else -> "Idle"
+                                    },
+                                    color = when {
+                                        hasAnyError -> RoseSoft
+                                        isRunning -> EmeraldBright
+                                        else -> SoftGray
+                                    },
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
 
                         if (consoleLogs.isNotEmpty()) {

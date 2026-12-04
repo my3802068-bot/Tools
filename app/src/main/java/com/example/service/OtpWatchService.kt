@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,6 +27,7 @@ import com.example.data.LocalEliteStore
 import com.example.data.NumberHistoryEntry
 import com.example.data.OtpWatchTargetRecord
 import com.example.data.SmsLyticApi
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +54,8 @@ data class OtpWatchEvent(
 
 class OtpWatchService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + serviceExceptionHandler)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeNumbers = ConcurrentHashMap<String, String>() // noPlus -> fullNumber
@@ -64,6 +67,8 @@ class OtpWatchService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var keepAliveLabel: String = ""
+    @Volatile
+    private var isForegroundActive: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,6 +78,12 @@ class OtpWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureNotificationChannels()
+        // Always satisfy startForeground contract immediately if started via startForegroundService
+        if (!isForegroundActive) {
+            refreshForegroundNotification()
+        }
+
         val action = intent?.action.orEmpty()
         when (action) {
             ACTION_STOP -> {
@@ -80,7 +91,7 @@ class OtpWatchService : Service() {
                 activeJobs.values.forEach { it.cancel() }
                 activeJobs.clear()
                 activeNumbers.clear()
-                localStore.clearWatchTargets()
+                runCatching { localStore.clearWatchTargets() }
                 _isRunning.value = false
                 releaseWakeLock()
                 stopForegroundCompat()
@@ -101,7 +112,7 @@ class OtpWatchService : Service() {
                 if (targetNoPlus.isNotBlank()) {
                     activeJobs.remove(targetNoPlus)?.cancel()
                     activeNumbers.remove(targetNoPlus)
-                    localStore.removeWatchTarget(targetNoPlus)
+                    runCatching { localStore.removeWatchTarget(targetNoPlus) }
                 }
                 if (activeJobs.isEmpty() && keepAliveLabel.isBlank()) {
                     _isRunning.value = false
@@ -116,7 +127,7 @@ class OtpWatchService : Service() {
             }
             "" -> {
                 // Service restarted by OS via START_STICKY: resume any persisted watch targets
-                val saved = localStore.loadWatchTargets()
+                val saved = runCatching { localStore.loadWatchTargets() }.getOrDefault(emptyList())
                 if (saved.isEmpty()) {
                     _isRunning.value = false
                     releaseWakeLock()
@@ -145,7 +156,10 @@ class OtpWatchService : Service() {
         val keepExisting = intent?.getBooleanExtra(EXTRA_KEEP_EXISTING, false) ?: false
 
         if (fullNumber.isBlank() && noPlusNumber.isBlank()) {
-            if (activeJobs.isEmpty()) {
+            if (activeJobs.isEmpty() && keepAliveLabel.isBlank()) {
+                _isRunning.value = false
+                releaseWakeLock()
+                stopForegroundCompat()
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -156,7 +170,7 @@ class OtpWatchService : Service() {
             activeJobs.values.forEach { it.cancel() }
             activeJobs.clear()
             activeNumbers.clear()
-            localStore.clearWatchTargets()
+            runCatching { localStore.clearWatchTargets() }
         }
 
         val record = OtpWatchTargetRecord(
@@ -247,6 +261,7 @@ class OtpWatchService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID_WATCH, notification)
             }
+            isForegroundActive = true
         }
     }
 
@@ -445,7 +460,7 @@ class OtpWatchService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_WATCH)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_elite)
             .setContentTitle(title)
             .setContentText("Background OTP auto-copy active even if you leave E lite")
             .setOngoing(true)
@@ -469,12 +484,12 @@ class OtpWatchService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_READY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_elite)
             .setContentTitle("OTP Copied: $otp")
             .setContentText("Received for $fullNumber • Tap to copy or paste")
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .addAction(0, "Copy $otp", pi)
+            .addAction(R.drawable.ic_stat_elite, "Copy $otp", pi)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
@@ -485,6 +500,7 @@ class OtpWatchService : Service() {
     }
 
     private fun stopForegroundCompat() {
+        isForegroundActive = false
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -496,10 +512,11 @@ class OtpWatchService : Service() {
     }
 
     override fun onDestroy() {
+        isForegroundActive = false
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
         activeNumbers.clear()
-        serviceScope.cancel()
+        runCatching { serviceScope.cancel() }
         releaseWakeLock()
         _isRunning.value = false
         super.onDestroy()
@@ -535,6 +552,17 @@ class OtpWatchService : Service() {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        private fun isAppInForeground(context: Context): Boolean {
+            return runCatching {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val myPid = android.os.Process.myPid()
+                val proc = am?.runningAppProcesses?.firstOrNull { it.pid == myPid }
+                val imp = proc?.importance ?: Int.MAX_VALUE
+                imp == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+                    imp == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            }.getOrDefault(true)
+        }
+
         fun startWatching(
             context: Context,
             numberId: Long,
@@ -546,6 +574,9 @@ class OtpWatchService : Service() {
             dial: String,
             keepExisting: Boolean = false
         ): Boolean {
+            if (!_isRunning.value && !isAppInForeground(context)) {
+                return false
+            }
             return runCatching {
                 val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
                     action = if (keepExisting) ACTION_ADD_WATCH else ACTION_START
@@ -558,23 +589,35 @@ class OtpWatchService : Service() {
                     putExtra(EXTRA_DIAL, dial)
                     putExtra(EXTRA_KEEP_EXISTING, keepExisting)
                 }
-                ContextCompat.startForegroundService(context.applicationContext, intent)
+                if (_isRunning.value) {
+                    context.applicationContext.startService(intent)
+                } else {
+                    ContextCompat.startForegroundService(context.applicationContext, intent)
+                }
                 true
             }.getOrDefault(false)
         }
 
         fun startKeepAlive(context: Context, label: String): Boolean {
+            if (!_isRunning.value && !isAppInForeground(context)) {
+                return false
+            }
             return runCatching {
                 val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
                     action = ACTION_KEEP_ALIVE
                     putExtra(EXTRA_RANGE, label)
                 }
-                ContextCompat.startForegroundService(context.applicationContext, intent)
+                if (_isRunning.value) {
+                    context.applicationContext.startService(intent)
+                } else {
+                    ContextCompat.startForegroundService(context.applicationContext, intent)
+                }
                 true
             }.getOrDefault(false)
         }
 
         fun stopWatchingNumber(context: Context, noPlusNumber: String) {
+            if (!_isRunning.value) return
             runCatching {
                 val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
                     action = ACTION_STOP_NUMBER
@@ -585,6 +628,7 @@ class OtpWatchService : Service() {
         }
 
         fun stopWatching(context: Context) {
+            if (!_isRunning.value) return
             runCatching {
                 val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
                     action = ACTION_STOP

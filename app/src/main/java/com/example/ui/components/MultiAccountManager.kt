@@ -7,10 +7,13 @@ import android.content.Context
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -43,6 +46,7 @@ class SyncWebView(context: Context) : WebView(context) {
     var onDragTouchEvent: ((MotionEvent) -> Unit)? = null
     var onUserInteractStart: (() -> Unit)? = null
     var isReplayingTouch: Boolean = false
+    var allowFocusInteraction: Boolean = false
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var pendingDownEvent: MotionEvent? = null
@@ -51,6 +55,9 @@ class SyncWebView(context: Context) : WebView(context) {
     private var isDraggingGesture = false
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!allowFocusInteraction && !isReplayingTouch) {
+            return false
+        }
         if (!isReplayingTouch) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -91,10 +98,15 @@ class SyncWebView(context: Context) : WebView(context) {
     }
 
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
-        if (isReplayingTouch) {
+        if (!allowFocusInteraction || isReplayingTouch) {
             return false
         }
         return super.requestFocus(direction, previouslyFocusedRect)
+    }
+
+    override fun onCheckIsTextEditor(): Boolean {
+        if (!allowFocusInteraction) return false
+        return super.onCheckIsTextEditor()
     }
 
     override fun onDetachedFromWindow() {
@@ -110,7 +122,8 @@ class EliteSyncBridge(
     private val onNumberUsedCaptured: (sourcePane: Int, reason: String) -> Unit,
     private val onNumberFreshCaptured: (sourcePane: Int) -> Unit,
     private val onOtpScreenReachedCaptured: (sourcePane: Int) -> Unit,
-    private val onRateLimitCaptured: (sourcePane: Int, url: String) -> Unit
+    private val onRateLimitCaptured: (sourcePane: Int, url: String) -> Unit,
+    private val onAutoPhaseCaptured: (sourcePane: Int, phase: String) -> Unit
 ) {
     @JavascriptInterface
     fun onAction(payloadJson: String) {
@@ -135,6 +148,11 @@ class EliteSyncBridge(
     @JavascriptInterface
     fun onRateLimitDetected(url: String) {
         onRateLimitCaptured(paneIndex, url)
+    }
+
+    @JavascriptInterface
+    fun onAutoPhase(phase: String) {
+        onAutoPhaseCaptured(paneIndex, phase)
     }
 }
 
@@ -174,6 +192,49 @@ class MultiAccountManager(
     var onNumberFreshVerified: ((paneIndex: Int) -> Unit)? = null
     var onOtpScreenReached: ((paneIndex: Int) -> Unit)? = null
     var onRateLimitRecovered: ((message: String) -> Unit)? = null
+    var onAutoCreatePhaseChanged: ((paneIndex: Int, phase: String) -> Unit)? = null
+
+    var isBrowserVisible by mutableStateOf(false)
+        private set
+
+    fun setBrowserVisibility(visible: Boolean) {
+        isBrowserVisible = visible
+        webViews.values.forEach { applyFocusInteractionFlags(it, visible) }
+        loginWebView?.let { applyFocusInteractionFlags(it, true) }
+    }
+
+    fun resumeAllBackgroundWebViews() {
+        webViews.values.forEach { view ->
+            runCatching {
+                view.onResume()
+                view.resumeTimers()
+            }
+        }
+    }
+
+    private fun applyFocusInteractionFlags(webView: SyncWebView, visible: Boolean) {
+        runCatching {
+            webView.allowFocusInteraction = visible
+            webView.isFocusable = visible
+            webView.isFocusableInTouchMode = visible
+            webView.descendantFocusability = if (visible) {
+                ViewGroup.FOCUS_AFTER_DESCENDANTS
+            } else {
+                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.importantForAutofill = if (visible) {
+                    View.IMPORTANT_FOR_AUTOFILL_AUTO
+                } else {
+                    View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                }
+            }
+            if (!visible) {
+                webView.clearFocus()
+            }
+            evalJsSafely(webView, "window.__eliteUiVisible = ${if (visible) "true" else "false"};")
+        }
+    }
 
     private val paneTargets = mutableMapOf<Int, PaneAutoTarget>()
     var loginLoadingProgress by mutableIntStateOf(100)
@@ -257,9 +318,8 @@ class MultiAccountManager(
         if (view == null) return
         runCatching {
             view.stopLoading()
-            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.webChromeClient = null
             view.removeJavascriptInterface("EliteBridge")
-            view.removeAllViews()
             view.destroy()
         }
     }
@@ -273,7 +333,7 @@ class MultiAccountManager(
         }
         val keysToRemove = webViews.keys.filter { it >= clamped }
         keysToRemove.forEach { idx ->
-            destroyWebViewSafely(webViews.remove(idx))
+            runCatching { webViews[idx]?.stopLoading() }
             paneTargets.remove(idx)
             defaultUserAgents.remove(idx)
             compactFlags.remove(idx)
@@ -467,6 +527,11 @@ class MultiAccountManager(
 
         defaultUserAgents[paneIndex] = runCatching { webView.settings.userAgentString }.getOrDefault(MODERN_MOBILE_USER_AGENT)
         applyViewSettings(webView, paneIndex, isCompactWidth, isDesktopMode)
+        applyFocusInteractionFlags(webView, isBrowserVisible)
+        runCatching {
+            webView.onResume()
+            webView.resumeTimers()
+        }
 
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
@@ -530,11 +595,27 @@ class MultiAccountManager(
                             handleRateLimitDetected(sourcePane, url)
                         }
                     }
+                },
+                onAutoPhaseCaptured = { sourcePane, phase ->
+                    mainHandler.post {
+                        if (phase.isNotBlank()) {
+                            onAutoCreatePhaseChanged?.invoke(sourcePane, phase)
+                        }
+                    }
                 }
             ),
             "EliteBridge"
         )
         refreshBackState()
+
+        // If a batch session was already queued for this pane before AndroidView finished mounting, launch it now
+        val queued = targetFor(paneIndex)
+        if (!queued.fullNumber.isNullOrBlank() && (queued.isFreshCheckRunning || queued.isAutoCreateRunning)) {
+            mainHandler.post {
+                val mounted = webViews[paneIndex] ?: return@post
+                launchConfiguredSessionOnView(mounted, paneIndex)
+            }
+        }
     }
 
     private fun buildModernMobileUa(rawDefaultUa: String?): String {
@@ -608,7 +689,9 @@ class MultiAccountManager(
     fun updatePaneDensity(paneIndex: Int, isCompactWidth: Boolean) {
         compactFlags[paneIndex] = isCompactWidth
         val view = webViews[paneIndex] ?: return
-        applyViewSettings(view, paneIndex, isCompactWidth, isDesktopMode)
+        val target = targetFor(paneIndex)
+        val effectiveDesktop = if (target.isAutoCreateRunning || target.isFreshCheckRunning) false else isDesktopMode
+        applyViewSettings(view, paneIndex, isCompactWidth, effectiveDesktop)
     }
 
     fun unregisterWebView(paneIndex: Int) {
@@ -638,6 +721,14 @@ class MultiAccountManager(
         applySpeedModeJs(webView, isTwoXSpeed)
         if (paneIndex >= 0) {
             pushAutoFillTargetsToView(webView, paneIndex, forceFill = false)
+        }
+    }
+
+    fun reportConnectionErrorPhase(paneIndex: Int, description: String) {
+        val target = targetFor(paneIndex)
+        if (target.isAutoCreateRunning || target.isFreshCheckRunning) {
+            val clean = description.trim().ifBlank { "Network error" }
+            onAutoCreatePhaseChanged?.invoke(paneIndex, "Connection error: $clean")
         }
     }
 
@@ -773,9 +864,19 @@ class MultiAccountManager(
         target.gender = gender
         target.otp = null
 
+        val view = webViews[idx] ?: return
+        launchConfiguredSessionOnView(view, idx)
+    }
+
+    private fun launchConfiguredSessionOnView(view: SyncWebView, idx: Int) {
+        val target = targetFor(idx)
         val signupUrl = getSignupUrl()
         val identifyUrl = "https://mbasic.facebook.com/login/identify/?ctx=recover"
-        val view = webViews[idx] ?: return
+
+        // Always use Mobile Chrome UA for https://limited.facebook.com/reg/ and number checks
+        if (target.isAutoCreateRunning || target.isFreshCheckRunning) {
+            applyViewSettings(view, idx, compactFlags[idx] ?: false, desktopMode = false)
+        }
 
         evalJsSafely(
             view,
@@ -786,24 +887,26 @@ class MultiAccountManager(
             window.__eliteFreshNotified = false;
             window.__eliteRateLimitHandled = false;
             window.__eliteLastDupText = '';
+            window.__eliteLastPhase = '';
+            window.__eliteStepLast = {};
+            window.__eliteUiVisible = ${if (isBrowserVisible) "true" else "false"};
             """.trimIndent()
         )
-        if (checkFreshFirst) {
+        if (target.isFreshCheckRunning) {
             pushAutoFillTargetsToView(view, idx, forceFill = false)
             clearCookiesQuietly(idx) {
-                runCatching { view.loadUrl(identifyUrl) }
-            }
-        } else if (runAutomation) {
-            val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
-            val alreadyInReg = (cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")) &&
-                cur.contains("limited.facebook.com")
-            if (!alreadyInReg) {
-                pushAutoFillTargetsToView(view, idx, forceFill = false)
-                clearCookiesQuietly(idx) {
-                    runCatching { view.loadUrl(signupUrl) }
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl(identifyUrl)
                 }
-            } else {
-                pushAutoFillTargetsToView(view, idx, forceFill = true)
+            }
+        } else if (target.isAutoCreateRunning) {
+            pushAutoFillTargetsToView(view, idx, forceFill = false)
+            clearCookiesQuietly(idx) {
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl(signupUrl)
+                }
             }
         } else {
             pushAutoFillTargetsToView(view, idx, forceFill = false)
@@ -850,6 +953,7 @@ class MultiAccountManager(
         target.isAutoCreateRunning = false
         target.rateLimitRetryCount = 0
         val view = webViews[idx] ?: return
+        applyViewSettings(view, idx, compactFlags[idx] ?: false, desktopMode = false)
         evalJsSafely(
             view,
             """
@@ -858,11 +962,15 @@ class MultiAccountManager(
             window.__eliteFreshNotified = false;
             window.__eliteRateLimitHandled = false;
             window.__eliteLastDupText = '';
+            window.__eliteStepLast = {};
             """.trimIndent()
         )
         pushAutoFillTargetsToView(view, idx, forceFill = false)
         clearCookiesQuietly(idx) {
-            runCatching { view.loadUrl("https://mbasic.facebook.com/login/identify/?ctx=recover") }
+            runCatching {
+                view.stopLoading()
+                view.loadUrl("https://mbasic.facebook.com/login/identify/?ctx=recover")
+            }
         }
     }
 
@@ -874,39 +982,65 @@ class MultiAccountManager(
         target.isAutoCreateRunning = target.pendingRunAutomationAfterFreshCheck
         val signupUrl = getSignupUrl()
         val view = webViews[idx] ?: return
+        applyViewSettings(view, idx, compactFlags[idx] ?: false, desktopMode = false)
         evalJsSafely(
             view,
             """
             window.__eliteFreshCheckActive = false;
             window.__eliteDupBlocked = false;
             window.__eliteRateLimitHandled = false;
+            window.__eliteStepLast = {};
             """.trimIndent()
         )
         pushAutoFillTargetsToView(view, idx, forceFill = false)
         if (target.pendingRunAutomationAfterFreshCheck) {
             clearCookiesQuietly(idx) {
-                runCatching { view.loadUrl(signupUrl) }
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl(signupUrl)
+                }
             }
         } else {
             val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
             if (cur.contains("login/identify") || cur.contains("recover")) {
                 clearCookiesQuietly(idx) {
-                    runCatching { view.loadUrl(signupUrl) }
+                    runCatching {
+                        view.stopLoading()
+                        view.loadUrl(signupUrl)
+                    }
                 }
+            }
+        }
+    }
+
+    private fun clearPaneWebStorageQuietly(paneIndex: Int) {
+        runCatching { WebStorage.getInstance().deleteAllData() }
+        if (paneIndex > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            runCatching {
+                ProfileStore.getInstance().getProfile("nusha_acc_${paneIndex + 1}")
+                    ?.webStorage
+                    ?.deleteAllData()
             }
         }
     }
 
     private fun clearCookiesQuietly(paneIndex: Int, onDone: () -> Unit) {
         val cm = getCookieManagerForPane(paneIndex)
+        val invoked = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finishOnce = {
+            if (invoked.compareAndSet(false, true)) {
+                mainHandler.post { onDone() }
+            }
+        }
+        mainHandler.postDelayed(finishOnce, 600L)
         runCatching {
             webViews[paneIndex]?.clearCache(false)
             cm.removeAllCookies {
                 runCatching { cm.flush() }
-                mainHandler.post { onDone() }
+                finishOnce()
             }
         }.onFailure {
-            mainHandler.post { onDone() }
+            finishOnce()
         }
     }
 
@@ -915,32 +1049,27 @@ class MultiAccountManager(
         val target = targetFor(paneIndex)
         target.rateLimitRetryCount++
         val lowerUrl = url.lowercase()
-        val useMobileFallback = target.rateLimitRetryCount >= 2 && lowerUrl.contains("limited.facebook.com")
         val nextUrl = when {
             target.isFreshCheckRunning -> "https://mbasic.facebook.com/login/identify/?ctx=recover"
-            useMobileFallback -> "https://m.facebook.com/reg/"
-            lowerUrl.contains("/reg") || target.isAutoCreateRunning -> FACEBOOK_LIMITED_REG_URL
+            lowerUrl.contains("/reg") || lowerUrl.contains("/r.php") || target.isAutoCreateRunning -> FACEBOOK_LIMITED_REG_URL
             else -> getInitialUrl()
         }
         if (target.rateLimitRetryCount > 3) {
             stopAutoCreateAutomationForPane(paneIndex)
-            onRateLimitRecovered?.invoke("FB #${paneIndex + 1} rate-limited. Wait or toggle Airplane mode.")
+            onRateLimitRecovered?.invoke("FB #${paneIndex + 1} rate-limited on limited.facebook.com/reg/. Wait or toggle Airplane mode.")
             return
         }
-        onRateLimitRecovered?.invoke(
-            if (useMobileFallback) {
-                "FB #${paneIndex + 1}: switching to m.facebook.com/reg/..."
-            } else {
-                "FB #${paneIndex + 1}: rate-limit cleared — reloading..."
-            }
-        )
+        onRateLimitRecovered?.invoke("FB #${paneIndex + 1}: session reset — reloading limited.facebook.com/reg/...")
+        if (target.isAutoCreateRunning || target.isFreshCheckRunning) {
+            applyViewSettings(view, paneIndex, compactFlags[paneIndex] ?: false, desktopMode = false)
+        }
         clearCookiesQuietly(paneIndex) {
-            runCatching { WebStorage.getInstance().deleteAllData() }
+            clearPaneWebStorageQuietly(paneIndex)
             mainHandler.postDelayed({
-                evalJsSafely(view, "window.__eliteRateLimitHandled = false; window.__eliteFreshSubmitted = false;")
+                evalJsSafely(view, "window.__eliteRateLimitHandled = false; window.__eliteFreshSubmitted = false; window.__eliteStepLast = {};")
                 pushAutoFillTargetsToView(view, paneIndex, forceFill = false)
                 runCatching { view.loadUrl(nextUrl) }
-            }, 900L)
+            }, 1100L)
         }
     }
 
@@ -952,11 +1081,15 @@ class MultiAccountManager(
             target.isFreshCheckRunning = false
             target.isAutoCreateRunning = true
             val view = webViews[idx] ?: continue
-            evalJsSafely(view, "window.__eliteOtpNotified = false; window.__eliteFreshCheckActive = false; window.__eliteDupBlocked = false;")
+            applyViewSettings(view, idx, compactFlags[idx] ?: false, desktopMode = false)
+            evalJsSafely(view, "window.__eliteOtpNotified = false; window.__eliteFreshCheckActive = false; window.__eliteDupBlocked = false; window.__eliteStepLast = {};")
             val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
-            val alreadyInReg = cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")
-            if (!alreadyInReg && (cur.isBlank() || cur == "about:blank" || !cur.contains("facebook.com") || cur.contains("login/identify"))) {
-                runCatching { view.loadUrl(signupUrl) }
+            val alreadyInLimitedReg = (cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")) &&
+                cur.contains("limited.facebook.com")
+            if (!alreadyInLimitedReg) {
+                clearCookiesQuietly(idx) {
+                    runCatching { view.loadUrl(signupUrl) }
+                }
             } else {
                 pushAutoFillTargetsToView(view, idx, forceFill = true)
             }
@@ -1397,9 +1530,11 @@ class MultiAccountManager(
     fun reloadPane(paneIndex: Int) {
         paneErrors[paneIndex] = null
         val view = webViews[paneIndex] ?: return
+        val target = targetFor(paneIndex)
+        val fallback = if (target.isAutoCreateRunning) FACEBOOK_LIMITED_REG_URL else getInitialUrl()
         runCatching {
             if (view.url.isNullOrBlank() || view.url == "about:blank") {
-                view.loadUrl(getInitialUrl())
+                view.loadUrl(fallback)
             } else {
                 view.reload()
             }
@@ -1488,16 +1623,20 @@ class MultiAccountManager(
         }
 
         runCatching { WebStorage.getInstance().deleteAllData() }
+        val invoked = java.util.concurrent.atomic.AtomicBoolean(false)
         val finishClear: () -> Unit = {
-            mainHandler.post {
-                val homeUrl = getInitialUrl()
-                for (idx in 0 until accountCount) {
-                    runCatching { webViews[idx]?.loadUrl(homeUrl) }
+            if (invoked.compareAndSet(false, true)) {
+                mainHandler.post {
+                    val homeUrl = getInitialUrl()
+                    for (idx in 0 until accountCount) {
+                        runCatching { webViews[idx]?.loadUrl(homeUrl) }
+                    }
+                    refreshBackState()
+                    onComplete()
                 }
-                refreshBackState()
-                onComplete()
             }
         }
+        mainHandler.postDelayed(finishClear, 600L)
         val cookieRes = runCatching {
             val defaultCookies = CookieManager.getInstance()
             defaultCookies.removeAllCookies {
@@ -1797,6 +1936,12 @@ class MultiAccountManager(
 
         private val AUTO_CREATE_WATCHER_JS = """
             (function() {
+                function reportPhase(txt) {
+                    if (!txt || window.__eliteLastPhase === txt) return;
+                    window.__eliteLastPhase = txt;
+                    try { EliteBridge.onAutoPhase(txt); } catch (err) {}
+                }
+
                 function setNativeInput(el, value) {
                     if (!el) return;
                     var proto = el.tagName === 'SELECT'
@@ -1815,6 +1960,12 @@ class MultiAccountManager(
 
                 function isVisibleEl(el) {
                     if (!el) return false;
+                    try {
+                        var style = window.getComputedStyle(el);
+                        if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) {
+                            return false;
+                        }
+                    } catch (e) {}
                     var r = el.getBoundingClientRect();
                     return r.width > 0 && r.height > 0;
                 }
@@ -1870,19 +2021,37 @@ class MultiAccountManager(
                     return false;
                 }
 
-                function setSelectValue(sel, numVal) {
+                function pad2(n) {
+                    return n < 10 ? ('0' + n) : ('' + n);
+                }
+
+                function setSelectValue(sel, numVal, isMonth) {
                     if (!sel) return;
                     var strVal = '' + numVal;
-                    setNativeInput(sel, strVal);
-                    if (sel.value === strVal) return;
+                    var paddedVal = pad2(numVal);
                     var opts = sel.options || [];
+                    var monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+                    var targetMonthShort = (isMonth && numVal >= 1 && numVal <= 12) ? monthNames[numVal - 1] : '';
+
+                    // 1. Exact value match ("6" or "06")
                     for (var i = 0; i < opts.length; i++) {
-                        if (opts[i].value === strVal || (opts[i].text || '').trim() === strVal) {
+                        var v = (opts[i].value || '').trim();
+                        if (v === strVal || v === paddedVal) {
                             sel.selectedIndex = i;
-                            sel.dispatchEvent(new Event('change', { bubbles: true }));
+                            setNativeInput(sel, opts[i].value);
                             return;
                         }
                     }
+                    // 2. Option label text match ("6", "06", "Jun", "June")
+                    for (var j = 0; j < opts.length; j++) {
+                        var t = (opts[j].text || '').trim().toLowerCase();
+                        if (t === strVal || t === paddedVal || (targetMonthShort && t.indexOf(targetMonthShort) === 0)) {
+                            sel.selectedIndex = j;
+                            setNativeInput(sel, opts[j].value);
+                            return;
+                        }
+                    }
+                    setNativeInput(sel, strVal);
                 }
 
                 function canRunStep(stepKey) {
@@ -1895,8 +2064,30 @@ class MultiAccountManager(
                     return true;
                 }
 
-                function pad2(n) {
-                    return n < 10 ? ('0' + n) : ('' + n);
+                function dismissCookieConsentIfVisible() {
+                    try {
+                        var cookieBtn = findVisibleInput([
+                            'button[data-cookiebanner="accept_button"]',
+                            'button[data-testid="cookie-policy-manage-dialog-accept-button"]',
+                            'button[title*="Allow all cookies" i]',
+                            'button[title*="Accept all" i]'
+                        ]);
+                        if (cookieBtn && canRunStep('cookie_banner')) {
+                            reportPhase('Accepting cookies...');
+                            clickElementSafely(cookieBtn);
+                            return true;
+                        }
+                        var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').toLowerCase();
+                        if ((bodyText.indexOf('allow essential and optional cookies') !== -1 ||
+                             bodyText.indexOf('allow all cookies') !== -1 ||
+                             bodyText.indexOf('use of cookies') !== -1) && canRunStep('cookie_banner')) {
+                            if (clickButtonByLabels(['allow all cookies', 'accept all', 'accept cookies', 'only allow essential cookies', 'decline optional cookies'], false)) {
+                                reportPhase('Accepting cookies...');
+                                return true;
+                            }
+                        }
+                    } catch (e) {}
+                    return false;
                 }
 
                 window.__eliteCheckDuplicatePage = function() {
@@ -1923,9 +2114,18 @@ class MultiAccountManager(
                             'phone number is already',
                             'mobile number is already',
                             'this number is already',
+                            'this phone number is already',
+                            'another account is using',
+                            'belongs to an existing account',
                             'already registered',
                             'account with that phone',
-                            'account with that number'
+                            'account with that number',
+                            'enter a valid mobile number',
+                            'please enter a valid mobile',
+                            'please enter a valid phone',
+                            'invalid phone number',
+                            'not a valid phone number',
+                            'mobile number looks wrong'
                         ];
                         for (var i = 0; i < dupPatterns.length; i++) {
                             if (bodyText.indexOf(dupPatterns[i]) !== -1) {
@@ -1935,7 +2135,10 @@ class MultiAccountManager(
                                 var sig = window.__eliteTargetNumber + ':' + dupPatterns[i];
                                 if (window.__eliteLastDupText !== sig) {
                                     window.__eliteLastDupText = sig;
-                                    try { EliteBridge.onNumberAlreadyUsed('Existing Facebook ID detected on this number'); } catch (err) {}
+                                    var reasonMsg = (dupPatterns[i].indexOf('valid') !== -1 || dupPatterns[i].indexOf('wrong') !== -1)
+                                        ? 'Phone number rejected by FB limited.facebook.com'
+                                        : 'Existing Facebook ID detected on this number';
+                                    try { EliteBridge.onNumberAlreadyUsed(reasonMsg); } catch (err) {}
                                 }
                                 return true;
                             }
@@ -1960,7 +2163,6 @@ class MultiAccountManager(
                             return;
                         }
 
-                        // Check if identify results show an existing Facebook account
                         var existingIdentifyPatterns = [
                             'reset your password',
                             'try another way',
@@ -1992,7 +2194,6 @@ class MultiAccountManager(
                             }
                         }
 
-                        // Check if identify explicitly says NO Facebook account found -> Fresh verified!
                         var freshPatterns = [
                             'no search results',
                             'your search did not return any results',
@@ -2008,6 +2209,7 @@ class MultiAccountManager(
                         for (var fi = 0; fi < freshPatterns.length; fi++) {
                             if (bodyText.indexOf(freshPatterns[fi]) !== -1) {
                                 window.__eliteFreshCheckActive = false;
+                                reportPhase('Number verified fresh');
                                 if (!window.__eliteFreshNotified) {
                                     window.__eliteFreshNotified = true;
                                     try { EliteBridge.onNumberFreshVerified(); } catch (err) {}
@@ -2016,7 +2218,6 @@ class MultiAccountManager(
                             }
                         }
 
-                        // Submit the phone search on login/identify page
                         if ((urlLower.indexOf('identify') !== -1 || urlLower.indexOf('recover') !== -1) && !window.__eliteFreshSubmitted) {
                             var searchInput = findVisibleInput([
                                 'input[name="email"]',
@@ -2026,6 +2227,7 @@ class MultiAccountManager(
                                 'input[type="tel"]'
                             ]);
                             if (searchInput) {
+                                reportPhase('Checking FB number...');
                                 setNativeInput(searchInput, window.__eliteTargetNumber);
                                 window.__eliteFreshSubmitted = true;
                                 var searchBtn = findVisibleInput([
@@ -2053,11 +2255,14 @@ class MultiAccountManager(
                             'you\'re temporarily blocked',
                             'it looks like you were misusing this feature',
                             'you can\'t use this feature right now',
-                            'going too fast'
+                            'going too fast',
+                            'sorry, we can\'t create an account',
+                            'there was an error with your registration'
                         ];
                         for (var li = 0; li < limitPatterns.length; li++) {
                             if (bodyText.indexOf(limitPatterns[li]) !== -1) {
                                 window.__eliteRateLimitHandled = true;
+                                reportPhase('FB rate limit — resetting...');
                                 try { EliteBridge.onRateLimitDetected(location.href || ''); } catch (err) {}
                                 return true;
                             }
@@ -2079,6 +2284,8 @@ class MultiAccountManager(
                         var active = !!window.__eliteAutoCreateActive;
                         if (!active && !forceFill) return;
 
+                        if (active && dismissCookieConsentIfVisible()) return;
+
                         var phone = window.__eliteTargetNumber || '';
                         var firstName = window.__eliteTargetFirstName || '';
                         var lastName = window.__eliteTargetLastName || '';
@@ -2090,6 +2297,26 @@ class MultiAccountManager(
                         var otp = window.__eliteTargetOtp || '';
 
                         var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').toLowerCase();
+
+                        // Detect Security Check / Captcha / Account disabled early
+                        if (active && (
+                            bodyText.indexOf('enter the characters you see') !== -1 ||
+                            bodyText.indexOf('security check') !== -1 ||
+                            bodyText.indexOf('confirm you\'re human') !== -1 ||
+                            bodyText.indexOf('complete the check') !== -1
+                        )) {
+                            reportPhase('Captcha / Security Check on FB');
+                            return;
+                        }
+                        if (active && (
+                            bodyText.indexOf('your account has been disabled') !== -1 ||
+                            bodyText.indexOf('we suspended your account') !== -1
+                        )) {
+                            window.__eliteAutoCreateActive = false;
+                            reportPhase('FB suspended / disabled ID');
+                            try { EliteBridge.onNumberAlreadyUsed('Account suspended during registration'); } catch (err) {}
+                            return;
+                        }
 
                         var firstInput = findVisibleInput([
                             'input[name="firstname"]',
@@ -2124,6 +2351,9 @@ class MultiAccountManager(
                             'input[aria-label*="Phone" i]',
                             'input[placeholder*="Phone" i]'
                         ]);
+                        var phoneConfirmInput = findVisibleInput([
+                            'input[name="reg_email_confirmation__"]'
+                        ]);
                         var otpInput = findVisibleInput([
                             'input[name="code"]',
                             'input[name="n"]',
@@ -2134,39 +2364,50 @@ class MultiAccountManager(
                             'input[placeholder*="code" i]',
                             'input[inputmode="numeric"]'
                         ]);
-                        if (otpInput && (otpInput.name === 'reg_email__' || otpInput.name === 'contactpoint')) otpInput = null;
+                        if (otpInput && (otpInput.name === 'reg_email__' || otpInput.name === 'reg_email_confirmation__' || otpInput.name === 'contactpoint' || otpInput.name === 'birthday_day' || otpInput.name === 'birthday_month' || otpInput.name === 'birthday_year')) {
+                            otpInput = null;
+                        }
 
                         var agreeVisible = hasButtonLabel(['i agree', 'agree']);
                         var currentUrl = (location.href || '').toLowerCase();
-                        var isOtpScreenText =
+
+                        // Distinguish "choose/send SMS" pre-OTP prompts from actual "code sent / enter code" OTP screens
+                        var needsSmsTriggerPrompt = !otpInput && (
+                            bodyText.indexOf('is this your mobile number') !== -1 ||
+                            bodyText.indexOf('confirm your mobile number') !== -1 ||
+                            bodyText.indexOf('choose how you want to confirm') !== -1 ||
+                            bodyText.indexOf('send code via sms') !== -1 ||
+                            bodyText.indexOf('confirm by sms') !== -1 ||
+                            bodyText.indexOf('text message (sms)') !== -1
+                        );
+
+                        var isOtpScreenText = !needsSmsTriggerPrompt && (
                             bodyText.indexOf('enter the confirmation code') !== -1 ||
                             bodyText.indexOf('enter confirmation code') !== -1 ||
                             bodyText.indexOf('enter the 5-digit code') !== -1 ||
                             bodyText.indexOf('enter the 6-digit code') !== -1 ||
                             bodyText.indexOf('we sent a code') !== -1 ||
-                            bodyText.indexOf('send code via sms') !== -1 ||
-                            bodyText.indexOf('confirm by sms') !== -1 ||
-                            bodyText.indexOf('text message (sms)') !== -1 ||
-                            bodyText.indexOf('confirm with whatsapp') !== -1 ||
-                            bodyText.indexOf('check your whatsapp') !== -1 ||
                             bodyText.indexOf('didn\'t receive a code') !== -1 ||
                             bodyText.indexOf('didn\'t get a code') !== -1 ||
                             bodyText.indexOf('confirm your account') !== -1 ||
-                            bodyText.indexOf('choose how you want to confirm') !== -1 ||
                             currentUrl.indexOf('confirmemail') !== -1 ||
-                            currentUrl.indexOf('reg_confirm') !== -1;
+                            currentUrl.indexOf('reg_confirm') !== -1
+                        );
 
                         // Manual OTP Paste when user taps OTP badge
                         if (forceFill && otp && otpInput) {
-                            otpInput.focus();
+                            if (window.__eliteUiVisible) {
+                                try { otpInput.focus(); } catch (err) {}
+                            }
                             setNativeInput(otpInput, otp);
                             otpInput.dataset.eliteOtpFilled = otp;
                             return;
                         }
 
-                        // Immediately turn OFF Auto Create when Facebook reaches the OTP / verification option screen
+                        // Immediately turn OFF Auto Create once limited.facebook.com reaches actual OTP input / code-sent screen
                         if (active && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !agreeVisible && (otpInput || isOtpScreenText)) {
                             window.__eliteAutoCreateActive = false;
+                            reportPhase('OTP screen reached');
                             if (!window.__eliteOtpNotified) {
                                 window.__eliteOtpNotified = true;
                                 try { EliteBridge.onOtpScreenReached(); } catch (err) {}
@@ -2176,15 +2417,32 @@ class MultiAccountManager(
 
                         if (!active) return;
 
+                        // 0. If post-submit number confirmation or SMS method prompt is visible, select SMS & continue so OTP is dispatched
+                        if (!firstInput && !lastInput && !passInput && !phoneInput && needsSmsTriggerPrompt && canRunStep('step_confirm_sms')) {
+                            reportPhase('Requesting SMS OTP...');
+                            var smsRadio = document.querySelector('input[type="radio"][value*="sms" i], input[type="radio"][value*="phone" i]');
+                            if (smsRadio && !smsRadio.checked) {
+                                smsRadio.checked = true;
+                                clickElementSafely(smsRadio);
+                                smsRadio.dispatchEvent(new Event('change', { bubbles: true }));
+                            } else {
+                                clickButtonByLabels(['text message (sms)', 'send code via sms', 'confirm by sms'], false);
+                            }
+                            clickButtonByLabels(['yes, continue', 'yes', 'send code', 'send sms', 'continue', 'confirm', 'ok'], false);
+                            return;
+                        }
+
                         // 1. Auto Virtual Name Step
                         if (firstName || lastName) {
                             var nameFilledNow = false;
                             if (firstInput && (forceFill || !firstInput.value || firstInput.dataset.eliteFilled !== firstName)) {
+                                reportPhase('Entering Name...');
                                 setNativeInput(firstInput, firstName);
                                 firstInput.dataset.eliteFilled = firstName;
                                 nameFilledNow = true;
                             }
                             if (lastInput && (forceFill || !lastInput.value || lastInput.dataset.eliteFilled !== lastName)) {
+                                reportPhase('Entering Name...');
                                 setNativeInput(lastInput, lastName);
                                 lastInput.dataset.eliteFilled = lastName;
                                 nameFilledNow = true;
@@ -2192,6 +2450,7 @@ class MultiAccountManager(
                             if (fullNameInput) {
                                 var fullVal = (firstName + ' ' + lastName).trim();
                                 if (forceFill || !fullNameInput.value || fullNameInput.dataset.eliteFilled !== fullVal) {
+                                    reportPhase('Entering Name...');
                                     setNativeInput(fullNameInput, fullVal);
                                     fullNameInput.dataset.eliteFilled = fullVal;
                                     nameFilledNow = true;
@@ -2199,37 +2458,58 @@ class MultiAccountManager(
                             }
                             var isMultiStepNameScreen = (firstInput || fullNameInput) && !passInput && !phoneInput;
                             if (isMultiStepNameScreen && firstInput && (!lastInput || lastInput.value) && firstInput.value && canRunStep('step_name')) {
+                                reportPhase('Entering Name...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
                             if (isMultiStepNameScreen && fullNameInput && fullNameInput.value && canRunStep('step_name')) {
+                                reportPhase('Entering Name...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
                             if (nameFilledNow && !passInput && !phoneInput) return;
                         }
 
-                        // 2. Date of Birth / Age Step
-                        var daySel = findVisibleInput(['select[name="birthday_day"]']);
-                        var monthSel = findVisibleInput(['select[name="birthday_month"]']);
-                        var yearSel = findVisibleInput(['select[name="birthday_year"]']);
+                        // 2. Date of Birth / Age Step (supports <select> AND <input> fields on limited.facebook.com/reg/)
+                        var daySel = findVisibleInput(['select[name="birthday_day"]', 'select[id="day"]']);
+                        var monthSel = findVisibleInput(['select[name="birthday_month"]', 'select[id="month"]']);
+                        var yearSel = findVisibleInput(['select[name="birthday_year"]', 'select[id="year"]']);
+                        var dayInp = !daySel ? findVisibleInput(['input[name="birthday_day"]']) : null;
+                        var monthInp = !monthSel ? findVisibleInput(['input[name="birthday_month"]']) : null;
+                        var yearInp = !yearSel ? findVisibleInput(['input[name="birthday_year"]']) : null;
                         var dateInp = findVisibleInput(['input[type="date"]']);
                         var ageInp = findVisibleInput(['input[name="birthday_age"]', 'input[aria-label*="Age" i]', 'input[placeholder*="Age" i]']);
 
                         if (daySel && monthSel && yearSel) {
-                            if (daySel.dataset.eliteDob !== ('' + birthYear)) {
-                                setSelectValue(daySel, birthDay);
-                                setSelectValue(monthSel, birthMonth);
-                                setSelectValue(yearSel, birthYear);
-                                daySel.dataset.eliteDob = '' + birthYear;
+                            var desiredSignature = birthDay + '-' + birthMonth + '-' + birthYear;
+                            if (daySel.dataset.eliteDob !== desiredSignature || yearSel.value !== ('' + birthYear)) {
+                                reportPhase('Setting Birthday...');
+                                setSelectValue(daySel, birthDay, false);
+                                setSelectValue(monthSel, birthMonth, true);
+                                setSelectValue(yearSel, birthYear, false);
+                                daySel.dataset.eliteDob = desiredSignature;
                             }
                             if (!passInput && !phoneInput && canRunStep('step_dob')) {
+                                reportPhase('Setting Birthday...');
+                                clickButtonByLabels(['next', 'continue'], true);
+                                return;
+                            }
+                        } else if (dayInp && monthInp && yearInp) {
+                            if (dayInp.value !== ('' + birthDay) || monthInp.value !== ('' + birthMonth) || yearInp.value !== ('' + birthYear)) {
+                                reportPhase('Setting Birthday...');
+                                setNativeInput(dayInp, '' + birthDay);
+                                setNativeInput(monthInp, '' + birthMonth);
+                                setNativeInput(yearInp, '' + birthYear);
+                            }
+                            if (!passInput && !phoneInput && canRunStep('step_dob')) {
+                                reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
                         } else if (dateInp) {
                             var isoDate = birthYear + '-' + pad2(birthMonth) + '-' + pad2(birthDay);
                             if (dateInp.value !== isoDate) {
+                                reportPhase('Setting Birthday...');
                                 setNativeInput(dateInp, isoDate);
                             }
                             if (!passInput && !phoneInput && canRunStep('step_dob')) {
@@ -2239,6 +2519,7 @@ class MultiAccountManager(
                         } else if (ageInp) {
                             var targetAge = '' + (new Date().getFullYear() - birthYear);
                             if (ageInp.value !== targetAge) {
+                                reportPhase('Setting Birthday...');
                                 setNativeInput(ageInp, targetAge);
                             }
                             if (!passInput && !phoneInput && canRunStep('step_dob')) {
@@ -2247,34 +2528,54 @@ class MultiAccountManager(
                             }
                         }
 
-                        // 3. Gender Step
+                        // 3. Gender Step (works even when <input name="sex"> is hidden inside a visible <label> on single-page reg!)
+                        var genderSatisfied = true;
                         if (gender) {
                             var targetSexVal = gender.toLowerCase() === 'male' ? '2' : '1';
                             var classicRadio = document.querySelector('input[name="sex"][value="' + targetSexVal + '"]');
-                            if (classicRadio && isVisibleEl(classicRadio)) {
+                            var radioLabel = null;
+                            if (classicRadio) {
+                                radioLabel = classicRadio.closest('label') ||
+                                    (classicRadio.id ? document.querySelector('label[for="' + classicRadio.id + '"]') : null) ||
+                                    classicRadio.parentElement;
+                            }
+                            var anySexRadioPresent = !!document.querySelector('input[name="sex"]');
+                            if (classicRadio && (isVisibleEl(classicRadio) || isVisibleEl(radioLabel))) {
                                 if (!classicRadio.checked) {
+                                    reportPhase('Selecting Gender...');
                                     classicRadio.checked = true;
+                                    if (radioLabel && isVisibleEl(radioLabel)) {
+                                        clickElementSafely(radioLabel);
+                                    }
                                     clickElementSafely(classicRadio);
+                                    classicRadio.dispatchEvent(new Event('input', { bubbles: true }));
                                     classicRadio.dispatchEvent(new Event('change', { bubbles: true }));
                                 }
+                                genderSatisfied = !!classicRadio.checked;
                                 if (!passInput && !phoneInput && !firstInput && canRunStep('step_gender')) {
                                     clickButtonByLabels(['next', 'continue'], true);
                                     return;
                                 }
-                            } else if ((bodyText.indexOf("what's your gender") !== -1 || bodyText.indexOf('select your gender') !== -1 || bodyText.indexOf('gender') !== -1) && !passInput && !phoneInput && !firstInput && !daySel && !dateInp && !ageInp) {
+                            } else if (!anySexRadioPresent && (bodyText.indexOf("what's your gender") !== -1 || bodyText.indexOf('select your gender') !== -1 || bodyText.indexOf('gender') !== -1)) {
                                 var gNeedle = gender.toLowerCase();
                                 var gEls = document.querySelectorAll('label, [role="radio"], [role="button"], div[tabindex], span');
+                                var clickedGenderEl = false;
                                 for (var g = 0; g < gEls.length; g++) {
                                     var gTxt = (gEls[g].innerText || '').trim().toLowerCase();
                                     if (gTxt === gNeedle && isVisibleEl(gEls[g])) {
-                                        clickElementSafely(gEls[g]);
+                                        if (gEls[g].getAttribute('aria-checked') !== 'true' && gEls[g].dataset.eliteGenderPicked !== gNeedle) {
+                                            reportPhase('Selecting Gender...');
+                                            clickElementSafely(gEls[g]);
+                                            gEls[g].dataset.eliteGenderPicked = gNeedle;
+                                            clickedGenderEl = true;
+                                        }
                                         break;
                                     }
                                 }
-                                if (canRunStep('step_gender')) {
+                                if (!passInput && !phoneInput && !firstInput && !daySel && !dateInp && !ageInp && canRunStep('step_gender')) {
                                     setTimeout(function() {
                                         clickButtonByLabels(['next', 'continue'], true);
-                                    }, window.__elite2x ? 80 : 150);
+                                    }, window.__elite2x ? 80 : (clickedGenderEl ? 180 : 120));
                                     return;
                                 }
                             }
@@ -2282,18 +2583,26 @@ class MultiAccountManager(
 
                         // 4. Phone Number Step
                         if (phone) {
-                            if (!phoneInput) {
-                                if (bodyText.indexOf('email') !== -1 || findVisibleInput(['input[type="email"]', 'input[aria-label*="Email" i]'])) {
+                            var emailOnlyMode = phoneInput &&
+                                (phoneInput.type || '').toLowerCase() === 'email' &&
+                                ((phoneInput.placeholder || '') + ' ' + (phoneInput.getAttribute('aria-label') || '')).toLowerCase().indexOf('mobile') === -1 &&
+                                ((phoneInput.placeholder || '') + ' ' + (phoneInput.getAttribute('aria-label') || '')).toLowerCase().indexOf('phone') === -1;
+
+                            if (!phoneInput || emailOnlyMode) {
+                                if (bodyText.indexOf('email') !== -1 || emailOnlyMode || findVisibleInput(['input[type="email"]', 'input[aria-label*="Email" i]'])) {
                                     if (canRunStep('switch_mobile')) {
-                                        clickButtonByLabels([
+                                        var switched = clickButtonByLabels([
                                             'sign up with mobile number',
                                             'use mobile number',
+                                            'use phone number instead',
                                             'mobile number instead',
                                             'sign up with mobile'
                                         ], false);
+                                        if (switched) return;
                                     }
                                 }
-                            } else {
+                            }
+                            if (phoneInput) {
                                 var dialStr = (window.__eliteTargetDial || '').replace(/\D/g, '');
                                 var noPlusStr = (window.__eliteTargetNoPlus || phone).replace(/\D/g, '');
                                 var valueToType = phone;
@@ -2317,52 +2626,78 @@ class MultiAccountManager(
                                     }
                                 }
                                 if (forceFill || !phoneInput.value || phoneInput.dataset.eliteFilled !== valueToType) {
+                                    reportPhase('Entering Phone...');
                                     setNativeInput(phoneInput, valueToType);
                                     phoneInput.dataset.eliteFilled = valueToType;
                                 }
+                                if (phoneConfirmInput && (forceFill || !phoneConfirmInput.value || phoneConfirmInput.dataset.eliteFilled !== valueToType)) {
+                                    setNativeInput(phoneConfirmInput, valueToType);
+                                    phoneConfirmInput.dataset.eliteFilled = valueToType;
+                                }
                                 var phoneDigitsLen = (phoneInput.value || '').replace(/\D/g, '').length;
                                 if (!passInput && !firstInput && phoneDigitsLen >= 7 && canRunStep('step_phone')) {
+                                    reportPhase('Entering Phone...');
                                     clickButtonByLabels(['next', 'continue'], true);
                                     return;
                                 }
                             }
                         }
 
-                        // 5. Custom Password Step
+                        // 5. Custom Password Step & Final Registration Submit on limited.facebook.com/reg/
                         var allVisibleFilled = (!firstInput || !!firstInput.value) &&
                             (!lastInput || !!lastInput.value) &&
-                            (!phoneInput || ((phoneInput.value || '').replace(/\D/g, '').length >= 7));
+                            (!fullNameInput || !!fullNameInput.value) &&
+                            (!daySel || !!daySel.value) &&
+                            (!monthSel || !!monthSel.value) &&
+                            (!yearSel || !!yearSel.value) &&
+                            genderSatisfied &&
+                            (!phoneInput || ((phoneInput.value || '').replace(/\D/g, '').length >= 7)) &&
+                            (!phoneConfirmInput || ((phoneConfirmInput.value || '').replace(/\D/g, '').length >= 7));
+
                         if (password && passInput) {
                             if (forceFill || !passInput.value || passInput.dataset.elitePassFilled !== password) {
+                                reportPhase('Setting Password...');
                                 setNativeInput(passInput, password);
                                 passInput.dataset.elitePassFilled = password;
                             }
                             if (allVisibleFilled && passInput.value.length >= 6 && canRunStep('step_password')) {
-                                var websubmitBtn = document.querySelector('button[name="websubmit"], input[name="websubmit"]');
-                                if (websubmitBtn && isVisibleEl(websubmitBtn)) {
+                                reportPhase('Submitting limited.facebook.com...');
+                                var websubmitBtn = findVisibleInput([
+                                    'button[name="websubmit"]',
+                                    'input[name="websubmit"]',
+                                    'form[action*="reg"] button[type="submit"]',
+                                    'form[action*="reg"] input[type="submit"]',
+                                    'form button[type="submit"]',
+                                    'form input[type="submit"]'
+                                ]);
+                                if (websubmitBtn) {
                                     clickElementSafely(websubmitBtn);
                                 } else {
-                                    clickButtonByLabels(['next', 'sign up', 'create account', 'continue'], true);
+                                    clickButtonByLabels(['sign up', 'create account', 'next', 'continue', 'submit'], true);
                                 }
                                 return;
                             }
                         }
 
-                        // 6. Landing / "Get started" or Terms "I agree"
+                        // 6. Landing / "Get started" or Terms "I agree" / "Save your login info"
                         if (!firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !otpInput) {
                             if (agreeVisible && canRunStep('step_agree')) {
+                                reportPhase('Submitting Signup...');
                                 clickButtonByLabels(['i agree', 'agree'], true);
                                 return;
                             }
                             if ((bodyText.indexOf('agree to facebook') !== -1 || bodyText.indexOf('agree to meta') !== -1 || bodyText.indexOf('terms and privacy') !== -1 || bodyText.indexOf('privacy policy') !== -1 || bodyText.indexOf('finish signing up') !== -1) && canRunStep('step_agree')) {
-                                clickButtonByLabels(['i agree', 'agree', 'sign up', 'create account'], true);
+                                reportPhase('Submitting Signup...');
+                                clickButtonByLabels(['i agree', 'agree', 'sign up', 'create account', 'yes, continue', 'continue'], false);
                                 return;
                             }
-                            if (bodyText.indexOf('get started') !== -1 && canRunStep('step_get_started')) {
-                                clickButtonByLabels(['get started', 'create new account'], false);
+                            if ((bodyText.indexOf('get started') !== -1 || bodyText.indexOf('join facebook') !== -1 || bodyText.indexOf('create new account') !== -1) && canRunStep('step_get_started')) {
+                                reportPhase('Opening limited.facebook.com/reg/...');
+                                clickButtonByLabels(['get started', 'create new account', 'create account', 'next'], false);
                                 return;
                             }
                             if (bodyText.indexOf('save your login info') !== -1 && canRunStep('step_save_info')) {
+                                reportPhase('Confirming Account...');
                                 clickButtonByLabels(['save', 'ok', 'not now'], true);
                                 return;
                             }

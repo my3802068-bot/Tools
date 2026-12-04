@@ -16,6 +16,8 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.data.VirtualNameGenerator
 import com.example.service.OtpWatchService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -199,8 +201,19 @@ class EliteViewModel(
 
     private var activeSlotOtpCallback: ((slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit)? = null
 
+    private val vmExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable is CancellationException) return@CoroutineExceptionHandler
+        appendConsoleLog(
+            slotIndex = 0,
+            flagEmoji = "⚠️",
+            title = "Recovered Background Error",
+            detail = throwable.message ?: "Network or API error recovered safely",
+            level = ConsoleLogLevel.ERROR
+        )
+    }
+
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             runCatching {
                 OtpWatchService.liveOtpEvents.collect { evt ->
                     handleIncomingOtpEvent(evt.noPlusNumber, evt.otp, evt.message, evt.status)
@@ -436,13 +449,14 @@ class EliteViewModel(
     }
 
     fun refreshNumberOtpHistory() {
-        viewModelScope.launch {
-            _historyState.update {
-                it.copy(isLoading = true, entries = mergeHistoryEntries(localStore.numberHistory.value, it.entries), error = null)
-            }
-            val arzenDeferred = async {
-                if (arzenApi.isApiKeyConfigured()) arzenApi.fetchNumberHistory(50) else Result.success(emptyList())
-            }
+        viewModelScope.launch(vmExceptionHandler) {
+            try {
+                _historyState.update {
+                    it.copy(isLoading = true, entries = mergeHistoryEntries(localStore.numberHistory.value, it.entries), error = null)
+                }
+                val arzenDeferred = async {
+                    if (arzenApi.isApiKeyConfigured()) arzenApi.fetchNumberHistory(50) else Result.success(emptyList())
+                }
             val smsLyticDeferred = async { smsLyticApi.fetchSuccessOtpHistory() }
             val cloud2009Deferred = async { cloud2009Api.fetchSuccessOtpHistory() }
 
@@ -505,8 +519,13 @@ class EliteViewModel(
                 )
             }
 
-            val merged = mergeHistoryEntries(localStore.numberHistory.value, remoteEntries)
-            _historyState.update { it.copy(isLoading = false, entries = merged) }
+                val merged = mergeHistoryEntries(localStore.numberHistory.value, remoteEntries)
+                _historyState.update { it.copy(isLoading = false, entries = merged) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _historyState.update { it.copy(isLoading = false, error = t.message ?: "Failed to refresh history") }
+            }
         }
     }
 
@@ -552,7 +571,7 @@ class EliteViewModel(
     }
 
     fun loadFacebookRanges() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             if (!arzenApi.isApiKeyConfigured()) {
                 _rangesState.update {
                     it.copy(
@@ -578,7 +597,7 @@ class EliteViewModel(
     }
 
     fun loadSmsLyticRanges() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             _smsLyticRangesState.update { it.copy(isLoading = true, error = null) }
             val result = smsLyticApi.fetchActiveRanges()
             result.onSuccess { smsList ->
@@ -607,7 +626,7 @@ class EliteViewModel(
     }
 
     fun loadCloud2009Ranges() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             _cloud2009RangesState.update { it.copy(isLoading = true, error = null) }
             cloud2009Api.fetchActiveRanges().onSuccess { list ->
                 val mapped = list.map { sl ->
@@ -632,7 +651,7 @@ class EliteViewModel(
 
     fun startConsolePolling() {
         if (consolePollingJob?.isActive == true) return
-        consolePollingJob = viewModelScope.launch {
+        consolePollingJob = viewModelScope.launch(vmExceptionHandler) {
             _consoleState.update { it.copy(isLivePolling = true, error = null) }
             while (isActive) {
                 if (!arzenApi.isApiKeyConfigured()) {
@@ -674,7 +693,7 @@ class EliteViewModel(
     }
 
     fun refreshConsoleOnce() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             _consoleState.update { it.copy(isLoading = true, error = null) }
             arzenApi.fetchFacebookConsole(afterId = 0L).onSuccess { snapshot ->
                 _consoleState.update {
@@ -696,7 +715,7 @@ class EliteViewModel(
 
     fun startSmsLyticConsolePolling() {
         if (smsLyticConsolePollingJob?.isActive == true) return
-        smsLyticConsolePollingJob = viewModelScope.launch {
+        smsLyticConsolePollingJob = viewModelScope.launch(vmExceptionHandler) {
             _smsLyticConsoleState.update { it.copy(isLivePolling = true, error = null) }
             while (isActive) {
                 _smsLyticConsoleState.update { it.copy(isLoading = it.hits.isEmpty()) }
@@ -727,7 +746,7 @@ class EliteViewModel(
     }
 
     fun refreshSmsLyticConsoleOnce() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             _smsLyticConsoleState.update { it.copy(isLoading = true, error = null) }
             smsLyticApi.fetchLiveConsole().onSuccess { snapshot ->
                 _smsLyticConsoleState.update {
@@ -749,7 +768,7 @@ class EliteViewModel(
 
     fun startCloud2009ConsolePolling() {
         if (cloud2009ConsolePollingJob?.isActive == true) return
-        cloud2009ConsolePollingJob = viewModelScope.launch {
+        cloud2009ConsolePollingJob = viewModelScope.launch(vmExceptionHandler) {
             _cloud2009ConsoleState.update { it.copy(isLivePolling = true, error = null) }
             while (isActive) {
                 _cloud2009ConsoleState.update { it.copy(isLoading = it.hits.isEmpty()) }
@@ -780,7 +799,7 @@ class EliteViewModel(
     }
 
     fun refreshCloud2009ConsoleOnce() {
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             _cloud2009ConsoleState.update { it.copy(isLoading = true, error = null) }
             cloud2009Api.fetchLiveConsole().onSuccess { snapshot ->
                 _cloud2009ConsoleState.update {
@@ -1000,6 +1019,30 @@ class EliteViewModel(
                     isAutoLoopActive = true,
                     statusText = "Checking if ${current.currentNumber.fullNumber} already has FB..."
                 )
+            }
+        }
+    }
+
+    fun updateSlotPhase(slotIndex: Int, phase: String) {
+        val cleanPhase = phase.trim()
+        if (cleanPhase.isBlank()) return
+        val matched = _accountSlots.value.firstOrNull { it.slotIndex == slotIndex }
+        matched?.number?.noPlusNumber?.let { noPlus ->
+            if (matched.otpCode.isBlank()) {
+                localStore.updateCreatedAccountStatus(noPlus, cleanPhase)
+            }
+        }
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex && !s.isAllocating && !s.isSwapping && s.otpCode.isBlank() && s.error == null) {
+                    s.copy(statusText = "Background • $cleanPhase")
+                } else s
+            }
+        }
+        if (slotIndex == 0) {
+            _autoCreateState.update { current ->
+                if (!current.isActive || current.otpCode.isNotBlank() || !current.error.isNullOrBlank()) current
+                else current.copy(statusText = "Background • $cleanPhase")
             }
         }
     }
@@ -1236,11 +1279,12 @@ class EliteViewModel(
             level = ConsoleLogLevel.INFO
         )
 
-        otpPollingJob = viewModelScope.launch {
-            val usedBatchNumbers = mutableSetOf<String>()
-            val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
+        otpPollingJob = viewModelScope.launch(vmExceptionHandler) {
+            try {
+                val usedBatchNumbers = mutableSetOf<String>()
+                val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
 
-            for (slotIdx in 0 until batchCount) {
+                for (slotIdx in 0 until batchCount) {
                 if (!isActive) break
                 val slotIdentity = identities[slotIdx]
                 val allocResult = allocateDistinctNumberForSlot(
@@ -1383,8 +1427,28 @@ class EliteViewModel(
                     onSlotOtpReceived = onSlotOtpReceived
                 )
 
-                if (slotIdx < batchCount - 1) {
-                    delay(280L)
+                    if (slotIdx < batchCount - 1) {
+                        delay(280L)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Account creation batch error"
+                appendConsoleLog(
+                    slotIndex = 0,
+                    flagEmoji = "⚠️",
+                    title = "Creation Error Recovered",
+                    detail = msg,
+                    level = ConsoleLogLevel.ERROR
+                )
+                _accountSlots.update { list ->
+                    list.map { s ->
+                        if (s.isAllocating) s.copy(isAllocating = false, statusText = "Failed", error = msg) else s
+                    }
+                }
+                _autoCreateState.update {
+                    it.copy(isAllocating = false, isAutoLoopActive = false, statusText = "Error", error = msg)
                 }
             }
         }
@@ -1532,7 +1596,7 @@ class EliteViewModel(
         }
         if (!serviceStarted) {
             slotOtpJobs[slotIndex]?.cancel()
-            slotOtpJobs[slotIndex] = viewModelScope.launch {
+            slotOtpJobs[slotIndex] = viewModelScope.launch(vmExceptionHandler) {
                 pollSlotOtpFallback(slotIndex, allocated, sourcePanel, onSlotOtpReceived)
             }
         }
@@ -1661,10 +1725,11 @@ class EliteViewModel(
             }
         }
 
-        viewModelScope.launch {
-            if (panel == 0 && previousNumber != null && previousNumber.status == "pending") {
-                arzenApi.cancelNumber(previousNumber.id)
-            }
+        viewModelScope.launch(vmExceptionHandler) {
+            try {
+                if (panel == 0 && previousNumber != null && previousNumber.status == "pending") {
+                    arzenApi.cancelNumber(previousNumber.id)
+                }
             val excluded = _accountSlots.value
                 .filter { it.slotIndex != slotIndex }
                 .mapNotNull { it.number?.noPlusNumber?.filter { c -> c.isDigit() } }
@@ -1758,15 +1823,39 @@ class EliteViewModel(
                 }
             }
             onSlotSessionReady(slotIndex, allocated, identity, password, keepAutomation, shouldCheckFresh)
-            startSlotOtpWatcher(
-                slotIndex = slotIndex,
-                allocated = allocated,
-                sourcePanel = panel,
-                keepExisting = _accountSlots.value.size > 1,
-                onSlotOtpReceived = onSlotOtpReceived
-            )
+                startSlotOtpWatcher(
+                    slotIndex = slotIdxOrDefault(slotIndex),
+                    allocated = allocated,
+                    sourcePanel = panel,
+                    keepExisting = _accountSlots.value.size > 1,
+                    onSlotOtpReceived = onSlotOtpReceived
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val errMsg = t.message ?: "Swap failed"
+                appendConsoleLog(
+                    slotIndex = slotIndex,
+                    flagEmoji = "⚠️",
+                    title = "Swap Error",
+                    detail = errMsg,
+                    level = ConsoleLogLevel.ERROR
+                )
+                _accountSlots.update { list ->
+                    list.map { s ->
+                        if (s.slotIndex == slotIndex) s.copy(isSwapping = false, statusText = "Swap failed", error = errMsg) else s
+                    }
+                }
+                if (slotIndex == 0) {
+                    _autoCreateState.update {
+                        it.copy(isSwapping = false, isAutoLoopActive = false, statusText = "Swap failed", error = errMsg)
+                    }
+                }
+            }
         }
     }
+
+    private fun slotIdxOrDefault(idx: Int): Int = idx.coerceIn(0, 4)
 
     private suspend fun pollSlotOtpFallback(
         slotIndex: Int,
@@ -1842,7 +1931,7 @@ class EliteViewModel(
         )
         _accountSlots.value = emptyList()
         _autoCreateState.value = AutoCreateSessionState(isActive = false, isAutoLoopActive = false)
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             slotsSnapshot.forEach { s ->
                 val num = s.number
                 if (s.sourcePanel == 0 && num != null && num.status == "pending") {

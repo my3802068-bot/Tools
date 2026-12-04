@@ -36,6 +36,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,10 +75,12 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -352,6 +355,10 @@ fun EliteWorkspace(
         }
     }
 
+    LaunchedEffect(showFbBrowser) {
+        manager.setBrowserVisibility(showFbBrowser)
+    }
+
     val onSlotSessionReadyCallback: (Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
         remember(manager) {
             { slotIdx, number, identity, password, runAutomation, checkFreshFirst ->
@@ -423,18 +430,28 @@ fun EliteWorkspace(
         eliteViewModel.setSlotOtpCallback(onSlotOtpReceivedCallback)
     }
 
-    // Auto-copy OTP received while app was backgrounded/exited as soon as app resumes
+    // Auto-copy OTP received while app was backgrounded/exited and keep background WebViews alive during creation
+    val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
     DisposableEffect(lifecycleOwner, manager, eliteViewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val pending = eliteViewModel.consumePendingAutoCopyOtp()
-                if (pending != null) {
-                    val (pendingOtp, pendingNum) = pending
-                    manager.copyPlainText("Facebook OTP", pendingOtp)
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("OTP $pendingOtp auto-copied for $pendingNum")
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    manager.resumeAllBackgroundWebViews()
+                    val pending = eliteViewModel.consumePendingAutoCopyOtp()
+                    if (pending != null) {
+                        val (pendingOtp, pendingNum) = pending
+                        manager.copyPlainText("Facebook OTP", pendingOtp)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("OTP $pendingOtp auto-copied for $pendingNum")
+                        }
                     }
                 }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    if (isCreationActiveNow) {
+                        manager.resumeAllBackgroundWebViews()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -465,7 +482,7 @@ fun EliteWorkspace(
         }
     }
 
-    // Auto-swap number when Facebook reports existing account; handle fresh verify, OTP screen, and 2FA detection
+    // Auto-swap number when Facebook reports existing account; handle fresh verify, OTP screen, and live phase updates
     DisposableEffect(manager, eliteViewModel) {
         manager.onFacebookNumberAlreadyUsed = { paneIdx, reason ->
             eliteViewModel.swapToFreshNumber(
@@ -480,7 +497,7 @@ fun EliteWorkspace(
             eliteViewModel.onNumberFreshVerified(paneIdx)
             manager.proceedToSignupAfterFreshCheck(paneIdx)
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("Slot #${paneIdx + 1} fresh! Auto-creating via limited.facebook.com...")
+                snackbarHostState.showSnackbar("Slot #${paneIdx + 1} fresh! Auto-creating in background...")
             }
         }
         manager.onOtpScreenReached = { paneIdx ->
@@ -495,11 +512,15 @@ fun EliteWorkspace(
                 snackbarHostState.showSnackbar(msg)
             }
         }
+        manager.onAutoCreatePhaseChanged = { paneIdx, phase ->
+            eliteViewModel.updateSlotPhase(paneIdx, phase)
+        }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
             manager.onNumberFreshVerified = null
             manager.onOtpScreenReached = null
             manager.onRateLimitRecovered = null
+            manager.onAutoCreatePhaseChanged = null
         }
     }
 
@@ -600,10 +621,8 @@ fun EliteWorkspace(
                         },
                         onSelectFacebookMode = { mode ->
                             manager.setFacebookMode(mode)
-                            manager.ensureActivePaneLoaded(manager.lastActivePane)
-                            showFbBrowser = true
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar("Switched to $mode")
+                                snackbarHostState.showSnackbar("Facebook mode set to $mode")
                             }
                         },
                         onOpenAutoSetup = {
@@ -760,11 +779,12 @@ fun EliteWorkspace(
                             .fillMaxWidth()
                             .background(MidnightBg)
                     ) {
-                        // Layer 0 (or 5 when opened via FB View): Live Multi-Account WebViews
+                        // Layer 0 (Invisible by default during background account creation; opened via FB View only)
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MidnightBg)
+                                .alpha(if (showFbBrowser) 1f else 0f)
                                 .zIndex(if (showFbBrowser) 5f else 0f)
                         ) {
                             if (showFbBrowser) {
@@ -865,43 +885,28 @@ fun EliteWorkspace(
                                 }
                             }
 
-                            Box(
+                            val splitTwo = showFbBrowser && count == 2
+                            val activeIdx = manager.lastActivePane.coerceIn(0, count - 1)
+                            BoxWithConstraints(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
-                                    .then(if (count == 2) Modifier.padding(4.dp) else Modifier)
+                                    .then(if (splitTwo) Modifier.padding(4.dp) else Modifier)
                             ) {
-                                when (count) {
-                                    1 -> {
-                                        Box(modifier = Modifier.fillMaxSize()) {
-                                            paneContents[0](1, false)
-                                        }
+                                val splitPaneHeight = ((maxHeight - 4.dp) / 2f).coerceAtLeast(120.dp)
+                                (0 until count).forEach { idx ->
+                                    val paneBoxModifier = if (splitTwo) {
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(splitPaneHeight)
+                                            .align(if (idx == 0) Alignment.TopCenter else Alignment.BottomCenter)
+                                    } else {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .zIndex(if (idx == activeIdx) 1f else 0f)
                                     }
-                                    2 -> {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                                paneContents[0](2, false)
-                                            }
-                                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                                paneContents[1](2, false)
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        // Keep all 3..5 WebViews mounted & running simultaneously while bringing selected slot to front
-                                        val activeIdx = manager.lastActivePane.coerceIn(0, count - 1)
-                                        (0 until count).forEach { idx ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .zIndex(if (idx == activeIdx) 1f else 0f)
-                                            ) {
-                                                paneContents[idx](1, false)
-                                            }
-                                        }
+                                    Box(modifier = paneBoxModifier) {
+                                        paneContents[idx](if (splitTwo) 2 else 1, false)
                                     }
                                 }
                             }
