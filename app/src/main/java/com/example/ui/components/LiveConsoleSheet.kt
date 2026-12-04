@@ -22,12 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,7 +40,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,19 +47,29 @@ import androidx.compose.ui.unit.sp
 import com.example.data.CountryFlagHelper
 import com.example.data.LiveConsoleHit
 import com.example.ui.ConsoleUiState
-import com.example.ui.theme.FbBackgroundDark
-import com.example.ui.theme.FbBlue
-import com.example.ui.theme.FbSurfaceDark
-import com.example.ui.theme.NeonAmber
-import com.example.ui.theme.NeonCoral
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonCyanDeep
-import com.example.ui.theme.NeonEmerald
-import com.example.ui.theme.NeonEmeraldBright
-import com.example.ui.theme.NeonOrange
-import com.example.ui.theme.NeonRose
-import com.example.ui.theme.NeonViolet
-import com.example.ui.theme.NeonVioletDeep
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.HairlineSoft
+import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.RoseSoft
+import com.example.ui.theme.RoyalIndigo
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.SoftGray
+import com.example.ui.theme.SoftViolet
+import com.example.ui.theme.SoftVioletBright
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -122,8 +128,8 @@ fun LiveConsoleSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = FbBackgroundDark,
-        contentColor = Color.White
+        containerColor = MidnightBg,
+        contentColor = PureWhite
     ) {
         Column(
             modifier = Modifier
@@ -140,10 +146,10 @@ fun LiveConsoleSheet(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(
                                 Brush.linearGradient(
-                                    colors = listOf(NeonEmerald, NeonCyanDeep)
+                                    colors = listOf(EmeraldSuccess, ElectricBlue)
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -151,8 +157,8 @@ fun LiveConsoleSheet(
                         Icon(
                             imageVector = Icons.Default.Podcasts,
                             contentDescription = "Live Console",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            tint = PureWhite,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
@@ -160,37 +166,39 @@ fun LiveConsoleSheet(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "FB Live Console",
-                                color = Color.White,
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
                                 fontSize = 16.5.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = if (currentState.isLivePolling) {
-                                    NeonEmerald.copy(alpha = 0.25f)
+                                    EmeraldSuccess.copy(alpha = 0.2f)
                                 } else {
-                                    NeonAmber.copy(alpha = 0.2f)
+                                    AmberGold.copy(alpha = 0.16f)
                                 },
                                 border = BorderStroke(
                                     0.8.dp,
-                                    if (currentState.isLivePolling) NeonEmeraldBright else NeonAmber
+                                    if (currentState.isLivePolling) EmeraldBright else AmberGold
                                 )
                             ) {
                                 Text(
                                     text = if (currentState.isLivePolling) "● LIVE" else "PAUSED",
-                                    color = if (currentState.isLivePolling) NeonEmeraldBright else NeonAmber,
+                                    color = if (currentState.isLivePolling) EmeraldBright else AmberSoft,
+                                    fontFamily = MonoFontFamily,
                                     fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Text(
                             text = "Facebook-only live panel feed (${currentState.totalHits} hits)",
-                            color = NeonCyan,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium
+                            color = SoftGray,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 11.5.sp
                         )
                     }
                 }
@@ -204,8 +212,8 @@ fun LiveConsoleSheet(
                         }
                     },
                     shape = CircleShape,
-                    color = NeonCyanDeep.copy(alpha = 0.2f),
-                    border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f)),
+                    color = SlateElevated,
+                    border = BorderStroke(1.dp, HairlineBorder),
                     modifier = Modifier
                         .size(44.dp)
                         .testTag("console_refresh_button")
@@ -214,24 +222,24 @@ fun LiveConsoleSheet(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh Console",
-                            tint = NeonCyan,
-                            modifier = Modifier.size(21.dp)
+                            tint = ElectricBlueSoft,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Source Selector Tabs (Source 1 = Cyan, Source 2 = Violet, Source 3 = Coral)
+            // Source Selector Tabs
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val tabs = listOf(
-                    Triple(0, "Source 1", NeonCyanDeep to NeonCyan),
-                    Triple(1, "Source 2", NeonVioletDeep to NeonViolet),
-                    Triple(2, "Source 3", NeonCoral to NeonOrange)
+                    Triple(0, "Source 1", ElectricBlue to ElectricBlueSoft),
+                    Triple(1, "Source 2", RoyalIndigo to SoftVioletBright),
+                    Triple(2, "Source 3", AmberGold to AmberSoft)
                 )
                 tabs.forEach { (idx, label, palette) ->
                     val (deepColor, brightColor) = palette
@@ -239,10 +247,10 @@ fun LiveConsoleSheet(
                     Surface(
                         onClick = { onSelectPanel(idx) },
                         shape = RoundedCornerShape(11.dp),
-                        color = if (selected) deepColor else FbSurfaceDark,
+                        color = if (selected) deepColor.copy(alpha = 0.25f) else SlateCard,
                         border = BorderStroke(
-                            1.2.dp,
-                            if (selected) brightColor else brightColor.copy(alpha = 0.35f)
+                            1.dp,
+                            if (selected) brightColor else HairlineBorder
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -257,35 +265,37 @@ fun LiveConsoleSheet(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) Color.White else brightColor)
+                                    .background(if (selected) PureWhite else brightColor)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = label,
-                                color = if (selected) Color.White else brightColor,
+                                color = if (selected) PureWhite else SoftGray,
+                                fontFamily = BodyFontFamily,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
             }
 
-            // Live Traffic Sparkline Bar Chart (if perMin available)
+            // Live Traffic Sparkline Bar Chart
             if (currentState.perMin.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF0B1324),
-                    border = BorderStroke(1.dp, NeonEmerald.copy(alpha = 0.38f)),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, HairlineBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                         Text(
                             text = "SMS TRAFFIC (LAST 30 MIN)",
-                            color = NeonEmeraldBright,
+                            color = EmeraldBright,
+                            fontFamily = MonoFontFamily,
                             fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         val bars = currentState.perMin.takeLast(30)
@@ -305,9 +315,9 @@ fun LiveConsoleSheet(
                                 val y = size.height - barH
                                 drawRoundRect(
                                     color = if (value > 0) {
-                                        if (ratio >= 0.65f) NeonAmber else NeonEmeraldBright
+                                        if (ratio >= 0.65f) ElectricBlueSoft else EmeraldBright
                                     } else {
-                                        Color(0xFF1E293B)
+                                        SlateElevated
                                     },
                                     topLeft = Offset(x, y),
                                     size = Size(barWidth, barH),
@@ -328,18 +338,19 @@ fun LiveConsoleSheet(
                         .height(220.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = NeonEmeraldBright)
+                    CircularProgressIndicator(color = ElectricBlueBright)
                 }
             } else if (!currentState.error.isNullOrBlank() && currentState.hits.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF35141C),
-                    border = BorderStroke(1.dp, NeonRose.copy(alpha = 0.6f)),
+                    color = Color(0xFF241118),
+                    border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = currentState.error ?: "Error",
-                        color = Color(0xFFFCA5A5),
+                        color = RoseSoft,
+                        fontFamily = BodyFontFamily,
                         fontSize = 12.5.sp,
                         modifier = Modifier.padding(14.dp)
                     )
@@ -347,13 +358,14 @@ fun LiveConsoleSheet(
             } else if (currentState.hits.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = FbSurfaceDark,
-                    border = BorderStroke(1.dp, Color(0xFF23324D)),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, HairlineBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "No Facebook SMS hits on Source ${activePanel + 1} right now — auto-refreshing live from panel...",
-                        color = Color(0xFF94A3B8),
+                        color = SoftGray,
+                        fontFamily = BodyFontFamily,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -373,10 +385,10 @@ fun LiveConsoleSheet(
 
                         Surface(
                             shape = RoundedCornerShape(15.dp),
-                            color = if (hit.hitCount >= 2) Color(0xFF1A1E33) else FbSurfaceDark,
+                            color = ObsidianSurface,
                             border = BorderStroke(
-                                1.1.dp,
-                                if (hit.hitCount >= 2) NeonCoral.copy(alpha = 0.65f) else Color(0xFF283B5E)
+                                1.dp,
+                                if (hit.hitCount >= 2) SoftViolet.copy(alpha = 0.6f) else HairlineBorder
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -397,15 +409,8 @@ fun LiveConsoleSheet(
                                         Box(
                                             modifier = Modifier
                                                 .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    Brush.linearGradient(
-                                                        colors = listOf(
-                                                            NeonCyanDeep.copy(alpha = 0.25f),
-                                                            NeonVioletDeep.copy(alpha = 0.25f)
-                                                        )
-                                                    )
-                                                ),
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(SlateCard),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(text = resolvedFlag, fontSize = 19.sp)
@@ -415,9 +420,10 @@ fun LiveConsoleSheet(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = resolvedCountry,
-                                                    color = Color.White,
+                                                    color = PureWhite,
+                                                    fontFamily = DisplayFontFamily,
                                                     fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f, fill = false)
@@ -426,15 +432,15 @@ fun LiveConsoleSheet(
                                                     Spacer(modifier = Modifier.width(5.dp))
                                                     Surface(
                                                         shape = RoundedCornerShape(5.dp),
-                                                        color = NeonCyan.copy(alpha = 0.2f),
-                                                        border = BorderStroke(0.8.dp, NeonCyan.copy(alpha = 0.5f))
+                                                        color = ElectricBlue.copy(alpha = 0.16f),
+                                                        border = BorderStroke(0.8.dp, ElectricBlue.copy(alpha = 0.45f))
                                                     ) {
                                                         Text(
                                                             text = resolvedDial,
-                                                            color = NeonCyan,
+                                                            color = ElectricBlueSoft,
+                                                            fontFamily = MonoFontFamily,
                                                             fontSize = 9.5.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            fontFamily = FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
                                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                         )
                                                     }
@@ -443,13 +449,14 @@ fun LiveConsoleSheet(
                                                     Spacer(modifier = Modifier.width(5.dp))
                                                     Surface(
                                                         shape = RoundedCornerShape(5.dp),
-                                                        color = NeonCoral.copy(alpha = 0.25f)
+                                                        color = AmberGold.copy(alpha = 0.18f)
                                                     ) {
                                                         Text(
                                                             text = "🔥 ${hit.hitCount}",
-                                                            color = NeonAmber,
+                                                            color = AmberSoft,
+                                                            fontFamily = MonoFontFamily,
                                                             fontSize = 9.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
+                                                            fontWeight = FontWeight.Bold,
                                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                         )
                                                     }
@@ -459,15 +466,16 @@ fun LiveConsoleSheet(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = hit.range,
-                                                    color = NeonViolet,
+                                                    color = SoftVioletBright,
+                                                    fontFamily = MonoFontFamily,
                                                     fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFamily = FontFamily.Monospace
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
                                                     text = "• Facebook • ${formatUnixTime(hit.ts)}",
-                                                    color = NeonEmeraldBright,
+                                                    color = EmeraldBright,
+                                                    fontFamily = BodyFontFamily,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
@@ -487,7 +495,7 @@ fun LiveConsoleSheet(
                                             modifier = Modifier
                                                 .background(
                                                     Brush.horizontalGradient(
-                                                        colors = listOf(FbBlue, NeonCyanDeep)
+                                                        colors = listOf(ElectricBlue, RoyalIndigo)
                                                     )
                                                 )
                                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -496,28 +504,34 @@ fun LiveConsoleSheet(
                                             Icon(
                                                 imageVector = Icons.Default.Bolt,
                                                 contentDescription = null,
-                                                tint = NeonAmber,
+                                                tint = AmberSoft,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Spacer(modifier = Modifier.width(3.dp))
-                                            Text("Use", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                            Text(
+                                                "Use",
+                                                color = PureWhite,
+                                                fontFamily = DisplayFontFamily,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
                                 }
 
                                 if (hit.message.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     Surface(
                                         shape = RoundedCornerShape(9.dp),
-                                        color = Color(0xFF0A1120),
-                                        border = BorderStroke(0.8.dp, Color(0xFF1F2D45)),
+                                        color = SlateCard,
+                                        border = BorderStroke(0.8.dp, HairlineSoft),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
                                             text = hit.message,
-                                            color = Color(0xFFE2E8F0),
-                                            fontSize = 11.5.sp,
-                                            fontFamily = FontFamily.Monospace,
+                                            color = PureWhite,
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 11.sp,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }

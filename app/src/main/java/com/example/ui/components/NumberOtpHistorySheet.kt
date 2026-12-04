@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -38,14 +37,32 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.NumberHistoryEntry
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoseSoft
+import com.example.ui.theme.RoyalIndigo
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.SoftGray
+import com.example.ui.theme.SoftVioletBright
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,8 +87,8 @@ fun NumberOtpHistorySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0E1523),
-        contentColor = Color.White
+        containerColor = MidnightBg,
+        contentColor = PureWhite
     ) {
         Column(
             modifier = Modifier
@@ -90,15 +107,19 @@ fun NumberOtpHistorySheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF38BDF8).copy(alpha = 0.16f)),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(ElectricBlueBright, RoyalIndigo)
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.History,
                             contentDescription = "Number & OTP History",
-                            tint = Color(0xFF38BDF8),
+                            tint = PureWhite,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -106,21 +127,23 @@ fun NumberOtpHistorySheet(
                     Column {
                         Text(
                             text = "Number & OTP History",
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            color = PureWhite,
+                            fontFamily = DisplayFontFamily,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = Color(0xFF34D399),
+                                tint = EmeraldBright,
                                 modifier = Modifier.size(11.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Passwords are hidden for privacy",
-                                color = Color(0xFF34D399),
+                                color = EmeraldBright,
+                                fontFamily = BodyFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -138,7 +161,7 @@ fun NumberOtpHistorySheet(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Refresh History",
-                            tint = Color(0xFF38BDF8)
+                            tint = ElectricBlueSoft
                         )
                     }
                     if (history.isNotEmpty()) {
@@ -151,7 +174,7 @@ fun NumberOtpHistorySheet(
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
                                 contentDescription = "Clear Local History",
-                                tint = Color(0xFFF87171)
+                                tint = RoseSoft
                             )
                         }
                     }
@@ -167,17 +190,19 @@ fun NumberOtpHistorySheet(
                         .height(200.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = Color(0xFF38BDF8))
+                    CircularProgressIndicator(color = ElectricBlueBright)
                 }
             } else if (history.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF141C2B),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, HairlineBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "No numbers or OTP history recorded yet. Start Auto Create to track numbers & OTPs safely without passwords.",
-                        color = Color(0xFF94A3B8),
+                        color = SoftGray,
+                        fontFamily = BodyFontFamily,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                         modifier = Modifier.padding(16.dp)
@@ -194,10 +219,10 @@ fun NumberOtpHistorySheet(
                         val hasOtp = entry.otp.isNotBlank()
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF131B2B),
+                            color = ObsidianSurface,
                             border = BorderStroke(
                                 1.dp,
-                                if (hasOtp) Color(0xFF10B981).copy(alpha = 0.55f) else Color(0xFF23324D)
+                                if (hasOtp) EmeraldSuccess.copy(alpha = 0.55f) else HairlineBorder
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -233,10 +258,10 @@ fun NumberOtpHistorySheet(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = entry.number,
-                                                    color = Color.White,
+                                                    color = PureWhite,
+                                                    fontFamily = MonoFontFamily,
                                                     fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -244,14 +269,15 @@ fun NumberOtpHistorySheet(
                                                 Icon(
                                                     imageVector = Icons.Default.ContentCopy,
                                                     contentDescription = "Copy Number",
-                                                    tint = Color(0xFF38BDF8),
+                                                    tint = ElectricBlueSoft,
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = displayCountry,
-                                                    color = Color(0xFFE2E8F0),
+                                                    color = PureWhite,
+                                                    fontFamily = BodyFontFamily,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
@@ -261,14 +287,14 @@ fun NumberOtpHistorySheet(
                                                     Spacer(modifier = Modifier.width(5.dp))
                                                     Surface(
                                                         shape = RoundedCornerShape(5.dp),
-                                                        color = Color(0xFF38BDF8).copy(alpha = 0.18f)
+                                                        color = ElectricBlue.copy(alpha = 0.16f)
                                                     ) {
                                                         Text(
                                                             text = displayDial,
-                                                            color = Color(0xFF38BDF8),
+                                                            color = ElectricBlueSoft,
+                                                            fontFamily = MonoFontFamily,
                                                             fontSize = 10.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            fontFamily = FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
                                                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                         )
                                                     }
@@ -276,7 +302,8 @@ fun NumberOtpHistorySheet(
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
                                                     text = "• ${formatHistoryTime(entry.timestampSec)}",
-                                                    color = Color(0xFFA78BFA),
+                                                    color = SoftVioletBright,
+                                                    fontFamily = BodyFontFamily,
                                                     fontSize = 10.sp
                                                 )
                                             }
@@ -289,8 +316,8 @@ fun NumberOtpHistorySheet(
                                         Surface(
                                             onClick = { onCopyOtp(entry.otp) },
                                             shape = RoundedCornerShape(9.dp),
-                                            color = Color(0xFF0E3A2B),
-                                            border = BorderStroke(1.dp, Color(0xFF10B981)),
+                                            color = Color(0xFF0D2E23),
+                                            border = BorderStroke(1.dp, EmeraldSuccess),
                                             modifier = Modifier.height(34.dp)
                                         ) {
                                             Row(
@@ -300,23 +327,23 @@ fun NumberOtpHistorySheet(
                                                 Icon(
                                                     imageVector = Icons.Default.Sms,
                                                     contentDescription = "Copy OTP",
-                                                    tint = Color(0xFF34D399),
+                                                    tint = EmeraldBright,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(5.dp))
                                                 Text(
                                                     text = entry.otp,
-                                                    color = Color(0xFF34D399),
+                                                    color = EmeraldBright,
+                                                    fontFamily = MonoFontFamily,
                                                     fontSize = 13.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontFamily = FontFamily.Monospace
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             }
                                         }
                                     } else {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF1A2336),
+                                            color = SlateElevated,
                                             modifier = Modifier.height(28.dp)
                                         ) {
                                             Box(
@@ -325,7 +352,8 @@ fun NumberOtpHistorySheet(
                                             ) {
                                                 Text(
                                                     text = "Pending",
-                                                    color = Color(0xFF94A3B8),
+                                                    color = SoftGray,
+                                                    fontFamily = BodyFontFamily,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
@@ -337,14 +365,14 @@ fun NumberOtpHistorySheet(
                                 if (entry.message.isNotBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF0A101C),
+                                        color = SlateCard,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
                                             text = entry.message,
-                                            color = Color(0xFFCBD5E1),
+                                            color = SoftGray,
+                                            fontFamily = MonoFontFamily,
                                             fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }

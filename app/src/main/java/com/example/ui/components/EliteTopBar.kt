@@ -14,11 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
@@ -50,7 +53,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.FbBlue
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.HairlineSoft
+import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.RoseSoft
+import com.example.ui.theme.RoyalIndigo
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.SoftGray
+import com.example.ui.theme.SoftViolet
+import com.example.ui.theme.SoftVioletBright
 
 @Composable
 fun EliteTopBar(
@@ -60,6 +85,7 @@ fun EliteTopBar(
     facebookMode: String,
     activeRangeLabel: String?,
     onClearAllData: () -> Unit,
+    onOpenLogin: () -> Unit,
     onSelectFacebookMode: (String) -> Unit,
     onOpenAutoSetup: () -> Unit,
     onOpenRangesSheet: () -> Unit,
@@ -75,23 +101,23 @@ fun EliteTopBar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = Color(0xFF080D1A),
-        shadowElevation = 8.dp
+        color = ObsidianSurface,
+        shadowElevation = 6.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF0B1224), Color(0xFF080D1A))
+                        colors = listOf(SlateCard, ObsidianSurface)
                     )
                 )
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .padding(start = 12.dp, end = 6.dp),
+                    .height(56.dp)
+                    .padding(start = 12.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -102,11 +128,11 @@ fun EliteTopBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(35.dp)
+                            .size(36.dp)
                             .clip(RoundedCornerShape(11.dp))
                             .background(
                                 Brush.linearGradient(
-                                    colors = listOf(Color(0xFF38BDF8), FbBlue, Color(0xFF8B5CF6))
+                                    colors = listOf(ElectricBlueBright, RoyalIndigo, SoftViolet)
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -114,14 +140,15 @@ fun EliteTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "E",
-                                color = Color.White,
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
                                 fontSize = 17.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.Bold
                             )
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = null,
-                                tint = Color(0xFFFACC15),
+                                tint = AmberSoft,
                                 modifier = Modifier.size(12.dp)
                             )
                         }
@@ -133,23 +160,25 @@ fun EliteTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "E lite",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.Bold,
                                 lineHeight = 18.sp
                             )
                             if (isTwoXSpeed) {
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFFACC15).copy(alpha = 0.2f),
-                                    border = BorderStroke(1.dp, Color(0xFFFACC15).copy(alpha = 0.7f))
+                                    color = AmberGold.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.55f))
                                 ) {
                                     Text(
                                         text = "2×",
-                                        color = Color(0xFFFDE047),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AmberSoft,
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
@@ -167,20 +196,19 @@ fun EliteTopBar(
                             if (!activeRangeLabel.isNullOrBlank()) {
                                 append(" • $activeRangeLabel")
                             } else {
-                                append(" • $facebookMode")
+                                append(" • Pick Range")
                             }
                         }
 
                         Text(
                             text = statusText,
                             color = when {
-                                !activeRangeLabel.isNullOrBlank() -> Color(0xFFFB923C)
-                                isDesktopSel -> Color(0xFFC4B5FD)
-                                isBasicMode -> Color(0xFF34D399)
-                                accountCount > 1 && isAutoMode -> Color(0xFF34D399)
-                                accountCount > 1 -> Color(0xFFFBBF24)
-                                else -> Color(0xFF60A5FA)
+                                !activeRangeLabel.isNullOrBlank() -> EmeraldBright
+                                isDesktopSel -> SoftVioletBright
+                                isBasicMode -> ElectricBlueSoft
+                                else -> AmberSoft
                             },
+                            fontFamily = BodyFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -190,29 +218,60 @@ fun EliteTopBar(
                     }
                 }
 
-                // Top Bar Action Icons: Clear Data, FB Base / Beta Arrow Dropdown, and 3-Dot Menu
+                // Top Bar Action Icons: Clear Data, Login, FB Mode Selector, and 3-Dot Menu
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     IconButton(
                         onClick = onClearAllData,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .testTag("top_clear_data_button")
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFFB7185).copy(alpha = 0.16f)),
+                                .background(RoseAlert.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DeleteSweep,
                                 contentDescription = "Clear Data",
-                                tint = Color(0xFFFB7185),
-                                modifier = Modifier.size(20.dp)
+                                tint = RoseSoft,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    // Login button right beside Clear Data
+                    Surface(
+                        onClick = onOpenLogin,
+                        shape = RoundedCornerShape(10.dp),
+                        color = SlateElevated,
+                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .height(35.dp)
+                            .testTag("top_login_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Login,
+                                contentDescription = "Facebook Login",
+                                tint = EmeraldBright,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Login",
+                                color = PureWhite,
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -223,9 +282,9 @@ fun EliteTopBar(
                             facebookMode.equals("Facebook beta", ignoreCase = true)
                         val isDesktop = facebookMode.equals("Facebook desktop", ignoreCase = true)
                         val pillColor = when {
-                            isDesktop -> Color(0xFFA78BFA)
-                            isBasic -> Color(0xFF34D399)
-                            else -> Color(0xFF38BDF8)
+                            isDesktop -> SoftVioletBright
+                            isBasic -> EmeraldBright
+                            else -> ElectricBlueSoft
                         }
                         val pillLabel = when {
                             isDesktop -> "Desktop"
@@ -235,28 +294,29 @@ fun EliteTopBar(
                         Surface(
                             onClick = { fbModeMenuExpanded = true },
                             shape = RoundedCornerShape(10.dp),
-                            color = pillColor.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.6f)),
+                            color = SlateElevated,
+                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.5f)),
                             modifier = Modifier
-                                .height(36.dp)
+                                .height(35.dp)
                                 .testTag("facebook_mode_dropdown")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = pillLabel,
                                     color = pillColor,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Select Facebook mode",
                                     tint = pillColor,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -264,9 +324,9 @@ fun EliteTopBar(
                         DropdownMenu(
                             expanded = fbModeMenuExpanded,
                             onDismissRequest = { fbModeMenuExpanded = false },
-                            containerColor = Color(0xFF0F172A),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, Color(0xFF2E4369))
+                            containerColor = SlateCard,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, HairlineBorder)
                         ) {
                             listOf(
                                 Triple("Facebook base", "https://m.facebook.com", "fb_mode_base_item"),
@@ -280,13 +340,15 @@ fun EliteTopBar(
                                         Column {
                                             Text(
                                                 text = option,
-                                                color = if (selected) Color(0xFF34D399) else Color.White,
+                                                color = if (selected) EmeraldBright else PureWhite,
+                                                fontFamily = BodyFontFamily,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = urlLabel,
-                                                color = Color(0xFF94A3B8),
+                                                color = SoftGray,
+                                                fontFamily = MonoFontFamily,
                                                 fontSize = 10.sp
                                             )
                                         }
@@ -296,7 +358,7 @@ fun EliteTopBar(
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = "Selected",
-                                                tint = Color(0xFF34D399),
+                                                tint = EmeraldBright,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -315,21 +377,21 @@ fun EliteTopBar(
                         IconButton(
                             onClick = { menuExpanded = true },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .testTag("three_dot_menu_button")
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFA78BFA).copy(alpha = 0.18f)),
+                                    .background(SoftViolet.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = "More Options",
-                                    tint = Color(0xFFC4B5FD),
-                                    modifier = Modifier.size(20.dp)
+                                    tint = SoftVioletBright,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -337,37 +399,41 @@ fun EliteTopBar(
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
-                            containerColor = Color(0xFF0F172A),
+                            containerColor = SlateCard,
                             shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, Color(0xFF2E4369)),
-                            modifier = Modifier.widthIn(min = 270.dp, max = 305.dp)
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier.widthIn(min = 272.dp, max = 308.dp)
                         ) {
-                            // 1 · 2 · 3 Cloud (Accounts)
+                            // 1 · 5 Multi Cloud (Accounts)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 Text(
-                                    text = "1 · 2 · 3 Cloud (Accounts)",
-                                    color = Color.White,
+                                    text = "1 · 5 Multi Cloud (Accounts)",
+                                    color = PureWhite,
+                                    fontFamily = DisplayFontFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Choose 1, 2 or 3 Facebook panes",
-                                    color = Color(0xFF94A3B8),
+                                    text = "Choose 1 to 5 isolated Facebook slots",
+                                    color = SoftGray,
+                                    fontFamily = BodyFontFamily,
                                     fontSize = 11.sp
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     listOf(
-                                        1 to Color(0xFF38BDF8),
-                                        2 to Color(0xFF3B82F6),
-                                        3 to Color(0xFFA78BFA)
+                                        1 to ElectricBlueSoft,
+                                        2 to ElectricBlueBright,
+                                        3 to SoftVioletBright,
+                                        4 to EmeraldBright,
+                                        5 to AmberSoft
                                     ).forEach { (count, accent) ->
                                         val selected = accountCount == count
                                         Surface(
@@ -376,10 +442,10 @@ fun EliteTopBar(
                                                 menuExpanded = false
                                             },
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (selected) accent.copy(alpha = 0.25f) else Color(0xFF182236),
+                                            color = if (selected) accent.copy(alpha = 0.22f) else SlateElevated,
                                             border = BorderStroke(
-                                                1.2.dp,
-                                                if (selected) accent else Color(0xFF2B3B58)
+                                                1.dp,
+                                                if (selected) accent else HairlineBorder
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -389,9 +455,10 @@ fun EliteTopBar(
                                             Box(contentAlignment = Alignment.Center) {
                                                 Text(
                                                     text = "$count",
-                                                    color = if (selected) Color.White else Color(0xFFCBD5E1),
-                                                    fontSize = 14.sp,
-                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                    color = if (selected) PureWhite else SoftGray,
+                                                    fontFamily = DisplayFontFamily,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             }
                                         }
@@ -399,7 +466,7 @@ fun EliteTopBar(
                                 }
                             }
 
-                            HorizontalDivider(color = Color(0xFF1F2D45))
+                            HorizontalDivider(color = HairlineSoft)
 
                             // Multi-Pane Auto Sync Mode (OFF / ON)
                             Column(
@@ -409,17 +476,19 @@ fun EliteTopBar(
                             ) {
                                 Text(
                                     text = "Multi-Pane Sync Mode",
-                                    color = Color.White,
+                                    color = PureWhite,
+                                    fontFamily = DisplayFontFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = when {
-                                        accountCount == 1 -> "Select 2 or 3 Cloud to sync panes"
+                                        accountCount == 1 -> "Select 2 or more slots to sync panes"
                                         isAutoMode -> "ON: All panes act together automatically"
                                         else -> "OFF: Manual tap per pane"
                                     },
-                                    color = Color(0xFF94A3B8),
+                                    color = SoftGray,
+                                    fontFamily = BodyFontFamily,
                                     fontSize = 11.sp
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -434,10 +503,10 @@ fun EliteTopBar(
                                             menuExpanded = false
                                         },
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (isOff) Color(0xFFF59E0B).copy(alpha = 0.22f) else Color(0xFF1B2538),
+                                        color = if (isOff) AmberGold.copy(alpha = 0.18f) else SlateElevated,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isOff) Color(0xFFF59E0B) else Color(0xFF2B3B58)
+                                            if (isOff) AmberGold.copy(alpha = 0.7f) else HairlineBorder
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
@@ -447,7 +516,8 @@ fun EliteTopBar(
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 text = "OFF",
-                                                color = if (isOff) Color(0xFFFBBF24) else Color(0xFFD1D5DB),
+                                                color = if (isOff) AmberSoft else SoftGray,
+                                                fontFamily = BodyFontFamily,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -464,10 +534,10 @@ fun EliteTopBar(
                                             menuExpanded = false
                                         },
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (isOn) Color(0xFF10B981).copy(alpha = 0.22f) else Color(0xFF1B2538),
+                                        color = if (isOn) EmeraldSuccess.copy(alpha = 0.18f) else SlateElevated,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isOn) Color(0xFF10B981) else Color(0xFF2B3B58)
+                                            if (isOn) EmeraldBright.copy(alpha = 0.7f) else HairlineBorder
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
@@ -477,7 +547,8 @@ fun EliteTopBar(
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 text = "ON",
-                                                color = if (isOn) Color(0xFF34D399) else Color(0xFFD1D5DB),
+                                                color = if (isOn) EmeraldBright else SoftGray,
+                                                fontFamily = BodyFontFamily,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -486,14 +557,14 @@ fun EliteTopBar(
                                 }
                             }
 
-                            HorizontalDivider(color = Color(0xFF1F2D45))
+                            HorizontalDivider(color = HairlineSoft)
 
                             MenuActionRow(
                                 icon = Icons.Default.Key,
-                                iconTint = Color(0xFFFACC15),
+                                iconTint = AmberSoft,
                                 title = "Auto Pass & Virtual Name",
                                 badgeText = "SETUP",
-                                badgeColor = Color(0xFF38BDF8),
+                                badgeColor = ElectricBlueSoft,
                                 testTag = "menu_auto_setup_button",
                                 onClick = {
                                     menuExpanded = false
@@ -503,10 +574,10 @@ fun EliteTopBar(
 
                             MenuActionRow(
                                 icon = Icons.Default.LocalFireDepartment,
-                                iconTint = Color(0xFFFB923C),
+                                iconTint = AmberGold,
                                 title = "FB Ranges (Auto Create)",
                                 badgeText = "HOT",
-                                badgeColor = Color(0xFFFB923C),
+                                badgeColor = AmberSoft,
                                 testTag = "menu_fb_ranges_button",
                                 onClick = {
                                     menuExpanded = false
@@ -516,10 +587,10 @@ fun EliteTopBar(
 
                             MenuActionRow(
                                 icon = Icons.Default.Podcasts,
-                                iconTint = Color(0xFF34D399),
+                                iconTint = EmeraldBright,
                                 title = "Live Console (FB SMS)",
                                 badgeText = "LIVE",
-                                badgeColor = Color(0xFF34D399),
+                                badgeColor = EmeraldBright,
                                 testTag = "menu_live_console_button",
                                 onClick = {
                                     menuExpanded = false
@@ -529,10 +600,10 @@ fun EliteTopBar(
 
                             MenuActionRow(
                                 icon = Icons.Default.History,
-                                iconTint = Color(0xFF38BDF8),
+                                iconTint = ElectricBlueSoft,
                                 title = "Number & OTP History",
                                 badgeText = "NO PASS",
-                                badgeColor = Color(0xFF38BDF8),
+                                badgeColor = ElectricBlueSoft,
                                 testTag = "menu_otp_history_button",
                                 onClick = {
                                     menuExpanded = false
@@ -540,14 +611,14 @@ fun EliteTopBar(
                                 }
                             )
 
-                            HorizontalDivider(color = Color(0xFF1F2D45))
+                            HorizontalDivider(color = HairlineSoft)
 
                             MenuActionRow(
                                 icon = Icons.Default.Refresh,
-                                iconTint = Color(0xFFC084FC),
+                                iconTint = SoftVioletBright,
                                 title = "Reload Facebook",
                                 badgeText = "SYNC",
-                                badgeColor = Color(0xFFC084FC),
+                                badgeColor = SoftVioletBright,
                                 testTag = "menu_reload_button",
                                 onClick = {
                                     menuExpanded = false
@@ -562,13 +633,14 @@ fun EliteTopBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(1.5.dp)
+                    .height(1.dp)
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                Color(0xFF38BDF8).copy(alpha = 0.5f),
-                                FbBlue.copy(alpha = 0.65f),
-                                Color(0xFFA855F7).copy(alpha = 0.5f)
+                                HairlineSoft,
+                                ElectricBlue.copy(alpha = 0.5f),
+                                SoftViolet.copy(alpha = 0.5f),
+                                HairlineSoft
                             )
                         )
                     )
@@ -583,7 +655,7 @@ private fun MenuActionRow(
     iconTint: Color,
     title: String,
     badgeText: String? = null,
-    badgeColor: Color = Color(0xFF38BDF8),
+    badgeColor: Color = ElectricBlueSoft,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -602,20 +674,21 @@ private fun MenuActionRow(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(iconTint.copy(alpha = 0.16f)),
+                    .background(iconTint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
                     tint = iconTint,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = title,
-                color = Color.White,
+                color = PureWhite,
+                fontFamily = BodyFontFamily,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -625,17 +698,162 @@ private fun MenuActionRow(
         if (!badgeText.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(7.dp),
-                color = badgeColor.copy(alpha = 0.2f),
-                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
+                color = badgeColor.copy(alpha = 0.15f),
+                border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.4f))
             ) {
                 Text(
                     text = badgeText,
                     color = badgeColor,
+                    fontFamily = MonoFontFamily,
                     fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun LoginModeTopBar(
+    onBackToHome: () -> Unit,
+    onCopyUid: () -> Unit,
+    onCopyCookies: () -> Unit,
+    onReloadLogin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = ObsidianSurface,
+        shadowElevation = 6.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(SlateCard, ObsidianSurface)
+                    )
+                )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(
+                    onClick = onBackToHome,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("login_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Home",
+                        tint = PureWhite,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Text(
+                    text = "FB Login",
+                    color = PureWhite,
+                    fontFamily = DisplayFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Surface(
+                    onClick = onCopyUid,
+                    shape = RoundedCornerShape(10.dp),
+                    color = SlateElevated,
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("login_uid_copy_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Badge,
+                            contentDescription = "UID Copy",
+                            tint = ElectricBlueSoft,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "UID Copy",
+                            color = PureWhite,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onCopyCookies,
+                    shape = RoundedCornerShape(10.dp),
+                    color = SlateElevated,
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("login_cookies_copy_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Cookie,
+                            contentDescription = "Cookies Copy",
+                            tint = EmeraldBright,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Cookies Copy",
+                            color = PureWhite,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onReloadLogin,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("login_reload_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Reload Login Page",
+                        tint = SoftGray,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(ElectricBlue, RoyalIndigo, EmeraldSuccess)
+                        )
+                    )
+            )
         }
     }
 }

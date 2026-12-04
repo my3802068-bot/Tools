@@ -138,12 +138,34 @@ class EliteSyncBridge(
     }
 }
 
+data class PaneAutoTarget(
+    var fullNumber: String? = null,
+    var noPlusNumber: String? = null,
+    var firstName: String? = null,
+    var lastName: String? = null,
+    var password: String? = null,
+    var birthDay: Int = 12,
+    var birthMonth: Int = 6,
+    var birthYear: Int = 1999,
+    var gender: String? = null,
+    var otp: String? = null,
+    var isAutoCreateRunning: Boolean = false,
+    var isFreshCheckRunning: Boolean = false,
+    var pendingRunAutomationAfterFreshCheck: Boolean = true,
+    var rateLimitRetryCount: Int = 0,
+    var lastDuplicateReportMs: Long = 0L,
+    var lastFreshReportMs: Long = 0L,
+    var lastOtpScreenReportMs: Long = 0L,
+    var lastRateLimitReportMs: Long = 0L
+)
+
 class MultiAccountManager(
     private val context: Context,
     val onFileChooserRequested: (ValueCallback<Array<Uri>>?, WebChromeClient.FileChooserParams?) -> Boolean
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val webViews = mutableMapOf<Int, SyncWebView>()
+    private var loginWebView: SyncWebView? = null
     private val defaultUserAgents = mutableMapOf<Int, String>()
     private val compactFlags = mutableMapOf<Int, Boolean>()
     private var lastUserInteractionMs = 0L
@@ -153,24 +175,15 @@ class MultiAccountManager(
     var onOtpScreenReached: ((paneIndex: Int) -> Unit)? = null
     var onRateLimitRecovered: ((message: String) -> Unit)? = null
 
-    private var isAutoCreateRunning: Boolean = false
-    private var isFreshCheckRunning: Boolean = false
-    private var pendingRunAutomationAfterFreshCheck: Boolean = true
-    private var activeTargetFullNumber: String? = null
-    private var activeTargetNoPlusNumber: String? = null
-    private var activeTargetFirstName: String? = null
-    private var activeTargetLastName: String? = null
-    private var activeTargetPassword: String? = null
-    private var activeTargetBirthDay: Int = 12
-    private var activeTargetBirthMonth: Int = 6
-    private var activeTargetBirthYear: Int = 1999
-    private var activeTargetGender: String? = null
-    private var activeTargetOtp: String? = null
-    private var lastDuplicateReportMs: Long = 0L
-    private var lastFreshReportMs: Long = 0L
-    private var lastOtpScreenReportMs: Long = 0L
-    private var lastRateLimitReportMs: Long = 0L
-    private var rateLimitRetryCount: Int = 0
+    private val paneTargets = mutableMapOf<Int, PaneAutoTarget>()
+    var loginLoadingProgress by mutableIntStateOf(100)
+    var loginError by mutableStateOf<String?>(null)
+    var canLoginGoBack by mutableStateOf(false)
+        private set
+
+    private fun targetFor(paneIndex: Int): PaneAutoTarget {
+        return paneTargets.getOrPut(paneIndex) { PaneAutoTarget() }
+    }
 
     var accountCount by mutableIntStateOf(1)
         private set
@@ -220,6 +233,15 @@ class MultiAccountManager(
         webViews[lastActivePane]?.url ?: webViews[0]?.url
     }.getOrNull()
 
+    fun ensureActivePaneLoaded(paneIndex: Int = lastActivePane) {
+        val idx = paneIndex.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        val view = webViews[idx] ?: return
+        val cur = runCatching { view.url.orEmpty() }.getOrDefault("")
+        if (cur.isBlank() || cur == "about:blank") {
+            runCatching { view.loadUrl(getInitialUrl()) }
+        }
+    }
+
     fun refreshBackState() {
         canGoBackAny = (0 until accountCount).any { idx ->
             runCatching { webViews[idx]?.canGoBack() == true }.getOrDefault(false)
@@ -242,21 +264,17 @@ class MultiAccountManager(
         }
     }
 
-    fun updateAccountCount(newCount: Int) {
-        val clamped = newCount.coerceIn(1, 3)
-        val previous = accountCount
+    fun updateAccountCount(newCount: Int, enableAutoSync: Boolean = false) {
+        val clamped = newCount.coerceIn(1, 5)
         accountCount = clamped
-        if (clamped > 1 && previous == 1) {
-            isAutoMode = true
-        } else if (clamped == 1) {
-            isAutoMode = false
-        }
+        isAutoMode = if (clamped > 1) enableAutoSync else false
         if (lastActivePane >= clamped) {
             lastActivePane = 0
         }
         val keysToRemove = webViews.keys.filter { it >= clamped }
         keysToRemove.forEach { idx ->
             destroyWebViewSafely(webViews.remove(idx))
+            paneTargets.remove(idx)
             defaultUserAgents.remove(idx)
             compactFlags.remove(idx)
             paneLoadingProgress.remove(idx)
@@ -422,31 +440,32 @@ class MultiAccountManager(
         webViews[paneIndex] = webView
         compactFlags[paneIndex] = isCompactWidth
 
-        // Pane 0 uses Default profile; Panes 1..2 use isolated named profiles when supported
-        if (paneIndex > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            val profileName = "nusha_acc_${paneIndex + 1}"
-            try {
-                val profileCache = java.io.File(context.cacheDir, "WebView/$profileName/HTTP Cache/Code Cache")
-                java.io.File(profileCache, "js").mkdirs()
-                java.io.File(profileCache, "wasm").mkdirs()
-                WebViewCompat.setProfile(webView, profileName)
-                val profile = ProfileStore.getInstance().getProfile(profileName)
-                profile?.cookieManager?.let { cm ->
+        runCatching {
+            if (paneIndex > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                try {
+                    val profileName = "nusha_acc_${paneIndex + 1}"
+                    val profileCache = java.io.File(context.cacheDir, "WebView/$profileName/HTTP Cache/Code Cache")
+                    java.io.File(profileCache, "js").mkdirs()
+                    java.io.File(profileCache, "wasm").mkdirs()
+                    WebViewCompat.setProfile(webView, profileName)
+                    val profile = ProfileStore.getInstance().getProfile(profileName)
+                    profile?.cookieManager?.let { cm ->
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(webView, true)
+                    }
+                } catch (_: Throwable) {
+                    val cm = CookieManager.getInstance()
                     cm.setAcceptCookie(true)
                     cm.setAcceptThirdPartyCookies(webView, true)
                 }
-            } catch (_: Throwable) {
+            } else {
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)
                 cm.setAcceptThirdPartyCookies(webView, true)
             }
-        } else {
-            val cm = CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            cm.setAcceptThirdPartyCookies(webView, true)
         }
 
-        defaultUserAgents[paneIndex] = webView.settings.userAgentString
+        defaultUserAgents[paneIndex] = runCatching { webView.settings.userAgentString }.getOrDefault(MODERN_MOBILE_USER_AGENT)
         applyViewSettings(webView, paneIndex, isCompactWidth, isDesktopMode)
 
         webView.isVerticalScrollBarEnabled = false
@@ -462,6 +481,7 @@ class MultiAccountManager(
             mirrorDragTouchEvent(paneIndex, ev)
         }
 
+        runCatching { webView.removeJavascriptInterface("EliteBridge") }
         webView.addJavascriptInterface(
             EliteSyncBridge(
                 paneIndex = paneIndex,
@@ -470,39 +490,43 @@ class MultiAccountManager(
                 },
                 onNumberUsedCaptured = { sourcePane, reason ->
                     mainHandler.post {
+                        val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        if (activeTargetFullNumber != null && now - lastDuplicateReportMs > 900L) {
-                            lastDuplicateReportMs = now
-                            isFreshCheckRunning = false
-                            isAutoCreateRunning = false
+                        if (target.fullNumber != null && now - target.lastDuplicateReportMs > 900L) {
+                            target.lastDuplicateReportMs = now
+                            target.isFreshCheckRunning = false
+                            target.isAutoCreateRunning = false
                             onFacebookNumberAlreadyUsed?.invoke(sourcePane, reason)
                         }
                     }
                 },
                 onNumberFreshCaptured = { sourcePane ->
                     mainHandler.post {
+                        val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        if (isFreshCheckRunning && activeTargetFullNumber != null && now - lastFreshReportMs > 900L) {
-                            lastFreshReportMs = now
+                        if (target.isFreshCheckRunning && target.fullNumber != null && now - target.lastFreshReportMs > 900L) {
+                            target.lastFreshReportMs = now
                             onNumberFreshVerified?.invoke(sourcePane)
                         }
                     }
                 },
                 onOtpScreenReachedCaptured = { sourcePane ->
                     mainHandler.post {
+                        val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        if (isAutoCreateRunning && now - lastOtpScreenReportMs > 1200L) {
-                            lastOtpScreenReportMs = now
-                            stopAutoCreateAutomationOnly()
+                        if (target.isAutoCreateRunning && now - target.lastOtpScreenReportMs > 1200L) {
+                            target.lastOtpScreenReportMs = now
+                            stopAutoCreateAutomationForPane(sourcePane)
                             onOtpScreenReached?.invoke(sourcePane)
                         }
                     }
                 },
                 onRateLimitCaptured = { sourcePane, url ->
                     mainHandler.post {
+                        val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        if (now - lastRateLimitReportMs > 2500L) {
-                            lastRateLimitReportMs = now
+                        if (now - target.lastRateLimitReportMs > 2500L) {
+                            target.lastRateLimitReportMs = now
                             handleRateLimitDetected(sourcePane, url)
                         }
                     }
@@ -606,12 +630,184 @@ class MultiAccountManager(
     }
 
     fun injectAppAndSyncScripts(webView: WebView) {
+        val paneIndex = webViews.entries.firstOrNull { it.value === webView }?.key ?: -1
         evalJsSafely(webView, APP_SHELL_JS)
         evalJsSafely(webView, SYNC_LISTENER_JS)
         evalJsSafely(webView, AUTO_CREATE_WATCHER_JS)
         applyDarkModeCss(webView, isDarkMode)
         applySpeedModeJs(webView, isTwoXSpeed)
-        pushAutoFillTargetsToView(webView)
+        if (paneIndex >= 0) {
+            pushAutoFillTargetsToView(webView, paneIndex, forceFill = false)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun configureLoginWebView(webView: SyncWebView) {
+        loginWebView = webView
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(webView, true)
+        }
+
+        applyViewSettings(webView, paneIndex = 99, isCompactWidth = false, desktopMode = false)
+        webView.isVerticalScrollBarEnabled = false
+        webView.isHorizontalScrollBarEnabled = false
+        webView.isHapticFeedbackEnabled = true
+        refreshLoginBackState()
+    }
+
+    fun unregisterLoginWebView() {
+        destroyWebViewSafely(loginWebView)
+        loginWebView = null
+        loginLoadingProgress = 100
+        loginError = null
+        canLoginGoBack = false
+    }
+
+    fun refreshLoginBackState() {
+        canLoginGoBack = runCatching { loginWebView?.canGoBack() == true }.getOrDefault(false)
+    }
+
+    fun goBackLoginWebView(): Boolean {
+        val view = loginWebView ?: return false
+        return runCatching {
+            if (view.canGoBack()) {
+                view.goBack()
+                refreshLoginBackState()
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun reloadLoginWebView() {
+        loginError = null
+        val view = loginWebView ?: return
+        runCatching {
+            if (view.url.isNullOrBlank() || view.url == "about:blank") {
+                view.loadUrl("https://m.facebook.com/login/")
+            } else {
+                view.reload()
+            }
+        }
+    }
+
+    fun openLoginUrl(url: String = "https://m.facebook.com/login/") {
+        loginError = null
+        loginWebView?.let { runCatching { it.loadUrl(url) } }
+    }
+
+    fun copyLoginUid(onResult: (success: Boolean, message: String) -> Unit) {
+        val cookies = collectFacebookCookies(0)
+        val cookieUid = Regex("""(?:^|;\s*)c_user=(\d+)""").find(cookies)?.groupValues?.getOrNull(1)
+        if (!cookieUid.isNullOrBlank() && cookieUid != "0") {
+            copyToClipboard("Facebook UID", cookieUid)
+            onResult(true, "UID copied: $cookieUid")
+            return
+        }
+        val view = loginWebView
+        if (view == null) {
+            onResult(false, "Login to Facebook first to copy UID")
+            return
+        }
+        extractUidFromWebView(view, label = "Facebook UID", onResult = onResult)
+    }
+
+    fun copyLoginCookies(onResult: (success: Boolean, message: String) -> Unit) {
+        val cookieStr = collectFacebookCookies(0)
+        if (cookieStr.isNotBlank()) {
+            copyToClipboard("Facebook Cookies", cookieStr)
+            val count = cookieStr.split(";").size
+            onResult(true, "Cookies copied ($count items)")
+            return
+        }
+        val view = loginWebView
+        if (view == null) {
+            onResult(false, "No cookies found yet. Login first!")
+            return
+        }
+        evalJsSafely(view, "(function(){ return document.cookie || ''; })();") { result ->
+            val cleaned = decodeJsString(result)
+            if (cleaned.isNotBlank()) {
+                copyToClipboard("Facebook Cookies", cleaned)
+                onResult(true, "Cookies copied!")
+            } else {
+                onResult(false, "No cookies found yet. Login first!")
+            }
+        }
+    }
+
+    fun startFacebookAutoCreateForPane(
+        paneIndex: Int,
+        fullNumber: String,
+        noPlusNumber: String,
+        firstName: String,
+        lastName: String,
+        password: String,
+        birthDay: Int,
+        birthMonth: Int,
+        birthYear: Int,
+        gender: String,
+        runAutomation: Boolean = true,
+        checkFreshFirst: Boolean = false
+    ) {
+        val idx = paneIndex.coerceIn(0, 4)
+        val cleanDigits = noPlusNumber.ifBlank { fullNumber }.filter { it.isDigit() }
+        val cleanFull = if (cleanDigits.isNotBlank()) "+$cleanDigits" else fullNumber.trim()
+
+        val target = targetFor(idx)
+        target.isFreshCheckRunning = checkFreshFirst
+        target.pendingRunAutomationAfterFreshCheck = runAutomation
+        target.isAutoCreateRunning = runAutomation && !checkFreshFirst
+        target.rateLimitRetryCount = 0
+        target.fullNumber = cleanFull
+        target.noPlusNumber = cleanDigits
+        target.firstName = firstName
+        target.lastName = lastName
+        target.password = password
+        target.birthDay = birthDay
+        target.birthMonth = birthMonth
+        target.birthYear = birthYear
+        target.gender = gender
+        target.otp = null
+
+        val signupUrl = getSignupUrl()
+        val identifyUrl = "https://mbasic.facebook.com/login/identify/?ctx=recover"
+        val view = webViews[idx] ?: return
+
+        evalJsSafely(
+            view,
+            """
+            window.__eliteOtpNotified = false;
+            window.__eliteDupBlocked = false;
+            window.__eliteFreshSubmitted = false;
+            window.__eliteFreshNotified = false;
+            window.__eliteRateLimitHandled = false;
+            window.__eliteLastDupText = '';
+            """.trimIndent()
+        )
+        if (checkFreshFirst) {
+            pushAutoFillTargetsToView(view, idx, forceFill = false)
+            clearCookiesQuietly(idx) {
+                runCatching { view.loadUrl(identifyUrl) }
+            }
+        } else if (runAutomation) {
+            val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
+            val alreadyInReg = (cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")) &&
+                cur.contains("limited.facebook.com")
+            if (!alreadyInReg) {
+                pushAutoFillTargetsToView(view, idx, forceFill = false)
+                clearCookiesQuietly(idx) {
+                    runCatching { view.loadUrl(signupUrl) }
+                }
+            } else {
+                pushAutoFillTargetsToView(view, idx, forceFill = true)
+            }
+        } else {
+            pushAutoFillTargetsToView(view, idx, forceFill = false)
+        }
     }
 
     fun startFacebookAutoCreateWithNumber(
@@ -627,80 +823,33 @@ class MultiAccountManager(
         runAutomation: Boolean = true,
         checkFreshFirst: Boolean = false
     ) {
-        val cleanDigits = noPlusNumber.ifBlank { fullNumber }.filter { it.isDigit() }
-        val cleanFull = if (cleanDigits.isNotBlank()) "+$cleanDigits" else fullNumber.trim()
-        isFreshCheckRunning = checkFreshFirst
-        pendingRunAutomationAfterFreshCheck = runAutomation
-        isAutoCreateRunning = runAutomation && !checkFreshFirst
-        rateLimitRetryCount = 0
-        activeTargetFullNumber = cleanFull
-        activeTargetNoPlusNumber = cleanDigits
-        activeTargetFirstName = firstName
-        activeTargetLastName = lastName
-        activeTargetPassword = password
-        activeTargetBirthDay = birthDay
-        activeTargetBirthMonth = birthMonth
-        activeTargetBirthYear = birthYear
-        activeTargetGender = gender
-        activeTargetOtp = null
-
-        val signupUrl = getSignupUrl()
-        val identifyUrl = "https://mbasic.facebook.com/login/identify/?ctx=recover"
-
-        val targetPanes = if (isAutoMode && accountCount > 1) {
-            (0 until accountCount).toList()
-        } else {
-            listOf(lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0)))
-        }
-
-        targetPanes.forEachIndexed { orderIdx, idx ->
-            val view = webViews[idx] ?: return@forEachIndexed
-            evalJsSafely(
-                view,
-                """
-                window.__eliteOtpNotified = false;
-                window.__eliteDupBlocked = false;
-                window.__eliteFreshSubmitted = false;
-                window.__eliteFreshNotified = false;
-                window.__eliteRateLimitHandled = false;
-                window.__eliteLastDupText = '';
-                """.trimIndent()
-            )
-            if (checkFreshFirst && orderIdx == 0) {
-                pushAutoFillTargetsToView(view, forceFill = false)
-                clearCookiesQuietly(idx) {
-                    runCatching { view.loadUrl(identifyUrl) }
-                }
-            } else if (checkFreshFirst) {
-                pushAutoFillTargetsToView(view, forceFill = false)
-            } else if (runAutomation) {
-                val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
-                val alreadyInReg = (cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")) &&
-                    cur.contains("limited.facebook.com")
-                if (!alreadyInReg) {
-                    pushAutoFillTargetsToView(view, forceFill = false)
-                    clearCookiesQuietly(idx) {
-                        runCatching { view.loadUrl(signupUrl) }
-                    }
-                } else {
-                    pushAutoFillTargetsToView(view, forceFill = true)
-                }
-            } else {
-                pushAutoFillTargetsToView(view, forceFill = false)
-            }
-        }
+        val targetPane = lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        startFacebookAutoCreateForPane(
+            paneIndex = targetPane,
+            fullNumber = fullNumber,
+            noPlusNumber = noPlusNumber,
+            firstName = firstName,
+            lastName = lastName,
+            password = password,
+            birthDay = birthDay,
+            birthMonth = birthMonth,
+            birthYear = birthYear,
+            gender = gender,
+            runAutomation = runAutomation,
+            checkFreshFirst = checkFreshFirst
+        )
     }
 
-    fun triggerFreshNumberCheckOnCurrentTarget() {
-        val full = activeTargetFullNumber ?: return
+    fun triggerFreshNumberCheckOnCurrentTarget(paneIndex: Int = lastActivePane) {
+        val idx = paneIndex.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        val target = targetFor(idx)
+        val full = target.fullNumber ?: return
         if (full.isBlank()) return
-        isFreshCheckRunning = true
-        // Always auto-create on https://limited.facebook.com/reg/ once verified fresh
-        pendingRunAutomationAfterFreshCheck = true
-        isAutoCreateRunning = false
-        rateLimitRetryCount = 0
-        val primaryIdx = lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
-        val view = webViews[primaryIdx] ?: return
+        target.isFreshCheckRunning = true
+        target.pendingRunAutomationAfterFreshCheck = true
+        target.isAutoCreateRunning = false
+        target.rateLimitRetryCount = 0
+        val view = webViews[idx] ?: return
         evalJsSafely(
             view,
             """
@@ -711,43 +860,38 @@ class MultiAccountManager(
             window.__eliteLastDupText = '';
             """.trimIndent()
         )
-        pushAutoFillTargetsToView(view, forceFill = false)
-        clearCookiesQuietly(primaryIdx) {
+        pushAutoFillTargetsToView(view, idx, forceFill = false)
+        clearCookiesQuietly(idx) {
             runCatching { view.loadUrl("https://mbasic.facebook.com/login/identify/?ctx=recover") }
         }
     }
 
-    fun proceedToSignupAfterFreshCheck() {
-        if (activeTargetFullNumber.isNullOrBlank()) return
-        isFreshCheckRunning = false
-        isAutoCreateRunning = pendingRunAutomationAfterFreshCheck
+    fun proceedToSignupAfterFreshCheck(paneIndex: Int = lastActivePane) {
+        val idx = paneIndex.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        val target = targetFor(idx)
+        if (target.fullNumber.isNullOrBlank()) return
+        target.isFreshCheckRunning = false
+        target.isAutoCreateRunning = target.pendingRunAutomationAfterFreshCheck
         val signupUrl = getSignupUrl()
-        val targetPanes = if (isAutoMode && accountCount > 1) {
-            (0 until accountCount).toList()
+        val view = webViews[idx] ?: return
+        evalJsSafely(
+            view,
+            """
+            window.__eliteFreshCheckActive = false;
+            window.__eliteDupBlocked = false;
+            window.__eliteRateLimitHandled = false;
+            """.trimIndent()
+        )
+        pushAutoFillTargetsToView(view, idx, forceFill = false)
+        if (target.pendingRunAutomationAfterFreshCheck) {
+            clearCookiesQuietly(idx) {
+                runCatching { view.loadUrl(signupUrl) }
+            }
         } else {
-            listOf(lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0)))
-        }
-        targetPanes.forEach { idx ->
-            val view = webViews[idx] ?: return@forEach
-            evalJsSafely(
-                view,
-                """
-                window.__eliteFreshCheckActive = false;
-                window.__eliteDupBlocked = false;
-                window.__eliteRateLimitHandled = false;
-                """.trimIndent()
-            )
-            pushAutoFillTargetsToView(view, forceFill = false)
-            if (pendingRunAutomationAfterFreshCheck) {
+            val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
+            if (cur.contains("login/identify") || cur.contains("recover")) {
                 clearCookiesQuietly(idx) {
                     runCatching { view.loadUrl(signupUrl) }
-                }
-            } else {
-                val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
-                if (cur.contains("login/identify") || cur.contains("recover")) {
-                    clearCookiesQuietly(idx) {
-                        runCatching { view.loadUrl(signupUrl) }
-                    }
                 }
             }
         }
@@ -768,55 +912,70 @@ class MultiAccountManager(
 
     private fun handleRateLimitDetected(paneIndex: Int, url: String) {
         val view = webViews[paneIndex] ?: return
-        rateLimitRetryCount++
+        val target = targetFor(paneIndex)
+        target.rateLimitRetryCount++
         val lowerUrl = url.lowercase()
-        val useMobileFallback = rateLimitRetryCount >= 2 && lowerUrl.contains("limited.facebook.com")
+        val useMobileFallback = target.rateLimitRetryCount >= 2 && lowerUrl.contains("limited.facebook.com")
         val nextUrl = when {
-            isFreshCheckRunning -> "https://mbasic.facebook.com/login/identify/?ctx=recover"
+            target.isFreshCheckRunning -> "https://mbasic.facebook.com/login/identify/?ctx=recover"
             useMobileFallback -> "https://m.facebook.com/reg/"
-            lowerUrl.contains("/reg") || isAutoCreateRunning -> FACEBOOK_LIMITED_REG_URL
+            lowerUrl.contains("/reg") || target.isAutoCreateRunning -> FACEBOOK_LIMITED_REG_URL
             else -> getInitialUrl()
         }
-        if (rateLimitRetryCount > 3) {
-            stopAutoCreateAutomationOnly()
-            onRateLimitRecovered?.invoke("Facebook temporarily rate-limited this IP. Please toggle Airplane mode or wait a moment.")
+        if (target.rateLimitRetryCount > 3) {
+            stopAutoCreateAutomationForPane(paneIndex)
+            onRateLimitRecovered?.invoke("FB #${paneIndex + 1} rate-limited. Wait or toggle Airplane mode.")
             return
         }
         onRateLimitRecovered?.invoke(
             if (useMobileFallback) {
-                "limited.facebook rate-limited — resetting cookies & switching to m.facebook.com/reg/..."
+                "FB #${paneIndex + 1}: switching to m.facebook.com/reg/..."
             } else {
-                "Facebook rate-limit cleared — reloading fresh session..."
+                "FB #${paneIndex + 1}: rate-limit cleared — reloading..."
             }
         )
         clearCookiesQuietly(paneIndex) {
             runCatching { WebStorage.getInstance().deleteAllData() }
             mainHandler.postDelayed({
                 evalJsSafely(view, "window.__eliteRateLimitHandled = false; window.__eliteFreshSubmitted = false;")
-                pushAutoFillTargetsToView(view, forceFill = false)
+                pushAutoFillTargetsToView(view, paneIndex, forceFill = false)
                 runCatching { view.loadUrl(nextUrl) }
             }, 900L)
         }
     }
 
     fun resumeFacebookAutoCreate() {
-        isFreshCheckRunning = false
-        isAutoCreateRunning = true
         val signupUrl = getSignupUrl()
-        val targetPanes = if (isAutoMode && accountCount > 1) {
-            (0 until accountCount).toList()
-        } else {
-            listOf(lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0)))
-        }
-        targetPanes.forEach { idx ->
-            val view = webViews[idx] ?: return@forEach
+        for (idx in 0 until accountCount) {
+            val target = targetFor(idx)
+            if (target.fullNumber.isNullOrBlank()) continue
+            target.isFreshCheckRunning = false
+            target.isAutoCreateRunning = true
+            val view = webViews[idx] ?: continue
             evalJsSafely(view, "window.__eliteOtpNotified = false; window.__eliteFreshCheckActive = false; window.__eliteDupBlocked = false;")
             val cur = runCatching { view.url.orEmpty().lowercase() }.getOrDefault("")
             val alreadyInReg = cur.contains("/reg") || cur.contains("/r.php") || cur.contains("createaccount")
             if (!alreadyInReg && (cur.isBlank() || cur == "about:blank" || !cur.contains("facebook.com") || cur.contains("login/identify"))) {
                 runCatching { view.loadUrl(signupUrl) }
             } else {
-                pushAutoFillTargetsToView(view, forceFill = true)
+                pushAutoFillTargetsToView(view, idx, forceFill = true)
+            }
+        }
+    }
+
+    fun injectOtpIntoPane(paneIndex: Int, otp: String, copyToClipboardAlso: Boolean = true, fillIntoPage: Boolean = true) {
+        val cleanOtp = otp.trim()
+        if (cleanOtp.isBlank()) return
+        val idx = paneIndex.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        val target = targetFor(idx)
+        target.otp = cleanOtp
+        if (copyToClipboardAlso) {
+            copyToClipboard("Facebook OTP", cleanOtp)
+        }
+        stopAutoCreateAutomationForPane(idx)
+        if (fillIntoPage) {
+            webViews[idx]?.let { view ->
+                pushAutoFillTargetsToView(view, idx, forceFill = true)
             }
         }
     }
@@ -824,48 +983,39 @@ class MultiAccountManager(
     fun injectOtpIntoFacebook(otp: String, copyToClipboardAlso: Boolean = true, fillIntoPage: Boolean = true) {
         val cleanOtp = otp.trim()
         if (cleanOtp.isBlank()) return
-        activeTargetOtp = cleanOtp
         if (copyToClipboardAlso) {
             copyToClipboard("Facebook OTP", cleanOtp)
         }
-        // Keep Auto Create OFF once OTP arrives so user operates manually
         stopAutoCreateAutomationOnly()
-
+        val idx = lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        val target = targetFor(idx)
+        target.otp = cleanOtp
         if (fillIntoPage) {
-            val targetPanes = if (isAutoMode && accountCount > 1) {
-                (0 until accountCount).toList()
-            } else {
-                listOf(lastActivePane.coerceIn(0, (accountCount - 1).coerceAtLeast(0)))
-            }
-            targetPanes.forEach { idx ->
-                val view = webViews[idx] ?: return@forEach
-                pushAutoFillTargetsToView(view, forceFill = true)
+            webViews[idx]?.let { view ->
+                pushAutoFillTargetsToView(view, idx, forceFill = true)
             }
         }
     }
 
+    private fun stopAutoCreateAutomationForPane(paneIndex: Int) {
+        val target = targetFor(paneIndex)
+        target.isAutoCreateRunning = false
+        target.isFreshCheckRunning = false
+        evalJsSafely(
+            webViews[paneIndex],
+            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false;"
+        )
+    }
+
     fun stopAutoCreateAutomationOnly() {
-        isAutoCreateRunning = false
-        isFreshCheckRunning = false
         for (idx in 0 until accountCount) {
-            evalJsSafely(
-                webViews[idx],
-                "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false;"
-            )
+            stopAutoCreateAutomationForPane(idx)
         }
     }
 
     fun clearAutoCreateTargets() {
-        isAutoCreateRunning = false
-        isFreshCheckRunning = false
-        activeTargetFullNumber = null
-        activeTargetNoPlusNumber = null
-        activeTargetFirstName = null
-        activeTargetLastName = null
-        activeTargetPassword = null
-        activeTargetGender = null
-        activeTargetOtp = null
-        for (idx in 0 until accountCount) {
+        for (idx in 0 until 5) {
+            paneTargets[idx] = PaneAutoTarget()
             evalJsSafely(
                 webViews[idx],
                 """
@@ -891,19 +1041,20 @@ class MultiAccountManager(
         copyToClipboard(label, text)
     }
 
-    private fun pushAutoFillTargetsToView(webView: WebView, forceFill: Boolean = false) {
-        val activeFlag = if (isAutoCreateRunning) "true" else "false"
-        val freshFlag = if (isFreshCheckRunning) "true" else "false"
-        val cleanDigits = activeTargetNoPlusNumber.orEmpty().filter { it.isDigit() }
+    private fun pushAutoFillTargetsToView(webView: WebView, paneIndex: Int, forceFill: Boolean = false) {
+        val target = targetFor(paneIndex)
+        val activeFlag = if (target.isAutoCreateRunning) "true" else "false"
+        val freshFlag = if (target.isFreshCheckRunning) "true" else "false"
+        val cleanDigits = target.noPlusNumber.orEmpty().filter { it.isDigit() }
         val dialRaw = com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits)
-        val full = JSONObject.quote(activeTargetFullNumber.orEmpty())
+        val full = JSONObject.quote(target.fullNumber.orEmpty())
         val noPlus = JSONObject.quote(cleanDigits)
         val dial = JSONObject.quote(dialRaw)
-        val firstName = JSONObject.quote(activeTargetFirstName.orEmpty())
-        val lastName = JSONObject.quote(activeTargetLastName.orEmpty())
-        val password = JSONObject.quote(activeTargetPassword.orEmpty())
-        val gender = JSONObject.quote(activeTargetGender.orEmpty())
-        val otp = JSONObject.quote(activeTargetOtp.orEmpty())
+        val firstName = JSONObject.quote(target.firstName.orEmpty())
+        val lastName = JSONObject.quote(target.lastName.orEmpty())
+        val password = JSONObject.quote(target.password.orEmpty())
+        val gender = JSONObject.quote(target.gender.orEmpty())
+        val otp = JSONObject.quote(target.otp.orEmpty())
         val force = if (forceFill) "true" else "false"
         val js = """
             (function() {
@@ -915,9 +1066,9 @@ class MultiAccountManager(
                 window.__eliteTargetFirstName = $firstName;
                 window.__eliteTargetLastName = $lastName;
                 window.__eliteTargetPassword = $password;
-                window.__eliteTargetBirthDay = $activeTargetBirthDay;
-                window.__eliteTargetBirthMonth = $activeTargetBirthMonth;
-                window.__eliteTargetBirthYear = $activeTargetBirthYear;
+                window.__eliteTargetBirthDay = ${target.birthDay};
+                window.__eliteTargetBirthMonth = ${target.birthMonth};
+                window.__eliteTargetBirthYear = ${target.birthYear};
                 window.__eliteTargetGender = $gender;
                 window.__eliteTargetOtp = $otp;
                 if (window.__eliteFreshCheckActive && window.__eliteRunFreshCheck) window.__eliteRunFreshCheck();
@@ -992,30 +1143,32 @@ class MultiAccountManager(
     }
 
     private fun collectFacebookCookies(paneIndex: Int): String {
-        val cm = getCookieManagerForPane(paneIndex)
-        cm.flush()
-        val domains = listOf(
-            "https://m.facebook.com",
-            "https://www.facebook.com",
-            "https://mbasic.facebook.com",
-            "https://limited.facebook.com"
-        )
-        val merged = linkedMapOf<String, String>()
-        for (domain in domains) {
-            val raw = cm.getCookie(domain) ?: continue
-            raw.split(";").forEach { part ->
-                val trimmed = part.trim()
-                val eqIdx = trimmed.indexOf('=')
-                if (eqIdx > 0) {
-                    val key = trimmed.substring(0, eqIdx).trim()
-                    val value = trimmed.substring(eqIdx + 1).trim()
-                    if (key.isNotEmpty()) {
-                        merged[key] = value
+        return runCatching {
+            val cm = getCookieManagerForPane(paneIndex)
+            runCatching { cm.flush() }
+            val domains = listOf(
+                "https://m.facebook.com",
+                "https://www.facebook.com",
+                "https://mbasic.facebook.com",
+                "https://limited.facebook.com"
+            )
+            val merged = linkedMapOf<String, String>()
+            for (domain in domains) {
+                val raw = runCatching { cm.getCookie(domain) }.getOrNull() ?: continue
+                raw.split(";").forEach { part ->
+                    val trimmed = part.trim()
+                    val eqIdx = trimmed.indexOf('=')
+                    if (eqIdx > 0) {
+                        val key = trimmed.substring(0, eqIdx).trim()
+                        val value = trimmed.substring(eqIdx + 1).trim()
+                        if (key.isNotEmpty()) {
+                            merged[key] = value
+                        }
                     }
                 }
             }
-        }
-        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }.getOrDefault("")
     }
 
     fun copyActiveAccountCookies(onResult: (success: Boolean, message: String) -> Unit) {
@@ -1028,13 +1181,12 @@ class MultiAccountManager(
             return
         }
 
-        // Fallback to document.cookie via JS if CookieManager returned empty
         val view = webViews[targetPane]
         if (view == null) {
             onResult(false, "No cookies found yet. Login first!")
             return
         }
-        view.evaluateJavascript("(function(){ return document.cookie || ''; })();") { result ->
+        evalJsSafely(view, "(function(){ return document.cookie || ''; })();") { result ->
             val cleaned = decodeJsString(result)
             if (cleaned.isNotBlank()) {
                 copyToClipboard("Facebook Cookies (FB #${targetPane + 1})", cleaned)
@@ -1055,12 +1207,19 @@ class MultiAccountManager(
             return
         }
 
-        // Fallback: inspect JS globals / profile link in active WebView
         val view = webViews[targetPane]
         if (view == null) {
             onResult(false, "Login to Facebook first to copy UID")
             return
         }
+        extractUidFromWebView(view, label = "Facebook UID (FB #${targetPane + 1})", onResult = onResult)
+    }
+
+    private fun extractUidFromWebView(
+        view: WebView,
+        label: String,
+        onResult: (success: Boolean, message: String) -> Unit
+    ) {
         val uidExtractJs = """
             (function() {
                 try {
@@ -1081,10 +1240,10 @@ class MultiAccountManager(
                 return '';
             })();
         """.trimIndent()
-        view.evaluateJavascript(uidExtractJs) { result ->
+        evalJsSafely(view, uidExtractJs) { result ->
             val uid = decodeJsString(result)
             if (uid.isNotBlank() && uid != "0") {
-                copyToClipboard("Facebook UID (FB #${targetPane + 1})", uid)
+                copyToClipboard(label, uid)
                 onResult(true, "UID copied: $uid")
             } else {
                 onResult(false, "UID not found. Please login to Facebook first.")
@@ -1102,8 +1261,10 @@ class MultiAccountManager(
     }
 
     private fun copyToClipboard(label: String, text: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        }
     }
 
     fun onPaneNavigated(sourcePane: Int, url: String?) {
@@ -1119,14 +1280,15 @@ class MultiAccountManager(
             for (idx in 0 until accountCount) {
                 if (idx == sourcePane) continue
                 val other = webViews[idx] ?: continue
-                val otherPath = extractSyncableFacebookPath(other.url)
+                val otherUrl = runCatching { other.url }.getOrNull()
+                val otherPath = extractSyncableFacebookPath(otherUrl)
                 if (otherPath != null && otherPath != targetPath && !isAuthOrCheckpointPath(otherPath)) {
                     val base = when {
                         isDesktopMode -> "https://www.facebook.com"
                         isForcedLiteMode -> "https://mbasic.facebook.com"
                         else -> "https://m.facebook.com"
                     }
-                    other.loadUrl(base + targetPath)
+                    runCatching { other.loadUrl(base + targetPath) }
                 }
             }
         }, delay)
@@ -1190,10 +1352,10 @@ class MultiAccountManager(
             }
             target.isReplayingTouch = true
             try {
-                target.dispatchTouchEvent(cloned)
+                runCatching { target.dispatchTouchEvent(cloned) }
             } finally {
                 target.isReplayingTouch = false
-                cloned.recycle()
+                runCatching { cloned.recycle() }
             }
         }
     }
@@ -1311,11 +1473,13 @@ class MultiAccountManager(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
                 val store = ProfileStore.getInstance()
-                for (i in 2..3) {
+                for (i in 2..5) {
                     store.getProfile("nusha_acc_$i")?.let { profile ->
-                        profile.webStorage.deleteAllData()
-                        profile.cookieManager.removeAllCookies {
-                            profile.cookieManager.flush()
+                        runCatching { profile.webStorage.deleteAllData() }
+                        runCatching {
+                            profile.cookieManager.removeAllCookies {
+                                runCatching { profile.cookieManager.flush() }
+                            }
                         }
                     }
                 }
@@ -1324,9 +1488,7 @@ class MultiAccountManager(
         }
 
         runCatching { WebStorage.getInstance().deleteAllData() }
-        val defaultCookies = CookieManager.getInstance()
-        defaultCookies.removeAllCookies {
-            defaultCookies.flush()
+        val finishClear: () -> Unit = {
             mainHandler.post {
                 val homeUrl = getInitialUrl()
                 for (idx in 0 until accountCount) {
@@ -1335,6 +1497,16 @@ class MultiAccountManager(
                 refreshBackState()
                 onComplete()
             }
+        }
+        val cookieRes = runCatching {
+            val defaultCookies = CookieManager.getInstance()
+            defaultCookies.removeAllCookies {
+                runCatching { defaultCookies.flush() }
+                finishClear()
+            }
+        }
+        if (cookieRes.isFailure) {
+            finishClear()
         }
     }
 

@@ -83,4 +83,47 @@ object VirtualNameGenerator {
             gender = gender
         )
     }
+
+    fun generateUniqueBatch(count: Int, countryHint: String? = null): List<VirtualIdentity> {
+        val target = count.coerceIn(1, 5)
+        val result = mutableListOf<VirtualIdentity>()
+        val usedNames = mutableSetOf<String>()
+        val usedDobs = mutableSetOf<String>()
+        var attempts = 0
+        while (result.size < target && attempts < 80) {
+            attempts++
+            var cand = generate(countryHint)
+            val dobKey = "${cand.birthDay}-${cand.birthMonth}-${cand.birthYear}"
+            if (cand.fullName in usedNames || dobKey in usedDobs) {
+                if (attempts > 40) {
+                    val altYear = 1994 + ((result.size + attempts) % 11)
+                    val altMonth = 1 + ((result.size * 3 + attempts) % 12)
+                    val altDay = 1 + ((result.size * 5 + attempts) % 28)
+                    cand = cand.copy(
+                        birthDay = altDay,
+                        birthMonth = altMonth,
+                        birthYear = altYear
+                    )
+                } else {
+                    continue
+                }
+            }
+            val finalDobKey = "${cand.birthDay}-${cand.birthMonth}-${cand.birthYear}"
+            if (cand.fullName !in usedNames && finalDobKey !in usedDobs) {
+                usedNames.add(cand.fullName)
+                usedDobs.add(finalDobKey)
+                result.add(cand)
+            }
+        }
+        while (result.size < target) {
+            val idx = result.size
+            val fallback = generate(countryHint).copy(
+                birthDay = ((idx * 4 + 3) % 27) + 1,
+                birthMonth = ((idx * 2 + 1) % 12) + 1,
+                birthYear = 1995 + (idx % 9)
+            )
+            result.add(fallback)
+        }
+        return result
+    }
 }

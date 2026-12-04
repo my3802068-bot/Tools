@@ -2,41 +2,69 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Facebook & Neon Cyber-Slate Palette
-val FbBlue = Color(0xFF1877F2)
-val FbBlueDark = Color(0xFF0D65D9)
+// Ultra-Premium 2026 Dark Luxury Color System
+val MidnightBg = Color(0xFF060913)
+val ObsidianSurface = Color(0xFF0C1220)
+val SlateCard = Color(0xFF121A2C)
+val SlateElevated = Color(0xFF182238)
+val HairlineBorder = Color(0xFF22304D)
+val HairlineSoft = Color(0xFF19243A)
+
+// Primary & Secondary Luxury Accents (Electric Blue, Royal Indigo, Soft Violet)
+val ElectricBlue = Color(0xFF2563EB)
+val ElectricBlueBright = Color(0xFF3B82F6)
+val ElectricBlueSoft = Color(0xFF60A5FA)
+val RoyalIndigo = Color(0xFF4F46E5)
+val SoftViolet = Color(0xFF8B5CF6)
+val SoftVioletBright = Color(0xFFA78BFA)
+
+// Typography Hierarchy
+val PureWhite = Color(0xFFF8FAFC)
+val SoftGray = Color(0xFF94A3B8)
+val MutedSlate = Color(0xFF64748B)
+
+// Semantic Status Accents
+val EmeraldSuccess = Color(0xFF10B981)
+val EmeraldBright = Color(0xFF34D399)
+val RoseAlert = Color(0xFFF43F5E)
+val RoseSoft = Color(0xFFFDA4AF)
+val AmberGold = Color(0xFFF59E0B)
+val AmberSoft = Color(0xFFFCD34D)
+
+// Core & Compatibility Tokens mapped cleanly to Luxury Palette
+val FbBlue = ElectricBlue
+val FbBlueDark = RoyalIndigo
 val FbBlueContainer = Color(0xFFE7F3FF)
 val FbBackgroundLight = Color(0xFFF0F2F5)
 val FbSurfaceLight = Color(0xFFFFFFFF)
 val FbTextPrimaryLight = Color(0xFF050505)
 val FbTextSecondaryLight = Color(0xFF65676B)
 
-val FbBackgroundDark = Color(0xFF070B16)
-val FbSurfaceDark = Color(0xFF101829)
-val FbSurfaceDarkElevated = Color(0xFF1A253B)
-val FbTextPrimaryDark = Color(0xFFF1F5F9)
-val FbTextSecondaryDark = Color(0xFF94A3B8)
+val FbBackgroundDark = MidnightBg
+val FbSurfaceDark = ObsidianSurface
+val FbSurfaceDarkElevated = SlateCard
+val FbTextPrimaryDark = PureWhite
+val FbTextSecondaryDark = SoftGray
 
-// Vivid Jewel Accent Tokens for E lite Options
-val NeonCyan = Color(0xFF38BDF8)
-val NeonCyanDeep = Color(0xFF0284C7)
-val NeonEmerald = Color(0xFF10B981)
-val NeonEmeraldBright = Color(0xFF34D399)
-val NeonViolet = Color(0xFFA78BFA)
-val NeonVioletDeep = Color(0xFF7C3AED)
-val NeonAmber = Color(0xFFFACC15)
-val NeonOrange = Color(0xFFFB923C)
-val NeonCoral = Color(0xFFF97316)
-val NeonRose = Color(0xFFFB7185)
+val NeonCyan = ElectricBlueSoft
+val NeonCyanDeep = ElectricBlue
+val NeonEmerald = EmeraldSuccess
+val NeonEmeraldBright = EmeraldBright
+val NeonViolet = SoftVioletBright
+val NeonVioletDeep = RoyalIndigo
+val NeonAmber = AmberSoft
+val NeonOrange = AmberGold
+val NeonCoral = RoyalIndigo
+val NeonRose = RoseAlert
 val NeonTeal = Color(0xFF2DD4BF)
 
 // Compatibility tokens
-val WinHeaderBlue = Color(0xFF0078D4)
-val WinHeaderDark = Color(0xFF2D2D2D)
-val WinCloseRed = Color(0xFFE81123)
-val WinMinimizeGray = Color(0xFF767676)
-val WinAccentCyan = Color(0xFF00B7C3)
-val CloudflareOrange = Color(0xFFF38020)
-val CloudflareOrangeDark = Color(0xFFD96B14)
-val CloudflareOrangeContainer = Color(0xFF3D230A)
-val VpnConnectedGreen = Color(0xFF10B981)
+val WinHeaderBlue = ElectricBlue
+val WinHeaderDark = ObsidianSurface
+val WinCloseRed = RoseAlert
+val WinMinimizeGray = MutedSlate
+val WinAccentCyan = ElectricBlueSoft
+val CloudflareOrange = AmberGold
+val CloudflareOrangeDark = Color(0xFFD97706)
+val CloudflareOrangeContainer = Color(0xFF2A1D0D)
+val VpnConnectedGreen = EmeraldSuccess

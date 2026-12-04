@@ -11,55 +11,62 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme =
-  darkColorScheme(
-    primary = FbBlue,
-    onPrimary = Color.White,
-    primaryContainer = FbBlueDark,
-    onPrimaryContainer = Color.White,
-    secondary = NeonCyan,
-    onSecondary = Color(0xFF041224),
-    tertiary = NeonEmerald,
-    onTertiary = Color.White,
-    background = FbBackgroundDark,
-    surface = FbSurfaceDark,
-    onBackground = FbTextPrimaryDark,
-    onSurface = FbTextPrimaryDark,
-    surfaceVariant = FbSurfaceDarkElevated,
-    onSurfaceVariant = FbTextSecondaryDark
-  )
+private val DarkColorScheme = darkColorScheme(
+    primary = ElectricBlue,
+    onPrimary = PureWhite,
+    primaryContainer = RoyalIndigo,
+    onPrimaryContainer = PureWhite,
+    secondary = SoftViolet,
+    onSecondary = PureWhite,
+    secondaryContainer = SlateElevated,
+    onSecondaryContainer = SoftVioletBright,
+    tertiary = EmeraldSuccess,
+    onTertiary = PureWhite,
+    background = MidnightBg,
+    onBackground = PureWhite,
+    surface = ObsidianSurface,
+    onSurface = PureWhite,
+    surfaceVariant = SlateCard,
+    onSurfaceVariant = SoftGray,
+    outline = HairlineBorder,
+    outlineVariant = HairlineSoft,
+    error = RoseAlert,
+    onError = PureWhite
+)
 
-private val LightColorScheme =
-  lightColorScheme(
-    primary = FbBlue,
+private val LightColorScheme = lightColorScheme(
+    primary = ElectricBlue,
     onPrimary = Color.White,
     primaryContainer = FbBlueContainer,
-    onPrimaryContainer = FbBlueDark,
-    secondary = NeonCyanDeep,
-    tertiary = NeonEmerald,
+    onPrimaryContainer = RoyalIndigo,
+    secondary = SoftViolet,
+    tertiary = EmeraldSuccess,
     background = FbBackgroundLight,
     surface = FbSurfaceLight,
     onBackground = FbTextPrimaryLight,
     onSurface = FbTextPrimaryLight,
     surfaceVariant = Color(0xFFE4E6EB),
     onSurfaceVariant = FbTextSecondaryLight
-  )
+)
 
 @Composable
 fun MyApplicationTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
-  dynamicColor: Boolean = false,
-  content: @Composable () -> Unit,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit,
 ) {
-  val colorScheme =
-    when {
-      dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-      }
-      darkTheme -> DarkColorScheme
-      else -> LightColorScheme
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            val context = LocalContext.current
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
     }
 
-  MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = Typography,
+        content = content
+    )
 }

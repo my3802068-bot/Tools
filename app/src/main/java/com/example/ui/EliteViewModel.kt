@@ -7,6 +7,7 @@ import com.example.data.ArzenNumberData
 import com.example.data.ArzenSmsApi
 import com.example.data.Cloud2009Api
 import com.example.data.CountryFlagHelper
+import com.example.data.CreatedAccountRecord
 import com.example.data.FacebookRangeItem
 import com.example.data.LiveConsoleHit
 import com.example.data.LocalEliteStore
@@ -21,7 +22,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,6 +49,31 @@ data class HistoryUiState(
     val error: String? = null
 )
 
+data class AccountSlotState(
+    val slotIndex: Int,
+    val sourcePanel: Int,
+    val selectedRange: FacebookRangeItem?,
+    val number: ArzenNumberData? = null,
+    val identity: VirtualIdentity,
+    val password: String,
+    val countryName: String = "",
+    val dialCode: String = "",
+    val flagEmoji: String = "🌍",
+    val otpCode: String = "",
+    val fullSmsMessage: String = "",
+    val statusText: String = "Preparing...",
+    val isAllocating: Boolean = true,
+    val isPollingOtp: Boolean = false,
+    val isSwapping: Boolean = false,
+    val isCheckingFresh: Boolean = false,
+    val isFreshVerified: Boolean = false,
+    val attemptNumber: Int = 1,
+    val error: String? = null
+) {
+    val dobFormatted: String
+        get() = "%02d/%02d/%04d".format(identity.birthDay, identity.birthMonth, identity.birthYear)
+}
+
 data class AutoCreateSessionState(
     val isActive: Boolean = false,
     val isAutoLoopActive: Boolean = false,
@@ -69,6 +94,24 @@ data class AutoCreateSessionState(
     val error: String? = null
 )
 
+enum class ConsoleLogLevel {
+    INFO,
+    SUCCESS,
+    WARNING,
+    ERROR
+}
+
+data class ConsoleLogEntry(
+    val id: Long,
+    val slotNumber: Int,
+    val number: String,
+    val flagEmoji: String,
+    val title: String,
+    val detail: String,
+    val level: ConsoleLogLevel,
+    val timeLabel: String
+)
+
 class EliteViewModel(
     private val localStore: LocalEliteStore,
     private val arzenApi: ArzenSmsApi,
@@ -80,6 +123,8 @@ class EliteViewModel(
     val customPassword: StateFlow<String> = localStore.customPassword
     val autoVirtualNameEnabled: StateFlow<Boolean> = localStore.autoVirtualNameEnabled
     val freshNumberCheckEnabled: StateFlow<Boolean> = localStore.freshNumberCheckEnabled
+    val batchAccountCount: StateFlow<Int> = localStore.batchAccountCount
+    val createdAccounts: StateFlow<List<CreatedAccountRecord>> = localStore.createdAccounts
 
     private val _selectedPanel = MutableStateFlow(0) // 0 = Source 1, 1 = Source 2, 2 = Source 3
     val selectedPanel: StateFlow<Int> = _selectedPanel.asStateFlow()
@@ -93,6 +138,14 @@ class EliteViewModel(
 
     fun setAutoCreateOnRangeSelect(enabled: Boolean) {
         _autoCreateOnRangeSelect.value = enabled
+    }
+
+    fun setBatchAccountCount(count: Int) {
+        localStore.setBatchAccountCount(count.coerceIn(1, 5))
+    }
+
+    fun clearCreatedAccountsConsole() {
+        localStore.clearCreatedAccounts()
     }
 
     private val _virtualIdentity = MutableStateFlow(VirtualNameGenerator.generate())
@@ -126,7 +179,15 @@ class EliteViewModel(
     private val _autoCreateState = MutableStateFlow(AutoCreateSessionState())
     val autoCreateState: StateFlow<AutoCreateSessionState> = _autoCreateState.asStateFlow()
 
+    private val _accountSlots = MutableStateFlow<List<AccountSlotState>>(emptyList())
+    val accountSlots: StateFlow<List<AccountSlotState>> = _accountSlots.asStateFlow()
+
+    private val _consoleLogs = MutableStateFlow<List<ConsoleLogEntry>>(emptyList())
+    val consoleLogs: StateFlow<List<ConsoleLogEntry>> = _consoleLogs.asStateFlow()
+
+    private var consoleLogSeq = 0L
     private var otpPollingJob: Job? = null
+    private val slotOtpJobs = mutableMapOf<Int, Job>()
     private var consolePollingJob: Job? = null
     private var smsLyticConsolePollingJob: Job? = null
     private var cloud2009ConsolePollingJob: Job? = null
@@ -135,6 +196,160 @@ class EliteViewModel(
     private var checkLoopActive: Boolean = false
     private val seenOtpKeys = mutableSetOf<String>()
     private var resendRequestedAtSec: Long = 0L
+
+    private var activeSlotOtpCallback: ((slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit)? = null
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                OtpWatchService.liveOtpEvents.collect { evt ->
+                    handleIncomingOtpEvent(evt.noPlusNumber, evt.otp, evt.message, evt.status)
+                }
+            }
+        }
+    }
+
+    fun clearConsoleLogs() {
+        _consoleLogs.value = emptyList()
+    }
+
+    fun appendConsoleLog(
+        slotIndex: Int,
+        number: String = "",
+        flagEmoji: String = "🌍",
+        title: String,
+        detail: String,
+        level: ConsoleLogLevel = ConsoleLogLevel.INFO
+    ) {
+        val cal = java.util.Calendar.getInstance()
+        val timeText = "%02d:%02d:%02d".format(
+            cal.get(java.util.Calendar.HOUR_OF_DAY),
+            cal.get(java.util.Calendar.MINUTE),
+            cal.get(java.util.Calendar.SECOND)
+        )
+        consoleLogSeq += 1L
+        val entry = ConsoleLogEntry(
+            id = consoleLogSeq,
+            slotNumber = slotIndex + 1,
+            number = number,
+            flagEmoji = flagEmoji.ifBlank { "🌍" },
+            title = title,
+            detail = detail,
+            level = level,
+            timeLabel = timeText
+        )
+        _consoleLogs.update { list -> (listOf(entry) + list).take(80) }
+    }
+
+    fun reportSlotError(slotIndex: Int, title: String, detail: String) {
+        val slot = _accountSlots.value.firstOrNull { it.slotIndex == slotIndex }
+        appendConsoleLog(
+            slotIndex = slotIndex,
+            number = slot?.number?.fullNumber.orEmpty(),
+            flagEmoji = slot?.flagEmoji ?: "⚠️",
+            title = title,
+            detail = detail,
+            level = ConsoleLogLevel.ERROR
+        )
+    }
+
+    private fun handleIncomingOtpEvent(
+        noPlusNumber: String,
+        otp: String,
+        message: String,
+        status: String
+    ) {
+        val cleanNoPlus = noPlusNumber.filter { it.isDigit() }
+        if (cleanNoPlus.isBlank()) return
+        val slots = _accountSlots.value
+        val matchedSlots = slots.filter {
+            it.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus
+        }
+
+        if (otp.isNotBlank()) {
+            localStore.updateCreatedAccountOtp(cleanNoPlus, otp, "Created • OTP Ready")
+            val firstMatched = matchedSlots.firstOrNull()
+            appendConsoleLog(
+                slotIndex = firstMatched?.slotIndex ?: 0,
+                number = firstMatched?.number?.fullNumber ?: "+$cleanNoPlus",
+                flagEmoji = firstMatched?.flagEmoji ?: "📩",
+                title = "OTP Received & Auto-Copied: $otp",
+                detail = "Account verified on ${firstMatched?.number?.fullNumber ?: "+$cleanNoPlus"}",
+                level = ConsoleLogLevel.SUCCESS
+            )
+            if (matchedSlots.isNotEmpty()) {
+                _accountSlots.update { currentList ->
+                    currentList.map { slot ->
+                        if (slot.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus) {
+                            val updatedNum = slot.number.copy(
+                                status = status.ifBlank { "success" },
+                                otp = otp,
+                                message = message
+                            )
+                            recordToHistory(updatedNum, sourcePanel = slot.sourcePanel, otp = otp, message = message)
+                            slot.copy(
+                                number = updatedNum,
+                                otpCode = otp,
+                                fullSmsMessage = message,
+                                isPollingOtp = false,
+                                isCheckingFresh = false,
+                                statusText = "OTP Ready & Copied: $otp"
+                            )
+                        } else slot
+                    }
+                }
+                matchedSlots.forEach { slot ->
+                    val updatedNum = slot.number?.copy(
+                        status = status.ifBlank { "success" },
+                        otp = otp,
+                        message = message
+                    ) ?: return@forEach
+                    activeSlotOtpCallback?.invoke(slot.slotIndex, otp, message, updatedNum)
+                }
+            }
+
+            val curNum = _autoCreateState.value.currentNumber
+            if (curNum != null && curNum.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus) {
+                val updated = curNum.copy(
+                    status = status.ifBlank { "success" },
+                    otp = otp,
+                    message = message
+                )
+                recordToHistory(updated, sourcePanel = _autoCreateState.value.sourcePanel, otp = otp, message = message)
+                _autoCreateState.update {
+                    it.copy(
+                        currentNumber = updated,
+                        otpCode = otp,
+                        fullSmsMessage = message,
+                        isPollingOtp = false,
+                        isCheckingFresh = false,
+                        isAutoLoopActive = false,
+                        statusText = "OTP Ready & Copied: $otp"
+                    )
+                }
+                if (matchedSlots.isEmpty()) {
+                    activeSlotOtpCallback?.invoke(0, otp, message, updated)
+                }
+            }
+        } else if (status.isNotBlank()) {
+            val firstMatched = matchedSlots.firstOrNull()
+            appendConsoleLog(
+                slotIndex = firstMatched?.slotIndex ?: 0,
+                number = firstMatched?.number?.fullNumber ?: "+$cleanNoPlus",
+                flagEmoji = firstMatched?.flagEmoji ?: "⚠️",
+                title = "Number Status: $status",
+                detail = message.ifBlank { "Number stopped or expired ($status)" },
+                level = ConsoleLogLevel.ERROR
+            )
+            _accountSlots.update { currentList ->
+                currentList.map { slot ->
+                    if (slot.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus) {
+                        slot.copy(isPollingOtp = false, isCheckingFresh = false, statusText = "Number $status")
+                    } else slot
+                }
+            }
+        }
+    }
 
     fun consumePendingAutoCopyOtp(): Pair<String, String>? {
         val pending = localStore.peekPendingAutoCopyOtp() ?: return null
@@ -178,9 +393,9 @@ class EliteViewModel(
 
     fun activeSelectedRange(): FacebookRangeItem? {
         return when (_selectedPanel.value) {
-            1 -> _smsLyticRangesState.value.selectedRange ?: _smsLyticRangesState.value.ranges.firstOrNull()
-            2 -> _cloud2009RangesState.value.selectedRange ?: _cloud2009RangesState.value.ranges.firstOrNull()
-            else -> _rangesState.value.selectedRange ?: _rangesState.value.ranges.firstOrNull()
+            1 -> _smsLyticRangesState.value.selectedRange
+            2 -> _cloud2009RangesState.value.selectedRange
+            else -> _rangesState.value.selectedRange
         }
     }
 
@@ -585,6 +800,10 @@ class EliteViewModel(
         }
     }
 
+    fun setSlotOtpCallback(callback: ((slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit)?) {
+        activeSlotOtpCallback = callback
+    }
+
     fun turnOffAutoCreateManualMode() {
         _autoCreateState.update { current ->
             if (!current.isActive) {
@@ -606,10 +825,11 @@ class EliteViewModel(
     fun toggleAutoCreate(
         onTurnedOffManual: () -> Unit,
         onResumeExisting: () -> Unit,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
         onFallbackError: (String) -> Unit
     ) {
+        activeSlotOtpCallback = onSlotOtpReceived
         val current = _autoCreateState.value
         if (current.isAutoLoopActive) {
             turnOffAutoCreateManualMode()
@@ -632,237 +852,237 @@ class EliteViewModel(
 
         startOneTapAutoCreate(
             runAutomation = true,
-            onSessionReady = onSessionReady,
-            onOtpReceived = onOtpReceived,
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived,
             onFallbackError = onFallbackError
         )
     }
 
-    fun onNumberFreshVerified() {
+    fun startAutoCreate(
+        onResumeExisting: () -> Unit,
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
+        onFallbackError: (String) -> Unit
+    ) {
+        activeSlotOtpCallback = onSlotOtpReceived
+        val chosenRange = activeSelectedRange()
+        if (chosenRange == null) {
+            _autoCreateState.update {
+                it.copy(
+                    isActive = false,
+                    isAutoLoopActive = false,
+                    isAllocating = false,
+                    statusText = "Select Country Range First",
+                    error = null
+                )
+            }
+            appendConsoleLog(
+                slotIndex = 0,
+                flagEmoji = "🌐",
+                title = "Range Not Selected",
+                detail = "Please select a Country Range first before starting",
+                level = ConsoleLogLevel.WARNING
+            )
+            onFallbackError("Please select a Country Range first!")
+            return
+        }
+
+        val current = _autoCreateState.value
+        val pendingNum = current.currentNumber
+        if (current.isActive && pendingNum != null && pendingNum.status == "pending" && current.otpCode.isBlank()) {
+            _autoCreateState.update {
+                it.copy(
+                    isAutoLoopActive = true,
+                    isCheckingFresh = false,
+                    statusText = "Auto Create ON • Filling Name, DOB, Number, Pass..."
+                )
+            }
+            appendConsoleLog(
+                slotIndex = 0,
+                number = pendingNum.fullNumber,
+                title = "Resumed Account Creation",
+                detail = "Continuing registration on ${pendingNum.fullNumber}",
+                level = ConsoleLogLevel.INFO
+            )
+            onResumeExisting()
+            return
+        }
+
+        startOneTapAutoCreate(
+            runAutomation = true,
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived,
+            onFallbackError = onFallbackError
+        )
+    }
+
+    fun onNumberFreshVerified(slotIndex: Int = 0) {
         val shouldRunAuto = checkLoopActive || _autoCreateState.value.isAutoLoopActive
-        _autoCreateState.update { current ->
-            if (!current.isActive) current
-            else current.copy(
-                isCheckingFresh = false,
-                isFreshVerified = true,
-                isAutoLoopActive = shouldRunAuto,
-                statusText = if (shouldRunAuto) {
-                    "✅ Fresh number! Auto-creating via limited.facebook.com..."
-                } else {
-                    "✅ Fresh number verified! Ready for signup"
-                }
-            )
+        val matched = _accountSlots.value.firstOrNull { it.slotIndex == slotIndex }
+        appendConsoleLog(
+            slotIndex = slotIndex,
+            number = matched?.number?.fullNumber.orEmpty(),
+            flagEmoji = matched?.flagEmoji ?: "✅",
+            title = "Fresh Number Verified",
+            detail = "${matched?.number?.fullNumber.orEmpty()} has no Facebook account • Creating...",
+            level = ConsoleLogLevel.SUCCESS
+        )
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex) {
+                    s.copy(
+                        isCheckingFresh = false,
+                        isFreshVerified = true,
+                        statusText = if (shouldRunAuto) "✅ Fresh! Auto-creating..." else "✅ Fresh number ready"
+                    )
+                } else s
+            }
+        }
+        if (slotIndex == 0) {
+            _autoCreateState.update { current ->
+                if (!current.isActive) current
+                else current.copy(
+                    isCheckingFresh = false,
+                    isFreshVerified = true,
+                    isAutoLoopActive = shouldRunAuto,
+                    statusText = if (shouldRunAuto) {
+                        "✅ Fresh number! Auto-creating via limited.facebook.com..."
+                    } else {
+                        "✅ Fresh number verified! Ready for signup"
+                    }
+                )
+            }
         }
     }
 
-    fun onFreshCheckTimedOut() {
-        _autoCreateState.update { current ->
-            if (!current.isActive || !current.isCheckingFresh) current
-            else current.copy(
-                isCheckingFresh = false,
-                statusText = if (current.isAutoLoopActive || checkLoopActive) {
-                    "Opening limited.facebook.com/reg/ (duplicate guard active)..."
-                } else {
-                    "Manual mode • ${current.currentNumber?.fullNumber.orEmpty()}"
-                }
-            )
+    fun onFreshCheckTimedOut(slotIndex: Int = 0) {
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex && s.isCheckingFresh) {
+                    s.copy(isCheckingFresh = false, statusText = "Opening limited.facebook.com/reg/...")
+                } else s
+            }
+        }
+        if (slotIndex == 0) {
+            _autoCreateState.update { current ->
+                if (!current.isActive || !current.isCheckingFresh) current
+                else current.copy(
+                    isCheckingFresh = false,
+                    statusText = if (current.isAutoLoopActive || checkLoopActive) {
+                        "Opening limited.facebook.com/reg/ (duplicate guard active)..."
+                    } else {
+                        "Manual mode • ${current.currentNumber?.fullNumber.orEmpty()}"
+                    }
+                )
+            }
         }
     }
 
-    fun beginManualFreshCheck() {
+    fun beginManualFreshCheck(slotIndex: Int = 0) {
         checkLoopActive = true
-        _autoCreateState.update { current ->
-            if (!current.isActive || current.currentNumber == null) current
-            else current.copy(
-                isCheckingFresh = true,
-                isFreshVerified = false,
-                isAutoLoopActive = true,
-                statusText = "Checking if ${current.currentNumber.fullNumber} already has FB..."
-            )
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex && s.number != null) {
+                    s.copy(
+                        isCheckingFresh = true,
+                        isFreshVerified = false,
+                        statusText = "Checking if ${s.number.fullNumber} already has FB..."
+                    )
+                } else s
+            }
+        }
+        if (slotIndex == 0) {
+            _autoCreateState.update { current ->
+                if (!current.isActive || current.currentNumber == null) current
+                else current.copy(
+                    isCheckingFresh = true,
+                    isFreshVerified = false,
+                    isAutoLoopActive = true,
+                    statusText = "Checking if ${current.currentNumber.fullNumber} already has FB..."
+                )
+            }
         }
     }
 
-    fun onOtpScreenReached() {
-        _autoCreateState.update { current ->
-            if (!current.isActive) current
-            else current.copy(
-                isAutoLoopActive = false,
-                isCheckingFresh = false,
-                statusText = if (current.otpCode.isNotBlank()) {
-                    "OTP Ready: ${current.otpCode} • Auto Create OFF"
-                } else {
-                    "OTP option reached • Auto Create OFF (Manual mode)"
-                }
-            )
+    fun onOtpScreenReached(slotIndex: Int = 0) {
+        val slotObj = _accountSlots.value.firstOrNull { it.slotIndex == slotIndex }
+        val slotNum = slotObj?.number
+        if (slotNum != null) {
+            localStore.updateCreatedAccountStatus(slotNum.noPlusNumber, "OTP Step • Waiting SMS")
+        }
+        appendConsoleLog(
+            slotIndex = slotIndex,
+            number = slotNum?.fullNumber.orEmpty(),
+            flagEmoji = slotObj?.flagEmoji ?: "📲",
+            title = "Account Submitted • Waiting OTP",
+            detail = "OTP confirmation reached for ${slotNum?.fullNumber ?: "Slot #${slotIndex + 1}"}",
+            level = ConsoleLogLevel.SUCCESS
+        )
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex) {
+                    s.copy(
+                        isCheckingFresh = false,
+                        statusText = if (s.otpCode.isNotBlank()) "OTP Ready: ${s.otpCode}" else "OTP Step • Waiting SMS"
+                    )
+                } else s
+            }
+        }
+        val allReachedOrSingle = _accountSlots.value.size <= 1 || slotIndex == 0
+        if (allReachedOrSingle) {
+            _autoCreateState.update { current ->
+                if (!current.isActive) current
+                else current.copy(
+                    isAutoLoopActive = false,
+                    isCheckingFresh = false,
+                    statusText = if (current.otpCode.isNotBlank()) {
+                        "OTP Ready: ${current.otpCode} • Auto Create OFF"
+                    } else {
+                        "OTP option reached • Auto Create OFF (Manual mode)"
+                    }
+                )
+            }
         }
     }
 
     fun startOneTapAutoCreate(
         runAutomation: Boolean = true,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
         onFallbackError: (String) -> Unit
     ) {
-        val activePanel = _selectedPanel.value
-        when (activePanel) {
-            1 -> {
-                val chosen = _smsLyticRangesState.value.selectedRange ?: _smsLyticRangesState.value.ranges.firstOrNull()
-                if (chosen != null) {
-                    startSmsLyticAutoCreateWithRange(chosen, runAutomation, onSessionReady, onOtpReceived)
+        activeSlotOtpCallback = onSlotOtpReceived
+        val chosen = activeSelectedRange()
+        if (chosen == null) {
+            _autoCreateState.update {
+                it.copy(
+                    isActive = false,
+                    isAutoLoopActive = false,
+                    isAllocating = false,
+                    statusText = "Select Country Range First",
+                    error = null
+                )
+            }
+            appendConsoleLog(
+                slotIndex = 0,
+                flagEmoji = "🌐",
+                title = "Range Not Selected",
+                detail = "Please select a Country Range first before starting",
+                level = ConsoleLogLevel.WARNING
+            )
+            onFallbackError("Please select a Country Range first!")
+            return
+        }
+
+        when (_selectedPanel.value) {
+            1 -> startSmsLyticAutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
+            2 -> startCloud2009AutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
+            else -> {
+                if (!arzenApi.isApiKeyConfigured()) {
+                    onFallbackError("ARZEN_SMS_API_KEY missing in Secrets panel")
                     return
                 }
-                otpPollingJob?.cancel()
-                val identity = prepareIdentityForSession(null)
-                val password = localStore.customPassword.value
-                _autoCreateState.value = AutoCreateSessionState(
-                    isActive = true,
-                    isAutoLoopActive = runAutomation,
-                    sourcePanel = 1,
-                    virtualIdentity = identity,
-                    passwordUsed = password,
-                    statusText = "Finding top 🔥 Facebook range on Source 2...",
-                    isAllocating = true,
-                    attemptNumber = 1
-                )
-                otpPollingJob = viewModelScope.launch {
-                    smsLyticApi.fetchActiveRanges().onSuccess { list ->
-                        val mapped = list.map { sl ->
-                            FacebookRangeItem(
-                                range = sl.range,
-                                prefix = sl.range.replace("X", "", ignoreCase = true),
-                                country = sl.country,
-                                dial = sl.dialCode,
-                                count = sl.hits,
-                                lastAt = sl.lastAt,
-                                bulk = false,
-                                isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
-                                flagEmoji = sl.flagEmoji
-                            )
-                        }
-                        _smsLyticRangesState.update { it.copy(isLoading = false, ranges = mapped, error = null) }
-                        val best = mapped.firstOrNull()
-                        if (best == null) {
-                            _autoCreateState.update { it.copy(isAllocating = false, isAutoLoopActive = false, statusText = "No active FB ranges", error = "No active Facebook ranges on Source 2") }
-                            onFallbackError("No active Facebook ranges on Source 2")
-                        } else {
-                            startSmsLyticAutoCreateWithRange(best, runAutomation, onSessionReady, onOtpReceived)
-                        }
-                    }.onFailure { err ->
-                        val msg = err.message ?: "Failed to load Source 2 ranges"
-                        _autoCreateState.update { it.copy(isAllocating = false, isAutoLoopActive = false, statusText = "Range load failed", error = msg) }
-                        onFallbackError(msg)
-                    }
-                }
-                return
-            }
-            2 -> {
-                val chosen = _cloud2009RangesState.value.selectedRange ?: _cloud2009RangesState.value.ranges.firstOrNull()
-                if (chosen != null) {
-                    startCloud2009AutoCreateWithRange(chosen, runAutomation, onSessionReady, onOtpReceived)
-                    return
-                }
-                otpPollingJob?.cancel()
-                val identity = prepareIdentityForSession(null)
-                val password = localStore.customPassword.value
-                _autoCreateState.value = AutoCreateSessionState(
-                    isActive = true,
-                    isAutoLoopActive = runAutomation,
-                    sourcePanel = 2,
-                    virtualIdentity = identity,
-                    passwordUsed = password,
-                    statusText = "Finding top 🔥 Facebook range on Source 3...",
-                    isAllocating = true,
-                    attemptNumber = 1
-                )
-                otpPollingJob = viewModelScope.launch {
-                    cloud2009Api.fetchActiveRanges().onSuccess { list ->
-                        val mapped = list.map { sl ->
-                            FacebookRangeItem(
-                                range = sl.range,
-                                prefix = sl.range.replace("X", "", ignoreCase = true),
-                                country = sl.country,
-                                dial = sl.dialCode,
-                                count = sl.hits,
-                                lastAt = sl.lastAt,
-                                bulk = false,
-                                isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
-                                flagEmoji = sl.flagEmoji
-                            )
-                        }
-                        _cloud2009RangesState.update { it.copy(isLoading = false, ranges = mapped, error = null) }
-                        val best = mapped.firstOrNull()
-                        if (best == null) {
-                            _autoCreateState.update { it.copy(isAllocating = false, isAutoLoopActive = false, statusText = "No active FB ranges", error = "No active Facebook ranges on Source 3") }
-                            onFallbackError("No active Facebook ranges on Source 3")
-                        } else {
-                            startCloud2009AutoCreateWithRange(best, runAutomation, onSessionReady, onOtpReceived)
-                        }
-                    }.onFailure { err ->
-                        val msg = err.message ?: "Failed to load Source 3 ranges"
-                        _autoCreateState.update { it.copy(isAllocating = false, isAutoLoopActive = false, statusText = "Range load failed", error = msg) }
-                        onFallbackError(msg)
-                    }
-                }
-                return
-            }
-        }
-
-        // Source 1
-        val currentSelected = _rangesState.value.selectedRange
-        if (currentSelected != null) {
-            startAutoCreateWithRange(currentSelected, runAutomation, onSessionReady, onOtpReceived)
-            return
-        }
-
-        val cachedTop = _rangesState.value.ranges.firstOrNull()
-        if (cachedTop != null) {
-            startAutoCreateWithRange(cachedTop, runAutomation, onSessionReady, onOtpReceived)
-            return
-        }
-
-        if (!arzenApi.isApiKeyConfigured()) {
-            onFallbackError("ARZEN_SMS_API_KEY missing in Secrets panel")
-            return
-        }
-
-        otpPollingJob?.cancel()
-        val identity = prepareIdentityForSession(null)
-        val password = localStore.customPassword.value
-        _autoCreateState.value = AutoCreateSessionState(
-            isActive = true,
-            isAutoLoopActive = runAutomation,
-            sourcePanel = 0,
-            virtualIdentity = identity,
-            passwordUsed = password,
-            statusText = "Finding top Hot FB range...",
-            isAllocating = true,
-            attemptNumber = 1
-        )
-
-        otpPollingJob = viewModelScope.launch {
-            val res = arzenApi.fetchFacebookRanges()
-            res.onSuccess { list ->
-                _rangesState.update { it.copy(isLoading = false, ranges = list, error = null) }
-                val bestRange = list.firstOrNull()
-                if (bestRange == null) {
-                    _autoCreateState.update {
-                        it.copy(
-                            isAllocating = false,
-                            isAutoLoopActive = false,
-                            statusText = "No active FB ranges found",
-                            error = "No active Facebook ranges available right now"
-                        )
-                    }
-                    onFallbackError("No active Facebook ranges available right now")
-                } else {
-                    startAutoCreateWithRange(bestRange, runAutomation, onSessionReady, onOtpReceived)
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: "Failed to load Facebook ranges"
-                _autoCreateState.update {
-                    it.copy(isAllocating = false, isAutoLoopActive = false, statusText = "Range load failed", error = msg)
-                }
-                onFallbackError(msg)
+                startAutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
             }
         }
     }
@@ -870,117 +1090,57 @@ class EliteViewModel(
     fun startAutoCreateWithRange(
         rangeItem: FacebookRangeItem,
         runAutomation: Boolean = true,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
-        otpPollingJob?.cancel()
-        appContext?.let { OtpWatchService.stopWatching(it) }
-        seenOtpKeys.clear()
-        resendRequestedAtSec = 0L
-        lastAutoSwapMs = 0L
-        lastSwappedNoPlusNumber = ""
-        checkLoopActive = false
-        _selectedPanel.value = 0
-        val identity = prepareIdentityForSession(rangeItem.country)
-        val password = localStore.customPassword.value
-
         _rangesState.update { it.copy(selectedRange = rangeItem) }
-        _autoCreateState.value = AutoCreateSessionState(
-            isActive = true,
-            isAutoLoopActive = runAutomation,
+        startMultiAccountBatch(
+            rangeItem = rangeItem,
             sourcePanel = 0,
-            selectedRange = rangeItem,
-            virtualIdentity = identity,
-            passwordUsed = password,
-            statusText = if (runAutomation) {
-                "Auto creating ${identity.fullName} • ${rangeItem.flagEmoji} ${rangeItem.range}..."
-            } else {
-                "Manual mode: Getting number • ${rangeItem.flagEmoji} ${rangeItem.range}..."
-            },
-            isAllocating = true,
-            attemptNumber = 1
+            runAutomation = runAutomation,
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived
         )
-        allocateAndPollArzen(rangeItem, identity, password, attempt = 1, runAutomation = runAutomation, onSessionReady, onOtpReceived)
     }
 
     fun startSmsLyticAutoCreateWithRange(
         rangeItem: FacebookRangeItem,
         runAutomation: Boolean = true,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
-        otpPollingJob?.cancel()
-        appContext?.let { OtpWatchService.stopWatching(it) }
-        seenOtpKeys.clear()
-        resendRequestedAtSec = 0L
-        lastAutoSwapMs = 0L
-        lastSwappedNoPlusNumber = ""
-        checkLoopActive = false
-        _selectedPanel.value = 1
-        val identity = prepareIdentityForSession(rangeItem.country)
-        val password = localStore.customPassword.value
-
         _smsLyticRangesState.update { it.copy(selectedRange = rangeItem) }
-        _autoCreateState.value = AutoCreateSessionState(
-            isActive = true,
-            isAutoLoopActive = runAutomation,
+        startMultiAccountBatch(
+            rangeItem = rangeItem,
             sourcePanel = 1,
-            selectedRange = rangeItem,
-            virtualIdentity = identity,
-            passwordUsed = password,
-            statusText = if (runAutomation) {
-                "Source 2: Auto creating ${identity.fullName} • ${rangeItem.flagEmoji} ${rangeItem.range}..."
-            } else {
-                "Source 2 Manual: Getting number • ${rangeItem.flagEmoji} ${rangeItem.range}..."
-            },
-            isAllocating = true,
-            attemptNumber = 1
+            runAutomation = runAutomation,
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived
         )
-        allocateAndPollSmsLytic(rangeItem, identity, password, attempt = 1, runAutomation = runAutomation, onSessionReady, onOtpReceived)
     }
 
     fun startCloud2009AutoCreateWithRange(
         rangeItem: FacebookRangeItem,
         runAutomation: Boolean = true,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
-        otpPollingJob?.cancel()
-        appContext?.let { OtpWatchService.stopWatching(it) }
-        seenOtpKeys.clear()
-        resendRequestedAtSec = 0L
-        lastAutoSwapMs = 0L
-        lastSwappedNoPlusNumber = ""
-        checkLoopActive = false
-        _selectedPanel.value = 2
-        val identity = prepareIdentityForSession(rangeItem.country)
-        val password = localStore.customPassword.value
-
         _cloud2009RangesState.update { it.copy(selectedRange = rangeItem) }
-        _autoCreateState.value = AutoCreateSessionState(
-            isActive = true,
-            isAutoLoopActive = runAutomation,
+        startMultiAccountBatch(
+            rangeItem = rangeItem,
             sourcePanel = 2,
-            selectedRange = rangeItem,
-            virtualIdentity = identity,
-            passwordUsed = password,
-            statusText = if (runAutomation) {
-                "Source 3: Auto creating ${identity.fullName} • ${rangeItem.flagEmoji} ${rangeItem.range}..."
-            } else {
-                "Source 3 Manual: Getting number • ${rangeItem.flagEmoji} ${rangeItem.range}..."
-            },
-            isAllocating = true,
-            attemptNumber = 1
+            runAutomation = runAutomation,
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived
         )
-        allocateAndPollCloud2009(rangeItem, identity, password, attempt = 1, runAutomation = runAutomation, onSessionReady, onOtpReceived)
     }
 
     fun startAutoCreateFromRangeString(
         rangeCode: String,
         country: String,
         runAutomation: Boolean = true,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         val cleanRange = rangeCode.trim()
         val resolvedCountry = CountryFlagHelper.countryNameFor(country, cleanRange)
@@ -996,354 +1156,363 @@ class EliteViewModel(
                 isHot = true,
                 flagEmoji = CountryFlagHelper.flagFor(resolvedCountry, cleanRange)
             )
-        startAutoCreateWithRange(item, runAutomation, onSessionReady, onOtpReceived)
+        startAutoCreateWithRange(item, runAutomation, onSlotSessionReady, onSlotOtpReceived)
     }
 
-    fun swapToFreshNumber(
-        reason: String,
-        isAutoDetectedDuplicate: Boolean,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+    private fun startMultiAccountBatch(
+        rangeItem: FacebookRangeItem,
+        sourcePanel: Int,
+        runAutomation: Boolean,
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
-        val currentState = _autoCreateState.value
-        val rangeItem = currentState.selectedRange ?: return
-        if (!currentState.isActive || currentState.isAllocating || currentState.isSwapping) return
-
-        val previousNumber = currentState.currentNumber
-        if (isAutoDetectedDuplicate && previousNumber != null) {
-            localStore.markNumberKnownUsed(previousNumber.noPlusNumber)
-        }
-
-        val now = System.currentTimeMillis()
-        if (isAutoDetectedDuplicate) {
-            if (previousNumber != null &&
-                previousNumber.noPlusNumber.isNotBlank() &&
-                previousNumber.noPlusNumber == lastSwappedNoPlusNumber &&
-                now - lastAutoSwapMs < 5000L
-            ) {
-                return
-            }
-            if (currentState.attemptNumber >= 15) {
-                checkLoopActive = false
-                _autoCreateState.update {
-                    it.copy(
-                        isCheckingFresh = false,
-                        isAutoLoopActive = false,
-                        statusText = "Tried 15 numbers — tap Swap manually or change range",
-                        error = "All checked numbers already had Facebook accounts"
-                    )
-                }
-                return
-            }
-            lastAutoSwapMs = now
-            lastSwappedNoPlusNumber = previousNumber?.noPlusNumber.orEmpty()
-            checkLoopActive = true
-        }
-
         otpPollingJob?.cancel()
+        slotOtpJobs.values.forEach { it.cancel() }
+        slotOtpJobs.clear()
         appContext?.let { OtpWatchService.stopWatching(it) }
         seenOtpKeys.clear()
         resendRequestedAtSec = 0L
-        val nextAttempt = currentState.attemptNumber + 1
-        val identity = currentState.virtualIdentity ?: prepareIdentityForSession(rangeItem.country)
-        val password = currentState.passwordUsed.ifBlank { localStore.customPassword.value }
-        val panel = currentState.sourcePanel
-        val keepAutomation = if (isAutoDetectedDuplicate) true else currentState.isAutoLoopActive
+        lastAutoSwapMs = 0L
+        lastSwappedNoPlusNumber = ""
+        checkLoopActive = false
+        _selectedPanel.value = sourcePanel
+        activeSlotOtpCallback = onSlotOtpReceived
 
-        _autoCreateState.update {
-            it.copy(
-                isAutoLoopActive = keepAutomation,
-                isSwapping = true,
-                isPollingOtp = false,
-                isCheckingFresh = false,
-                isFreshVerified = false,
-                otpCode = "",
-                fullSmsMessage = "",
-                statusText = "$reason → Fetching fresh number (#$nextAttempt)...",
-                error = null
+        val batchCount = localStore.batchAccountCount.value.coerceIn(1, 5)
+        val identities = if (batchCount == 1) {
+            listOf(prepareIdentityForSession(rangeItem.country))
+        } else {
+            VirtualNameGenerator.generateUniqueBatch(batchCount, rangeItem.country)
+        }
+        val password = localStore.customPassword.value
+
+        val resolvedCountry = CountryFlagHelper.countryNameFor(rangeItem.country, rangeItem.dial.ifBlank { rangeItem.prefix })
+        val resolvedDial = rangeItem.dial.ifBlank { CountryFlagHelper.dialCodeFor(resolvedCountry, rangeItem.prefix) }
+        val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, resolvedDial.ifBlank { rangeItem.prefix })
+
+        val initialSlots = identities.mapIndexed { idx, idn ->
+            AccountSlotState(
+                slotIndex = idx,
+                sourcePanel = sourcePanel,
+                selectedRange = rangeItem,
+                number = null,
+                identity = idn,
+                password = password,
+                countryName = resolvedCountry,
+                dialCode = resolvedDial,
+                flagEmoji = resolvedFlag,
+                statusText = "Getting number #${idx + 1}/$batchCount...",
+                isAllocating = true,
+                isPollingOtp = false
             )
         }
+        _accountSlots.value = initialSlots
+        _virtualIdentity.value = identities.first()
 
-        viewModelScope.launch {
-            if (panel == 0 && previousNumber != null && previousNumber.status == "pending") {
-                arzenApi.cancelNumber(previousNumber.id)
-            }
-            when (panel) {
-                1 -> allocateAndPollSmsLytic(rangeItem, identity, password, nextAttempt, keepAutomation, onSessionReady, onOtpReceived)
-                2 -> allocateAndPollCloud2009(rangeItem, identity, password, nextAttempt, keepAutomation, onSessionReady, onOtpReceived)
-                else -> allocateAndPollArzen(rangeItem, identity, password, nextAttempt, keepAutomation, onSessionReady, onOtpReceived)
-            }
-        }
-    }
+        _autoCreateState.value = AutoCreateSessionState(
+            isActive = true,
+            isAutoLoopActive = runAutomation,
+            sourcePanel = sourcePanel,
+            selectedRange = rangeItem,
+            virtualIdentity = identities.first(),
+            passwordUsed = password,
+            statusText = if (batchCount > 1) {
+                "Allocating $batchCount accounts • ${rangeItem.flagEmoji} ${rangeItem.range}..."
+            } else if (runAutomation) {
+                "Auto creating ${identities.first().fullName} • ${rangeItem.flagEmoji} ${rangeItem.range}..."
+            } else {
+                "Manual mode: Getting number • ${rangeItem.flagEmoji} ${rangeItem.range}..."
+            },
+            isAllocating = true,
+            attemptNumber = 1
+        )
 
-    private fun allocateAndPollArzen(
-        rangeItem: FacebookRangeItem,
-        identity: VirtualIdentity,
-        password: String,
-        attempt: Int,
-        runAutomation: Boolean,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
-    ) {
+        appContext?.let { OtpWatchService.startKeepAlive(it, "${batchCount}x • ${rangeItem.range}") }
+        appendConsoleLog(
+            slotIndex = 0,
+            flagEmoji = resolvedFlag,
+            title = "Start ${batchCount}x Account Create",
+            detail = "Range: ${rangeItem.range} ($resolvedCountry)",
+            level = ConsoleLogLevel.INFO
+        )
+
         otpPollingJob = viewModelScope.launch {
-            var allocated: ArzenNumberData? = null
-            var currentAttempt = attempt
-            val freshCheckEnabled = localStore.freshNumberCheckEnabled.value
+            val usedBatchNumbers = mutableSetOf<String>()
+            val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
 
-            for (retryIdx in 0 until 5) {
-                val res = arzenApi.requestFacebookNumber(rangeItem.range)
-                if (res.isFailure) {
-                    val err = res.exceptionOrNull()
+            for (slotIdx in 0 until batchCount) {
+                if (!isActive) break
+                val slotIdentity = identities[slotIdx]
+                val allocResult = allocateDistinctNumberForSlot(
+                    rangeItem = rangeItem,
+                    sourcePanel = sourcePanel,
+                    excludedNumbers = usedBatchNumbers,
+                    onAttemptStatus = { status ->
+                        _accountSlots.update { list ->
+                            list.map { s -> if (s.slotIndex == slotIdx) s.copy(statusText = status) else s }
+                        }
+                    }
+                )
+
+                val allocated = allocResult.getOrNull()
+                if (allocated == null) {
+                    val errMsg = allocResult.exceptionOrNull()?.message ?: "Number allocation failed"
+                    appendConsoleLog(
+                        slotIndex = slotIdx,
+                        flagEmoji = resolvedFlag,
+                        title = "Account Failed • No Number",
+                        detail = errMsg,
+                        level = ConsoleLogLevel.ERROR
+                    )
+                    _accountSlots.update { list ->
+                        list.map { s ->
+                            if (s.slotIndex == slotIdx) {
+                                s.copy(isAllocating = false, isPollingOtp = false, statusText = "Failed", error = errMsg)
+                            } else s
+                        }
+                    }
+                    if (slotIdx == 0) {
+                        _autoCreateState.update {
+                            it.copy(
+                                isAllocating = false,
+                                isAutoLoopActive = false,
+                                statusText = "Failed to get number",
+                                error = errMsg
+                            )
+                        }
+                    }
+                    continue
+                }
+
+                usedBatchNumbers.add(allocated.noPlusNumber)
+                recordToHistory(allocated, sourcePanel = sourcePanel)
+
+                val slotCountry = CountryFlagHelper.countryNameFor(allocated.country.ifBlank { rangeItem.country }, allocated.noPlusNumber.ifBlank { rangeItem.range })
+                val slotDial = allocated.dial.takeIf { it.isNotBlank() }?.let { if (it.startsWith("+")) it else "+$it" }
+                    ?: CountryFlagHelper.dialCodeFor(slotCountry, allocated.noPlusNumber.ifBlank { rangeItem.range })
+                val slotFlag = CountryFlagHelper.flagFor(slotCountry, slotDial.ifBlank { allocated.noPlusNumber })
+                val dobText = "%02d/%02d/%04d".format(slotIdentity.birthDay, slotIdentity.birthMonth, slotIdentity.birthYear)
+
+                appendConsoleLog(
+                    slotIndex = slotIdx,
+                    number = allocated.fullNumber,
+                    flagEmoji = slotFlag,
+                    title = "Creating Account on ${allocated.fullNumber}",
+                    detail = "${slotIdentity.fullName} ($slotCountry) • ${if (shouldCheckFresh) "Checking fresh..." else "Filling limited.facebook.com"}",
+                    level = ConsoleLogLevel.INFO
+                )
+
+                localStore.recordCreatedAccount(
+                    CreatedAccountRecord(
+                        id = "${sourcePanel}_${allocated.noPlusNumber}",
+                        slotNumber = slotIdx + 1,
+                        name = slotIdentity.fullName,
+                        dob = dobText,
+                        gender = slotIdentity.gender,
+                        number = allocated.fullNumber,
+                        noPlusNumber = allocated.noPlusNumber,
+                        country = slotCountry,
+                        dialCode = slotDial,
+                        flagEmoji = slotFlag,
+                        password = password,
+                        otp = allocated.otp,
+                        status = if (runAutomation) "Creating • Waiting OTP" else "Number Ready",
+                        timestampSec = System.currentTimeMillis() / 1000L
+                    )
+                )
+
+                val effectiveAuto = runAutomation && (batchCount > 1 || _autoCreateState.value.isAutoLoopActive)
+                _accountSlots.update { list ->
+                    list.map { s ->
+                        if (s.slotIndex == slotIdx) {
+                            s.copy(
+                                number = allocated,
+                                countryName = slotCountry,
+                                dialCode = slotDial,
+                                flagEmoji = slotFlag,
+                                otpCode = allocated.otp,
+                                fullSmsMessage = allocated.message,
+                                isAllocating = false,
+                                isSwapping = false,
+                                isPollingOtp = true,
+                                isCheckingFresh = shouldCheckFresh,
+                                isFreshVerified = false,
+                                statusText = when {
+                                    shouldCheckFresh -> "Checking fresh..."
+                                    effectiveAuto -> "Auto creating • Waiting OTP..."
+                                    else -> "Ready • Waiting OTP"
+                                },
+                                error = null
+                            )
+                        } else s
+                    }
+                }
+
+                if (slotIdx == 0) {
                     _autoCreateState.update {
                         it.copy(
                             isAllocating = false,
                             isSwapping = false,
-                            isPollingOtp = false,
-                            isCheckingFresh = false,
-                            isAutoLoopActive = false,
-                            statusText = "Failed to get number",
-                            error = err?.message ?: "Number allocation failed"
+                            isAutoLoopActive = effectiveAuto,
+                            isCheckingFresh = shouldCheckFresh,
+                            isFreshVerified = false,
+                            currentNumber = allocated,
+                            virtualIdentity = slotIdentity,
+                            passwordUsed = password,
+                            otpCode = allocated.otp,
+                            fullSmsMessage = allocated.message,
+                            attemptNumber = 1,
+                            statusText = when {
+                                batchCount > 1 -> "$batchCount accounts running • Waiting OTPs..."
+                                shouldCheckFresh -> "Checking if ${allocated.fullNumber} is fresh (no FB ID)..."
+                                effectiveAuto -> "Auto-filling ${slotIdentity.fullName} & waiting OTP..."
+                                else -> "Manual mode • Work with ${allocated.fullNumber} & wait OTP"
+                            },
+                            isPollingOtp = true,
+                            error = null
                         )
                     }
-                    return@launch
                 }
-                val cand = res.getOrNull() ?: continue
-                if (freshCheckEnabled && localStore.isNumberKnownUsed(cand.noPlusNumber) && retryIdx < 4) {
-                    currentAttempt++
-                    _autoCreateState.update {
-                        it.copy(statusText = "Skipping used ${cand.fullNumber} → Fetching fresh (#$currentAttempt)...")
-                    }
-                    arzenApi.cancelNumber(cand.id)
-                    delay(250L)
-                    continue
-                }
-                allocated = cand
-                break
-            }
 
-            val finalAllocated = allocated ?: return@launch
-            recordToHistory(finalAllocated, sourcePanel = 0)
-            val effectiveAuto = runAutomation && _autoCreateState.value.isAutoLoopActive
-            val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
-
-            _autoCreateState.update {
-                it.copy(
-                    isAllocating = false,
-                    isSwapping = false,
-                    isAutoLoopActive = effectiveAuto,
-                    isCheckingFresh = shouldCheckFresh,
-                    isFreshVerified = false,
-                    currentNumber = finalAllocated,
-                    virtualIdentity = identity,
-                    passwordUsed = password,
-                    otpCode = finalAllocated.otp,
-                    fullSmsMessage = finalAllocated.message,
-                    attemptNumber = currentAttempt,
-                    statusText = when {
-                        shouldCheckFresh -> "Checking if ${finalAllocated.fullNumber} is fresh (no FB ID)..."
-                        effectiveAuto -> "Auto-filling ${identity.fullName} & waiting OTP..."
-                        else -> "Manual mode • Work with ${finalAllocated.fullNumber} & wait OTP"
-                    },
-                    isPollingOtp = true,
-                    error = null
+                onSlotSessionReady(slotIdx, allocated, slotIdentity, password, effectiveAuto, shouldCheckFresh)
+                startSlotOtpWatcher(
+                    slotIndex = slotIdx,
+                    allocated = allocated,
+                    sourcePanel = sourcePanel,
+                    keepExisting = slotIdx > 0,
+                    onSlotOtpReceived = onSlotOtpReceived
                 )
-            }
 
-            onSessionReady(finalAllocated, identity, password, effectiveAuto, shouldCheckFresh)
-            observeOrPollOtp(finalAllocated, sourcePanel = 0, onOtpReceived = onOtpReceived)
+                if (slotIdx < batchCount - 1) {
+                    delay(280L)
+                }
+            }
         }
     }
 
-    private fun allocateAndPollSmsLytic(
+    private suspend fun allocateDistinctNumberForSlot(
         rangeItem: FacebookRangeItem,
-        identity: VirtualIdentity,
-        password: String,
-        attempt: Int,
-        runAutomation: Boolean,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
-    ) {
-        otpPollingJob = viewModelScope.launch {
-            var allocated: ArzenNumberData? = null
-            var currentAttempt = attempt
-            val freshCheckEnabled = localStore.freshNumberCheckEnabled.value
+        sourcePanel: Int,
+        excludedNumbers: Set<String>,
+        onAttemptStatus: (String) -> Unit
+    ): Result<ArzenNumberData> {
+        val freshCheckEnabled = localStore.freshNumberCheckEnabled.value
+        var lastError: Throwable? = null
 
-            for (retryIdx in 0 until 5) {
-                val res = smsLyticApi.requestNumber(rangeItem.range)
-                if (res.isFailure) {
-                    val err = res.exceptionOrNull()
-                    _autoCreateState.update {
-                        it.copy(
-                            isAllocating = false,
-                            isSwapping = false,
-                            isPollingOtp = false,
-                            isCheckingFresh = false,
-                            isAutoLoopActive = false,
-                            statusText = "Source 2 number failed",
-                            error = err?.message ?: "Source 2 number allocation failed"
+        for (retryIdx in 0 until 6) {
+            when (sourcePanel) {
+                1 -> {
+                    val res = smsLyticApi.requestNumber(rangeItem.range)
+                    if (res.isFailure) {
+                        lastError = res.exceptionOrNull()
+                        delay(250L)
+                        continue
+                    }
+                    val slNum = res.getOrNull() ?: continue
+                    val cleanNoPlus = slNum.noPlusNumber.filter { it.isDigit() }
+                    if (cleanNoPlus in excludedNumbers && retryIdx < 5) {
+                        onAttemptStatus("Retrying distinct number...")
+                        delay(200L)
+                        continue
+                    }
+                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 4) {
+                        onAttemptStatus("Skipping used ${slNum.fullNumber}...")
+                        delay(200L)
+                        continue
+                    }
+                    return Result.success(
+                        ArzenNumberData(
+                            id = slNum.id,
+                            number = slNum.number,
+                            fullNumber = slNum.fullNumber,
+                            nationalNumber = cleanNoPlus,
+                            noPlusNumber = cleanNoPlus,
+                            dial = slNum.dialCode,
+                            country = slNum.country,
+                            operator = slNum.operator,
+                            service = "Facebook",
+                            status = slNum.status,
+                            otp = slNum.otp,
+                            message = slNum.message,
+                            range = slNum.range,
+                            createdAt = System.currentTimeMillis() / 1000L,
+                            expiresAt = (System.currentTimeMillis() / 1000L) + 1200L
                         )
-                    }
-                    return@launch
+                    )
                 }
-                val slNum = res.getOrNull() ?: continue
-                if (freshCheckEnabled && localStore.isNumberKnownUsed(slNum.noPlusNumber) && retryIdx < 4) {
-                    currentAttempt++
-                    _autoCreateState.update {
-                        it.copy(statusText = "Source 2: Skipping used ${slNum.fullNumber} → Fetching fresh (#$currentAttempt)...")
+                2 -> {
+                    val res = cloud2009Api.requestNumber(rangeItem.range)
+                    if (res.isFailure) {
+                        lastError = res.exceptionOrNull()
+                        delay(250L)
+                        continue
                     }
-                    delay(250L)
-                    continue
+                    val slNum = res.getOrNull() ?: continue
+                    val cleanNoPlus = slNum.noPlusNumber.filter { it.isDigit() }
+                    if (cleanNoPlus in excludedNumbers && retryIdx < 5) {
+                        onAttemptStatus("Retrying distinct number...")
+                        delay(200L)
+                        continue
+                    }
+                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 4) {
+                        onAttemptStatus("Skipping used ${slNum.fullNumber}...")
+                        delay(200L)
+                        continue
+                    }
+                    return Result.success(
+                        ArzenNumberData(
+                            id = slNum.id,
+                            number = slNum.number,
+                            fullNumber = slNum.fullNumber,
+                            nationalNumber = cleanNoPlus,
+                            noPlusNumber = cleanNoPlus,
+                            dial = slNum.dialCode,
+                            country = slNum.country,
+                            operator = slNum.operator,
+                            service = "Facebook",
+                            status = slNum.status,
+                            otp = slNum.otp,
+                            message = slNum.message,
+                            range = slNum.range,
+                            createdAt = System.currentTimeMillis() / 1000L,
+                            expiresAt = (System.currentTimeMillis() / 1000L) + 1200L
+                        )
+                    )
                 }
-                allocated = ArzenNumberData(
-                    id = slNum.id,
-                    number = slNum.number,
-                    fullNumber = slNum.fullNumber,
-                    nationalNumber = slNum.noPlusNumber,
-                    noPlusNumber = slNum.noPlusNumber,
-                    dial = slNum.dialCode,
-                    country = slNum.country,
-                    operator = slNum.operator,
-                    service = "Facebook",
-                    status = slNum.status,
-                    otp = slNum.otp,
-                    message = slNum.message,
-                    range = slNum.range,
-                    createdAt = System.currentTimeMillis() / 1000L,
-                    expiresAt = (System.currentTimeMillis() / 1000L) + 1200L
-                )
-                break
+                else -> {
+                    val res = arzenApi.requestFacebookNumber(rangeItem.range)
+                    if (res.isFailure) {
+                        lastError = res.exceptionOrNull()
+                        delay(250L)
+                        continue
+                    }
+                    val cand = res.getOrNull() ?: continue
+                    val cleanNoPlus = cand.noPlusNumber.filter { it.isDigit() }
+                    if (cleanNoPlus in excludedNumbers && retryIdx < 5) {
+                        onAttemptStatus("Retrying distinct number...")
+                        arzenApi.cancelNumber(cand.id)
+                        delay(200L)
+                        continue
+                    }
+                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 4) {
+                        onAttemptStatus("Skipping used ${cand.fullNumber}...")
+                        arzenApi.cancelNumber(cand.id)
+                        delay(200L)
+                        continue
+                    }
+                    return Result.success(cand)
+                }
             }
-
-            val finalAllocated = allocated ?: return@launch
-            recordToHistory(finalAllocated, sourcePanel = 1)
-            val effectiveAuto = runAutomation && _autoCreateState.value.isAutoLoopActive
-            val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
-
-            _autoCreateState.update {
-                it.copy(
-                    isAllocating = false,
-                    isSwapping = false,
-                    isAutoLoopActive = effectiveAuto,
-                    isCheckingFresh = shouldCheckFresh,
-                    isFreshVerified = false,
-                    currentNumber = finalAllocated,
-                    virtualIdentity = identity,
-                    passwordUsed = password,
-                    otpCode = finalAllocated.otp,
-                    fullSmsMessage = finalAllocated.message,
-                    attemptNumber = currentAttempt,
-                    statusText = when {
-                        shouldCheckFresh -> "Source 2: Checking if ${finalAllocated.fullNumber} is fresh..."
-                        effectiveAuto -> "Source 2: Auto-filling & waiting OTP for ${finalAllocated.fullNumber}..."
-                        else -> "Source 2 Manual: Work with ${finalAllocated.fullNumber}"
-                    },
-                    isPollingOtp = true,
-                    error = null
-                )
-            }
-
-            onSessionReady(finalAllocated, identity, password, effectiveAuto, shouldCheckFresh)
-            observeOrPollOtp(finalAllocated, sourcePanel = 1, onOtpReceived = onOtpReceived)
         }
+        return Result.failure(lastError ?: IllegalStateException("Could not allocate number from range"))
     }
 
-    private fun allocateAndPollCloud2009(
-        rangeItem: FacebookRangeItem,
-        identity: VirtualIdentity,
-        password: String,
-        attempt: Int,
-        runAutomation: Boolean,
-        onSessionReady: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
-    ) {
-        otpPollingJob = viewModelScope.launch {
-            var allocated: ArzenNumberData? = null
-            var currentAttempt = attempt
-            val freshCheckEnabled = localStore.freshNumberCheckEnabled.value
-
-            for (retryIdx in 0 until 5) {
-                val res = cloud2009Api.requestNumber(rangeItem.range)
-                if (res.isFailure) {
-                    val err = res.exceptionOrNull()
-                    _autoCreateState.update {
-                        it.copy(
-                            isAllocating = false,
-                            isSwapping = false,
-                            isPollingOtp = false,
-                            isCheckingFresh = false,
-                            isAutoLoopActive = false,
-                            statusText = "Source 3 number failed",
-                            error = err?.message ?: "Source 3 number allocation failed"
-                        )
-                    }
-                    return@launch
-                }
-                val slNum = res.getOrNull() ?: continue
-                if (freshCheckEnabled && localStore.isNumberKnownUsed(slNum.noPlusNumber) && retryIdx < 4) {
-                    currentAttempt++
-                    _autoCreateState.update {
-                        it.copy(statusText = "Source 3: Skipping used ${slNum.fullNumber} → Fetching fresh (#$currentAttempt)...")
-                    }
-                    delay(250L)
-                    continue
-                }
-                allocated = ArzenNumberData(
-                    id = slNum.id,
-                    number = slNum.number,
-                    fullNumber = slNum.fullNumber,
-                    nationalNumber = slNum.noPlusNumber,
-                    noPlusNumber = slNum.noPlusNumber,
-                    dial = slNum.dialCode,
-                    country = slNum.country,
-                    operator = slNum.operator,
-                    service = "Facebook",
-                    status = slNum.status,
-                    otp = slNum.otp,
-                    message = slNum.message,
-                    range = slNum.range,
-                    createdAt = System.currentTimeMillis() / 1000L,
-                    expiresAt = (System.currentTimeMillis() / 1000L) + 1200L
-                )
-                break
-            }
-
-            val finalAllocated = allocated ?: return@launch
-            recordToHistory(finalAllocated, sourcePanel = 2)
-            val effectiveAuto = runAutomation && _autoCreateState.value.isAutoLoopActive
-            val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
-
-            _autoCreateState.update {
-                it.copy(
-                    isAllocating = false,
-                    isSwapping = false,
-                    isAutoLoopActive = effectiveAuto,
-                    isCheckingFresh = shouldCheckFresh,
-                    isFreshVerified = false,
-                    currentNumber = finalAllocated,
-                    virtualIdentity = identity,
-                    passwordUsed = password,
-                    otpCode = finalAllocated.otp,
-                    fullSmsMessage = finalAllocated.message,
-                    attemptNumber = currentAttempt,
-                    statusText = when {
-                        shouldCheckFresh -> "Source 3: Checking if ${finalAllocated.fullNumber} is fresh..."
-                        effectiveAuto -> "Source 3: Auto-filling & waiting OTP for ${finalAllocated.fullNumber}..."
-                        else -> "Source 3 Manual: Work with ${finalAllocated.fullNumber}"
-                    },
-                    isPollingOtp = true,
-                    error = null
-                )
-            }
-
-            onSessionReady(finalAllocated, identity, password, effectiveAuto, shouldCheckFresh)
-            observeOrPollOtp(finalAllocated, sourcePanel = 2, onOtpReceived = onOtpReceived)
-        }
-    }
-
-    private suspend fun observeOrPollOtp(
+    private fun startSlotOtpWatcher(
+        slotIndex: Int,
         allocated: ArzenNumberData,
         sourcePanel: Int,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+        keepExisting: Boolean,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         val ctx = appContext
         val serviceStarted = if (ctx != null) {
@@ -1355,54 +1524,255 @@ class EliteViewModel(
                 sourcePanel = sourcePanel,
                 range = allocated.range,
                 country = allocated.country,
-                dial = allocated.dial
+                dial = allocated.dial,
+                keepExisting = keepExisting
             )
         } else {
             false
         }
         if (!serviceStarted) {
-            pollOtpLoop(allocated, sourcePanel = sourcePanel, isResendFastMode = false, onOtpReceived = onOtpReceived)
-            return
-        }
-        val evt = OtpWatchService.liveOtpEvents.first {
-            it.noPlusNumber == allocated.noPlusNumber && (it.otp.isNotBlank() || it.status.isNotBlank())
-        }
-        if (evt.otp.isNotBlank()) {
-            val updated = allocated.copy(
-                status = evt.status.ifBlank { "success" },
-                otp = evt.otp,
-                message = evt.message
-            )
-            recordToHistory(updated, sourcePanel = sourcePanel, otp = evt.otp, message = evt.message)
-            _autoCreateState.update {
-                it.copy(
-                    currentNumber = updated,
-                    otpCode = evt.otp,
-                    fullSmsMessage = evt.message,
-                    isPollingOtp = false,
-                    isCheckingFresh = false,
-                    isAutoLoopActive = false,
-                    statusText = "OTP Ready & Copied: ${evt.otp} • Auto Create OFF"
-                )
-            }
-            onOtpReceived(evt.otp, evt.message, updated)
-        } else {
-            _autoCreateState.update {
-                it.copy(
-                    isPollingOtp = false,
-                    isCheckingFresh = false,
-                    isAutoLoopActive = false,
-                    statusText = "Number ${evt.status}"
-                )
+            slotOtpJobs[slotIndex]?.cancel()
+            slotOtpJobs[slotIndex] = viewModelScope.launch {
+                pollSlotOtpFallback(slotIndex, allocated, sourcePanel, onSlotOtpReceived)
             }
         }
     }
 
-    private suspend fun pollOtpLoop(
+    fun swapToFreshNumber(
+        reason: String,
+        isAutoDetectedDuplicate: Boolean,
+        slotIndex: Int = 0,
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+    ) {
+        activeSlotOtpCallback = onSlotOtpReceived
+        val currentSlot = _accountSlots.value.firstOrNull { it.slotIndex == slotIndex }
+        val currentState = _autoCreateState.value
+        val rangeItem = currentSlot?.selectedRange ?: currentState.selectedRange ?: return
+        if (currentSlot != null && (currentSlot.isAllocating || currentSlot.isSwapping)) return
+        if (currentSlot == null && (!currentState.isActive || currentState.isAllocating || currentState.isSwapping)) return
+
+        val previousNumber = currentSlot?.number ?: currentState.currentNumber
+        if (previousNumber != null) {
+            localStore.removeCreatedAccountByNumber(previousNumber.noPlusNumber)
+            if (isAutoDetectedDuplicate) {
+                localStore.markNumberKnownUsed(previousNumber.noPlusNumber)
+            }
+            appendConsoleLog(
+                slotIndex = slotIndex,
+                number = previousNumber.fullNumber,
+                flagEmoji = currentSlot?.flagEmoji ?: "⚠️",
+                title = if (isAutoDetectedDuplicate) {
+                    "Cannot Create on ${previousNumber.fullNumber}"
+                } else {
+                    "Swapped ${previousNumber.fullNumber}"
+                },
+                detail = "$reason → Replacing with fresh number...",
+                level = if (isAutoDetectedDuplicate) ConsoleLogLevel.ERROR else ConsoleLogLevel.WARNING
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        if (isAutoDetectedDuplicate) {
+            if (previousNumber != null &&
+                previousNumber.noPlusNumber.isNotBlank() &&
+                previousNumber.noPlusNumber == lastSwappedNoPlusNumber &&
+                now - lastAutoSwapMs < 5000L
+            ) {
+                return
+            }
+            val attemptNum = currentSlot?.attemptNumber ?: currentState.attemptNumber
+            if (attemptNum >= 15) {
+                checkLoopActive = false
+                appendConsoleLog(
+                    slotIndex = slotIndex,
+                    number = previousNumber?.fullNumber.orEmpty(),
+                    flagEmoji = "❌",
+                    title = "Stopped After 15 Used Numbers",
+                    detail = "All checked numbers already had FB accounts — change range",
+                    level = ConsoleLogLevel.ERROR
+                )
+                _accountSlots.update { list ->
+                    list.map { s ->
+                        if (s.slotIndex == slotIndex) {
+                            s.copy(isCheckingFresh = false, statusText = "Tried 15 numbers", error = "All checked numbers used")
+                        } else s
+                    }
+                }
+                if (slotIndex == 0) {
+                    _autoCreateState.update {
+                        it.copy(
+                            isCheckingFresh = false,
+                            isAutoLoopActive = false,
+                            statusText = "Tried 15 numbers — tap Swap manually or change range",
+                            error = "All checked numbers already had Facebook accounts"
+                        )
+                    }
+                }
+                return
+            }
+            lastAutoSwapMs = now
+            lastSwappedNoPlusNumber = previousNumber?.noPlusNumber.orEmpty()
+            checkLoopActive = true
+        }
+
+        if (previousNumber != null) {
+            appContext?.let { OtpWatchService.stopWatchingNumber(it, previousNumber.noPlusNumber) }
+        }
+        slotOtpJobs[slotIndex]?.cancel()
+
+        val nextAttempt = (currentSlot?.attemptNumber ?: currentState.attemptNumber) + 1
+        val identity = currentSlot?.identity ?: currentState.virtualIdentity ?: prepareIdentityForSession(rangeItem.country)
+        val password = currentSlot?.password ?: currentState.passwordUsed.ifBlank { localStore.customPassword.value }
+        val panel = currentSlot?.sourcePanel ?: currentState.sourcePanel
+        val keepAutomation = if (isAutoDetectedDuplicate) true else currentState.isAutoLoopActive
+
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex) {
+                    s.copy(
+                        isSwapping = true,
+                        isPollingOtp = false,
+                        isCheckingFresh = false,
+                        isFreshVerified = false,
+                        otpCode = "",
+                        fullSmsMessage = "",
+                        attemptNumber = nextAttempt,
+                        statusText = "$reason → Fetching fresh (#$nextAttempt)...",
+                        error = null
+                    )
+                } else s
+            }
+        }
+        if (slotIndex == 0) {
+            _autoCreateState.update {
+                it.copy(
+                    isAutoLoopActive = keepAutomation,
+                    isSwapping = true,
+                    isPollingOtp = false,
+                    isCheckingFresh = false,
+                    isFreshVerified = false,
+                    otpCode = "",
+                    fullSmsMessage = "",
+                    attemptNumber = nextAttempt,
+                    statusText = "$reason → Fetching fresh number (#$nextAttempt)...",
+                    error = null
+                )
+            }
+        }
+
+        viewModelScope.launch {
+            if (panel == 0 && previousNumber != null && previousNumber.status == "pending") {
+                arzenApi.cancelNumber(previousNumber.id)
+            }
+            val excluded = _accountSlots.value
+                .filter { it.slotIndex != slotIndex }
+                .mapNotNull { it.number?.noPlusNumber?.filter { c -> c.isDigit() } }
+                .toMutableSet()
+            previousNumber?.noPlusNumber?.filter { it.isDigit() }?.let { excluded.add(it) }
+
+            val res = allocateDistinctNumberForSlot(
+                rangeItem = rangeItem,
+                sourcePanel = panel,
+                excludedNumbers = excluded,
+                onAttemptStatus = { st ->
+                    _accountSlots.update { list ->
+                        list.map { s -> if (s.slotIndex == slotIndex) s.copy(statusText = st) else s }
+                    }
+                }
+            )
+            val allocated = res.getOrNull()
+            if (allocated == null) {
+                val errMsg = res.exceptionOrNull()?.message ?: "Swap allocation failed"
+                _accountSlots.update { list ->
+                    list.map { s ->
+                        if (s.slotIndex == slotIndex) {
+                            s.copy(isSwapping = false, statusText = "Swap failed", error = errMsg)
+                        } else s
+                    }
+                }
+                if (slotIndex == 0) {
+                    _autoCreateState.update {
+                        it.copy(isSwapping = false, isAutoLoopActive = false, statusText = "Swap failed", error = errMsg)
+                    }
+                }
+                return@launch
+            }
+
+            recordToHistory(allocated, sourcePanel = panel)
+            val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
+            val dobText = "%02d/%02d/%04d".format(identity.birthDay, identity.birthMonth, identity.birthYear)
+            val slotCountry = CountryFlagHelper.countryNameFor(allocated.country.ifBlank { rangeItem.country }, allocated.noPlusNumber)
+            val slotDial = allocated.dial.takeIf { it.isNotBlank() }?.let { if (it.startsWith("+")) it else "+$it" }
+                ?: CountryFlagHelper.dialCodeFor(slotCountry, allocated.noPlusNumber)
+            val slotFlag = CountryFlagHelper.flagFor(slotCountry, slotDial.ifBlank { allocated.noPlusNumber })
+
+            localStore.recordCreatedAccount(
+                CreatedAccountRecord(
+                    id = "${panel}_${allocated.noPlusNumber}",
+                    slotNumber = slotIndex + 1,
+                    name = identity.fullName,
+                    dob = dobText,
+                    gender = identity.gender,
+                    number = allocated.fullNumber,
+                    noPlusNumber = allocated.noPlusNumber,
+                    country = slotCountry,
+                    dialCode = slotDial,
+                    flagEmoji = slotFlag,
+                    password = password,
+                    otp = allocated.otp,
+                    status = "Swapped • Waiting OTP",
+                    timestampSec = System.currentTimeMillis() / 1000L
+                )
+            )
+
+            _accountSlots.update { list ->
+                list.map { s ->
+                    if (s.slotIndex == slotIndex) {
+                        s.copy(
+                            number = allocated,
+                            countryName = slotCountry,
+                            dialCode = slotDial,
+                            flagEmoji = slotFlag,
+                            isSwapping = false,
+                            isPollingOtp = true,
+                            isCheckingFresh = shouldCheckFresh,
+                            statusText = if (shouldCheckFresh) "Checking fresh..." else "Auto creating...",
+                            error = null
+                        )
+                    } else s
+                }
+            }
+            if (slotIndex == 0) {
+                _autoCreateState.update {
+                    it.copy(
+                        isSwapping = false,
+                        isPollingOtp = true,
+                        isCheckingFresh = shouldCheckFresh,
+                        currentNumber = allocated,
+                        otpCode = allocated.otp,
+                        fullSmsMessage = allocated.message,
+                        statusText = if (shouldCheckFresh) "Checking if ${allocated.fullNumber} is fresh..." else "Auto-filling ${identity.fullName}...",
+                        error = null
+                    )
+                }
+            }
+            onSlotSessionReady(slotIndex, allocated, identity, password, keepAutomation, shouldCheckFresh)
+            startSlotOtpWatcher(
+                slotIndex = slotIndex,
+                allocated = allocated,
+                sourcePanel = panel,
+                keepExisting = _accountSlots.value.size > 1,
+                onSlotOtpReceived = onSlotOtpReceived
+            )
+        }
+    }
+
+    private suspend fun pollSlotOtpFallback(
+        slotIndex: Int,
         allocated: ArzenNumberData,
         sourcePanel: Int,
-        isResendFastMode: Boolean,
-        onOtpReceived: (otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         val startMs = System.currentTimeMillis()
         val maxWaitMs = 1_200_000L
@@ -1410,100 +1780,41 @@ class EliteViewModel(
             (System.currentTimeMillis() - startMs) < maxWaitMs
         ) {
             if (sourcePanel == 0) {
-                val pollRes = arzenApi.pollNumberOtp(
-                    numberId = allocated.id,
-                    waitSeconds = if (isResendFastMode) 5 else 15
-                )
-                val updated = pollRes.getOrNull()
+                val updated = arzenApi.pollNumberOtp(numberId = allocated.id, waitSeconds = 15).getOrNull()
                 if (updated != null) {
                     val extractedOtp = updated.otp.ifBlank {
                         Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
                     }
-                    val smsKey = updated.latestSmsKey.ifBlank { "${extractedOtp}_${updated.message.take(24)}" }
-                    val isNewOtp = extractedOtp.isNotBlank() &&
-                        smsKey !in seenOtpKeys &&
-                        "${extractedOtp}_${updated.message.take(24)}" !in seenOtpKeys &&
-                        extractedOtp !in seenOtpKeys
-
-                    if (isNewOtp) {
-                        seenOtpKeys.add(smsKey)
-                        seenOtpKeys.add("${extractedOtp}_${updated.message.take(24)}")
-                        seenOtpKeys.add(extractedOtp)
-                        recordToHistory(updated, sourcePanel = 0, otp = extractedOtp, message = updated.message)
-                        _autoCreateState.update {
-                            it.copy(
-                                currentNumber = updated,
-                                otpCode = extractedOtp,
-                                fullSmsMessage = updated.message,
-                                isPollingOtp = false,
-                                isCheckingFresh = false,
-                                isAutoLoopActive = false,
-                                statusText = "OTP Ready: $extractedOtp • Auto Create OFF"
-                            )
-                        }
-                        onOtpReceived(extractedOtp, updated.message, updated)
+                    if (extractedOtp.isNotBlank()) {
+                        handleIncomingOtpEvent(allocated.noPlusNumber, extractedOtp, updated.message, updated.status)
                         return
-                    } else if (updated.status != "pending" && updated.status != "success" && !isResendFastMode) {
-                        _autoCreateState.update {
-                            it.copy(
-                                currentNumber = updated,
-                                isPollingOtp = false,
-                                isCheckingFresh = false,
-                                isAutoLoopActive = false,
-                                statusText = "Number ${updated.status}"
-                            )
-                        }
+                    } else if (updated.status != "pending" && updated.status != "success") {
+                        handleIncomingOtpEvent(allocated.noPlusNumber, "", updated.message, updated.status)
                         return
-                    } else {
-                        delay(if (isResendFastMode) 600L else 400L)
                     }
-                } else {
-                    delay(700L)
                 }
+                delay(450L)
             } else {
-                val pollRes = if (sourcePanel == 1) {
+                val updatedSl = if (sourcePanel == 1) {
                     smsLyticApi.pollNumberOtp(
                         numberWithoutPlus = allocated.noPlusNumber,
-                        waitSeconds = if (isResendFastMode) 12 else 18,
+                        waitSeconds = 18,
                         ignoreKeys = seenOtpKeys.toSet(),
                         minTimestampSec = resendRequestedAtSec
-                    )
+                    ).getOrNull()
                 } else {
                     cloud2009Api.pollNumberOtp(
                         numberWithoutPlus = allocated.noPlusNumber,
-                        waitSeconds = if (isResendFastMode) 12 else 18,
+                        waitSeconds = 18,
                         ignoreKeys = seenOtpKeys.toSet(),
                         minTimestampSec = resendRequestedAtSec
-                    )
+                    ).getOrNull()
                 }
-                val updatedSl = pollRes.getOrNull()
                 if (updatedSl != null && updatedSl.otp.isNotBlank()) {
-                    val key = updatedSl.smsKey.ifBlank { "${updatedSl.otp}_${updatedSl.message.take(24)}" }
-                    seenOtpKeys.add(key)
-                    seenOtpKeys.add("${updatedSl.otp}_${updatedSl.message.take(24)}")
-                    seenOtpKeys.add(updatedSl.otp)
-                    val updatedArzen = allocated.copy(
-                        status = updatedSl.status,
-                        otp = updatedSl.otp,
-                        message = updatedSl.message
-                    )
-                    recordToHistory(updatedArzen, sourcePanel = sourcePanel, otp = updatedSl.otp, message = updatedSl.message)
-                    _autoCreateState.update {
-                        it.copy(
-                            currentNumber = updatedArzen,
-                            otpCode = updatedSl.otp,
-                            fullSmsMessage = updatedSl.message,
-                            isPollingOtp = false,
-                            isCheckingFresh = false,
-                            isAutoLoopActive = false,
-                            statusText = "OTP Ready: ${updatedSl.otp} • Auto Create OFF"
-                        )
-                    }
-                    onOtpReceived(updatedSl.otp, updatedSl.message, updatedArzen)
+                    handleIncomingOtpEvent(allocated.noPlusNumber, updatedSl.otp, updatedSl.message, updatedSl.status)
                     return
-                } else {
-                    delay(250L)
                 }
+                delay(300L)
             }
         }
     }
@@ -1511,16 +1822,34 @@ class EliteViewModel(
     fun cancelActiveNumber() {
         otpPollingJob?.cancel()
         otpPollingJob = null
+        slotOtpJobs.values.forEach { it.cancel() }
+        slotOtpJobs.clear()
         appContext?.let { OtpWatchService.stopWatching(it) }
         checkLoopActive = false
         lastSwappedNoPlusNumber = ""
         seenOtpKeys.clear()
         resendRequestedAtSec = 0L
+        val slotsSnapshot = _accountSlots.value
         val state = _autoCreateState.value
         val activeNum = state.currentNumber
+        appendConsoleLog(
+            slotIndex = 0,
+            number = activeNum?.fullNumber.orEmpty(),
+            flagEmoji = "⏹️",
+            title = "Stopped Account Creation",
+            detail = "Stopped active creation sessions by user",
+            level = ConsoleLogLevel.WARNING
+        )
+        _accountSlots.value = emptyList()
         _autoCreateState.value = AutoCreateSessionState(isActive = false, isAutoLoopActive = false)
-        if (state.sourcePanel == 0 && activeNum != null && activeNum.status == "pending") {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            slotsSnapshot.forEach { s ->
+                val num = s.number
+                if (s.sourcePanel == 0 && num != null && num.status == "pending") {
+                    arzenApi.cancelNumber(num.id)
+                }
+            }
+            if (slotsSnapshot.isEmpty() && state.sourcePanel == 0 && activeNum != null && activeNum.status == "pending") {
                 arzenApi.cancelNumber(activeNum.id)
             }
         }
@@ -1529,6 +1858,7 @@ class EliteViewModel(
     override fun onCleared() {
         super.onCleared()
         otpPollingJob?.cancel()
+        slotOtpJobs.values.forEach { it.cancel() }
         consolePollingJob?.cancel()
         smsLyticConsolePollingJob?.cancel()
         cloud2009ConsolePollingJob?.cancel()

@@ -27,6 +27,34 @@ data class NumberHistoryEntry(
     val timestampSec: Long
 )
 
+data class CreatedAccountRecord(
+    val id: String,
+    val slotNumber: Int,
+    val name: String,
+    val dob: String,
+    val gender: String,
+    val number: String,
+    val noPlusNumber: String,
+    val country: String,
+    val dialCode: String,
+    val flagEmoji: String,
+    val password: String,
+    val otp: String,
+    val status: String,
+    val timestampSec: Long
+)
+
+data class OtpWatchTargetRecord(
+    val numberId: Long,
+    val fullNumber: String,
+    val noPlusNumber: String,
+    val sourcePanel: Int,
+    val range: String,
+    val country: String,
+    val dial: String,
+    val createdAtMs: Long
+)
+
 class LocalEliteStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -43,8 +71,16 @@ class LocalEliteStore(context: Context) {
     )
     val freshNumberCheckEnabled: StateFlow<Boolean> = _freshNumberCheckEnabled.asStateFlow()
 
+    private val _batchAccountCount = MutableStateFlow(
+        prefs.getInt(KEY_BATCH_ACCOUNT_COUNT, 1).coerceIn(1, 5)
+    )
+    val batchAccountCount: StateFlow<Int> = _batchAccountCount.asStateFlow()
+
     private val _numberHistory = MutableStateFlow(loadNumberHistory())
     val numberHistory: StateFlow<List<NumberHistoryEntry>> = _numberHistory.asStateFlow()
+
+    private val _createdAccounts = MutableStateFlow(loadCreatedAccounts())
+    val createdAccounts: StateFlow<List<CreatedAccountRecord>> = _createdAccounts.asStateFlow()
 
     private val knownUsedLock = Any()
     private val knownUsedSet: MutableSet<String> = loadKnownUsedNumbers()
@@ -68,6 +104,12 @@ class LocalEliteStore(context: Context) {
     fun setFreshNumberCheckEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FRESH_NUMBER_CHECK, enabled).apply()
         _freshNumberCheckEnabled.value = enabled
+    }
+
+    fun setBatchAccountCount(count: Int) {
+        val clamped = count.coerceIn(1, 5)
+        prefs.edit().putInt(KEY_BATCH_ACCOUNT_COUNT, clamped).apply()
+        _batchAccountCount.value = clamped
     }
 
     fun markNumberKnownUsed(numberDigits: String) {
@@ -131,44 +173,271 @@ class LocalEliteStore(context: Context) {
         }
     }
 
+    fun recordCreatedAccount(record: CreatedAccountRecord) {
+        val cleanDigits = record.noPlusNumber.ifBlank { record.number }.filter { it.isDigit() }
+        if (cleanDigits.isBlank()) return
+        synchronized(this) {
+            val current = _createdAccounts.value.toMutableList()
+            val existingIdx = current.indexOfFirst {
+                it.noPlusNumber.filter { ch -> ch.isDigit() } == cleanDigits
+            }
+            val merged = if (existingIdx >= 0) {
+                val prev = current.removeAt(existingIdx)
+                record.copy(
+                    otp = record.otp.ifBlank { prev.otp },
+                    status = record.status.ifBlank { prev.status },
+                    name = record.name.ifBlank { prev.name },
+                    dob = record.dob.ifBlank { prev.dob },
+                    password = record.password.ifBlank { prev.password },
+                    timestampSec = maxOf(record.timestampSec, prev.timestampSec)
+                )
+            } else {
+                record
+            }
+            current.add(0, merged)
+            val trimmed = current.take(120)
+            _createdAccounts.value = trimmed
+            saveCreatedAccounts(trimmed)
+        }
+    }
+
+    fun updateCreatedAccountOtp(noPlusNumber: String, otp: String, status: String = "OTP Ready") {
+        val cleanDigits = noPlusNumber.filter { it.isDigit() }
+        if (cleanDigits.isBlank() || otp.isBlank()) return
+        synchronized(this) {
+            val current = _createdAccounts.value.toMutableList()
+            val idx = current.indexOfFirst {
+                it.noPlusNumber.filter { ch -> ch.isDigit() } == cleanDigits
+            }
+            if (idx >= 0) {
+                val prev = current[idx]
+                current[idx] = prev.copy(
+                    otp = otp.trim(),
+                    status = status,
+                    timestampSec = System.currentTimeMillis() / 1000L
+                )
+                _createdAccounts.value = current
+                saveCreatedAccounts(current)
+            }
+        }
+    }
+
+    fun updateCreatedAccountStatus(noPlusNumber: String, status: String) {
+        val cleanDigits = noPlusNumber.filter { it.isDigit() }
+        if (cleanDigits.isBlank()) return
+        synchronized(this) {
+            val current = _createdAccounts.value.toMutableList()
+            val idx = current.indexOfFirst {
+                it.noPlusNumber.filter { ch -> ch.isDigit() } == cleanDigits
+            }
+            if (idx >= 0) {
+                val prev = current[idx]
+                if (prev.otp.isBlank()) {
+                    current[idx] = prev.copy(status = status)
+                    _createdAccounts.value = current
+                    saveCreatedAccounts(current)
+                }
+            }
+        }
+    }
+
+    fun removeCreatedAccountByNumber(noPlusNumber: String) {
+        val cleanDigits = noPlusNumber.filter { it.isDigit() }
+        if (cleanDigits.isBlank()) return
+        synchronized(this) {
+            val current = _createdAccounts.value
+            val filtered = current.filterNot {
+                it.noPlusNumber.filter { ch -> ch.isDigit() } == cleanDigits
+            }
+            if (filtered.size != current.size) {
+                _createdAccounts.value = filtered
+                saveCreatedAccounts(filtered)
+            }
+        }
+    }
+
+    fun clearCreatedAccounts() {
+        synchronized(this) {
+            _createdAccounts.value = emptyList()
+            prefs.edit().remove(KEY_CREATED_ACCOUNTS).apply()
+        }
+    }
+
+    private fun loadCreatedAccounts(): List<CreatedAccountRecord> {
+        val raw = prefs.getString(KEY_CREATED_ACCOUNTS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<CreatedAccountRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val num = obj.optString("number", "").trim()
+                if (num.isEmpty()) continue
+                list.add(
+                    CreatedAccountRecord(
+                        id = obj.optString("id", num),
+                        slotNumber = obj.optInt("slotNumber", 1),
+                        name = obj.optString("name", "Facebook User"),
+                        dob = obj.optString("dob", ""),
+                        gender = obj.optString("gender", ""),
+                        number = num,
+                        noPlusNumber = obj.optString("noPlusNumber", num.filter { it.isDigit() }),
+                        country = obj.optString("country", ""),
+                        dialCode = obj.optString("dialCode", ""),
+                        flagEmoji = obj.optString("flagEmoji", "🌍"),
+                        password = obj.optString("password", ""),
+                        otp = obj.optString("otp", ""),
+                        status = obj.optString("status", "Created"),
+                        timestampSec = obj.optLong("timestampSec", 0L)
+                    )
+                )
+            }
+            list.sortedByDescending { it.timestampSec }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun saveCreatedAccounts(records: List<CreatedAccountRecord>) {
+        val arr = JSONArray()
+        records.forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("slotNumber", r.slotNumber)
+                    put("name", r.name)
+                    put("dob", r.dob)
+                    put("gender", r.gender)
+                    put("number", r.number)
+                    put("noPlusNumber", r.noPlusNumber)
+                    put("country", r.country)
+                    put("dialCode", r.dialCode)
+                    put("flagEmoji", r.flagEmoji)
+                    put("password", r.password)
+                    put("otp", r.otp)
+                    put("status", r.status)
+                    put("timestampSec", r.timestampSec)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_CREATED_ACCOUNTS, arr.toString()).apply()
+    }
+
+    fun saveWatchTarget(target: OtpWatchTargetRecord) {
+        synchronized(this) {
+            val current = loadWatchTargets().toMutableList()
+            current.removeAll { it.noPlusNumber == target.noPlusNumber }
+            current.add(target)
+            saveWatchTargetsList(current.takeLast(8))
+        }
+    }
+
+    fun removeWatchTarget(noPlusNumber: String) {
+        val clean = noPlusNumber.filter { it.isDigit() }
+        synchronized(this) {
+            val current = loadWatchTargets().filterNot { it.noPlusNumber == clean }
+            saveWatchTargetsList(current)
+        }
+    }
+
+    fun clearWatchTargets() {
+        synchronized(this) {
+            prefs.edit().remove(KEY_ACTIVE_WATCH_TARGETS).apply()
+        }
+    }
+
+    fun loadWatchTargets(): List<OtpWatchTargetRecord> {
+        val raw = prefs.getString(KEY_ACTIVE_WATCH_TARGETS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        val now = System.currentTimeMillis()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<OtpWatchTargetRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val noPlus = obj.optString("noPlusNumber", "").filter { it.isDigit() }
+                val createdAtMs = obj.optLong("createdAtMs", now)
+                if (noPlus.isBlank() || now - createdAtMs > 1_200_000L) continue
+                list.add(
+                    OtpWatchTargetRecord(
+                        numberId = obj.optLong("numberId", 0L),
+                        fullNumber = obj.optString("fullNumber", "+$noPlus"),
+                        noPlusNumber = noPlus,
+                        sourcePanel = obj.optInt("sourcePanel", 0),
+                        range = obj.optString("range", ""),
+                        country = obj.optString("country", ""),
+                        dial = obj.optString("dial", ""),
+                        createdAtMs = createdAtMs
+                    )
+                )
+            }
+            list
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun saveWatchTargetsList(targets: List<OtpWatchTargetRecord>) {
+        val arr = JSONArray()
+        targets.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("numberId", t.numberId)
+                    put("fullNumber", t.fullNumber)
+                    put("noPlusNumber", t.noPlusNumber)
+                    put("sourcePanel", t.sourcePanel)
+                    put("range", t.range)
+                    put("country", t.country)
+                    put("dial", t.dial)
+                    put("createdAtMs", t.createdAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ACTIVE_WATCH_TARGETS, arr.toString()).apply()
+    }
+
     fun recordNumberHistory(entry: NumberHistoryEntry) {
         val normalizedNum = entry.number.trim()
         if (normalizedNum.isBlank()) return
-        val current = _numberHistory.value.toMutableList()
-        val existingIdx = current.indexOfFirst {
-            it.number.removePrefix("+") == normalizedNum.removePrefix("+")
+        synchronized(this) {
+            val current = _numberHistory.value.toMutableList()
+            val existingIdx = current.indexOfFirst {
+                it.number.removePrefix("+") == normalizedNum.removePrefix("+")
+            }
+            val merged = if (existingIdx >= 0) {
+                val prev = current.removeAt(existingIdx)
+                entry.copy(
+                    otp = entry.otp.ifBlank { prev.otp },
+                    message = entry.message.ifBlank { prev.message },
+                    country = CountryFlagHelper.countryNameFor(
+                        entry.country.ifBlank { prev.country },
+                        entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                    ),
+                    dialCode = entry.dialCode.ifBlank { prev.dialCode }.ifBlank {
+                        CountryFlagHelper.dialCodeFor(entry.country, entry.number.ifBlank { entry.range })
+                    },
+                    flagEmoji = CountryFlagHelper.flagFor(
+                        entry.country.ifBlank { prev.country },
+                        entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                    ),
+                    range = entry.range.ifBlank { prev.range },
+                    timestampSec = maxOf(entry.timestampSec, prev.timestampSec)
+                )
+            } else {
+                entry
+            }
+            current.add(0, merged)
+            val trimmed = current.take(120)
+            _numberHistory.value = trimmed
+            saveNumberHistory(trimmed)
         }
-        val merged = if (existingIdx >= 0) {
-            val prev = current.removeAt(existingIdx)
-            entry.copy(
-                otp = entry.otp.ifBlank { prev.otp },
-                message = entry.message.ifBlank { prev.message },
-                country = CountryFlagHelper.countryNameFor(
-                    entry.country.ifBlank { prev.country },
-                    entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
-                ),
-                dialCode = entry.dialCode.ifBlank { prev.dialCode }.ifBlank {
-                    CountryFlagHelper.dialCodeFor(entry.country, entry.number.ifBlank { entry.range })
-                },
-                flagEmoji = CountryFlagHelper.flagFor(
-                    entry.country.ifBlank { prev.country },
-                    entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
-                ),
-                range = entry.range.ifBlank { prev.range },
-                timestampSec = maxOf(entry.timestampSec, prev.timestampSec)
-            )
-        } else {
-            entry
-        }
-        current.add(0, merged)
-        val trimmed = current.take(120)
-        _numberHistory.value = trimmed
-        saveNumberHistory(trimmed)
     }
 
     fun clearNumberHistory() {
-        _numberHistory.value = emptyList()
-        prefs.edit().remove(KEY_NUMBER_HISTORY).apply()
+        synchronized(this) {
+            _numberHistory.value = emptyList()
+            prefs.edit().remove(KEY_NUMBER_HISTORY).apply()
+        }
     }
 
     private fun loadNumberHistory(): List<NumberHistoryEntry> {
@@ -235,8 +504,11 @@ class LocalEliteStore(context: Context) {
         private const val KEY_CUSTOM_PASSWORD = "custom_password"
         private const val KEY_AUTO_VIRTUAL_NAME = "auto_virtual_name_enabled"
         private const val KEY_FRESH_NUMBER_CHECK = "fresh_number_check_enabled"
+        private const val KEY_BATCH_ACCOUNT_COUNT = "batch_account_count_v1"
         private const val KEY_KNOWN_USED_NUMBERS = "known_used_facebook_numbers_v1"
         private const val KEY_NUMBER_HISTORY = "number_otp_history_no_pass_v1"
+        private const val KEY_CREATED_ACCOUNTS = "created_accounts_console_v1"
+        private const val KEY_ACTIVE_WATCH_TARGETS = "active_otp_watch_targets_v1"
         private const val KEY_PENDING_AUTO_COPY_OTP = "pending_auto_copy_otp_v1"
         private const val KEY_PENDING_AUTO_COPY_NUMBER = "pending_auto_copy_number_v1"
         private const val KEY_PENDING_AUTO_COPY_DONE = "pending_auto_copy_done_v1"

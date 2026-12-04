@@ -54,7 +54,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.ui.theme.FbBlue
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SoftGray
 
 @SuppressLint("ClickableViewAccessibility")
 @Composable
@@ -74,10 +85,10 @@ fun FacebookPaneView(
 
     val borderColor = when {
         totalPanes == 1 -> Color.Transparent
-        isMultiSyncEnabled && isLastActive -> Color(0xFF10B981)
-        isMultiSyncEnabled -> Color(0xFF1877F2).copy(alpha = 0.55f)
-        isLastActive -> FbBlue
-        else -> Color(0xFF2D2F34)
+        isMultiSyncEnabled && isLastActive -> EmeraldSuccess
+        isMultiSyncEnabled -> ElectricBlue.copy(alpha = 0.55f)
+        isLastActive -> ElectricBlueBright
+        else -> HairlineBorder
     }
 
     LaunchedEffect(isCompactWidth) {
@@ -104,18 +115,18 @@ fun FacebookPaneView(
                 }
             ),
         shape = if (totalPanes > 1) RoundedCornerShape(6.dp) else RoundedCornerShape(0.dp),
-        color = Color(0xFF121316)
+        color = MidnightBg
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact header bar when 2-3 panes are visible
+            // Compact header bar when multiple panes are visible
             if (totalPanes > 1) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp)
-                        .background(Color(0xFF0E1525))
+                        .height(30.dp)
+                        .background(ObsidianSurface)
                         .clickable { onPaneTouched(paneIndex) }
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -125,21 +136,23 @@ fun FacebookPaneView(
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isMultiSyncEnabled) Color(0xFF10B981) else Color(0xFFF59E0B)
+                                    if (isMultiSyncEnabled) EmeraldSuccess else ElectricBlueBright
                                 )
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "FB #${paneIndex + 1}",
-                            color = if (isLastActive) Color.White else Color(0xFF94A3B8),
+                            color = if (isLastActive) PureWhite else SoftGray,
+                            fontFamily = DisplayFontFamily,
                             fontSize = 11.sp,
                             fontWeight = if (isLastActive) FontWeight.Bold else FontWeight.Medium
                         )
                         if (isLastActive) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isMultiSyncEnabled) "AUTO" else "ACTIVE",
-                                color = if (isMultiSyncEnabled) Color(0xFF10B981) else Color(0xFF38BDF8),
+                                text = if (isMultiSyncEnabled) "SYNC" else "ACTIVE",
+                                color = if (isMultiSyncEnabled) EmeraldBright else ElectricBlueSoft,
+                                fontFamily = BodyFontFamily,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -161,7 +174,7 @@ fun FacebookPaneView(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back pane ${paneIndex + 1}",
-                                tint = Color(0xFFD1D5DB),
+                                tint = Color(0xFFCBD5E1),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -176,7 +189,7 @@ fun FacebookPaneView(
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Reload pane ${paneIndex + 1}",
-                                tint = Color(0xFFD1D5DB),
+                                tint = Color(0xFFCBD5E1),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -200,6 +213,46 @@ fun FacebookPaneView(
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
                                     manager.paneLoadingProgress[paneIndex] = newProgress
+                                }
+
+                                override fun onJsAlert(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: android.webkit.JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onJsConfirm(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: android.webkit.JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onJsPrompt(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    defaultValue: String?,
+                                    result: android.webkit.JsPromptResult?
+                                ): Boolean {
+                                    result?.cancel()
+                                    return true
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: android.os.Message?
+                                ): Boolean {
+                                    return false
                                 }
 
                                 override fun onShowFileChooser(
@@ -307,7 +360,7 @@ fun FacebookPaneView(
                                 }
                             }
 
-                            loadUrl(manager.getInitialUrl())
+                            loadUrl("about:blank")
                         }
                     },
                     modifier = Modifier
@@ -327,8 +380,8 @@ fun FacebookPaneView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(2.5.dp),
-                        color = FbBlue,
-                        trackColor = FbBlue.copy(alpha = 0.2f)
+                        color = ElectricBlueBright,
+                        trackColor = ElectricBlue.copy(alpha = 0.2f)
                     )
                 }
 
@@ -337,7 +390,7 @@ fun FacebookPaneView(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF121316))
+                            .background(ObsidianSurface)
                             .padding(16.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -345,31 +398,39 @@ fun FacebookPaneView(
                         Icon(
                             imageVector = Icons.Default.WifiOff,
                             contentDescription = "Connection Error",
-                            tint = Color(0xFF9CA3AF),
+                            tint = SoftGray,
                             modifier = Modifier.size(36.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Connection failed",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            color = PureWhite,
+                            fontFamily = DisplayFontFamily,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = errorText,
-                            color = Color(0xFF9CA3AF),
+                            color = SoftGray,
+                            fontFamily = BodyFontFamily,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = { manager.reloadPane(paneIndex) },
-                            colors = ButtonDefaults.buttonColors(containerColor = FbBlue),
-                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.testTag("pane_${paneIndex}_retry")
                         ) {
-                            Text("Retry", color = Color.White, fontSize = 13.sp)
+                            Text(
+                                "Retry",
+                                color = PureWhite,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 }

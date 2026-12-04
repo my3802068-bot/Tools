@@ -1,14 +1,25 @@
 package com.example
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
-import androidx.core.content.ContextCompat
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,20 +29,42 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,13 +78,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -69,7 +104,6 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
-import com.example.ui.components.ActiveNumberOtpBanner
 import com.example.ui.components.AutoCreateSetupSheet
 import com.example.ui.components.DeveloperSplashOverlay
 import com.example.ui.components.EliteBottomControls
@@ -77,10 +111,29 @@ import com.example.ui.components.EliteTopBar
 import com.example.ui.components.FacebookAppHelper
 import com.example.ui.components.FacebookPaneView
 import com.example.ui.components.FacebookRangesSheet
+import com.example.ui.components.HomeConsolesPanel
 import com.example.ui.components.LiveConsoleSheet
+import com.example.ui.components.LoginModeTopBar
 import com.example.ui.components.MultiAccountManager
 import com.example.ui.components.NumberOtpHistorySheet
+import com.example.ui.components.SyncWebView
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.SoftGray
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -137,11 +190,11 @@ fun EliteRootApp(
     // Parent failsafe: guarantee splash always dismisses even if animation recomposes
     LaunchedEffect(showIntroSplash) {
         if (showIntroSplash) {
-            kotlinx.coroutines.delay(5400L)
+            delay(5400L)
             showIntroSplash = false
         } else {
             showWelcomeMsg = true
-            kotlinx.coroutines.delay(1400L)
+            delay(1400L)
             showWelcomeMsg = false
         }
     }
@@ -166,7 +219,7 @@ fun EliteRootApp(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF070B14))
+            .background(MidnightBg)
     ) {
         EliteWorkspace(
             eliteViewModel = eliteViewModel,
@@ -174,21 +227,25 @@ fun EliteRootApp(
             onNotificationOtpHandled = onNotificationOtpHandled
         )
 
-        // Dynamic 1-second Welcome message banner
-        androidx.compose.animation.AnimatedVisibility(
+        // Dynamic Welcome message banner
+        AnimatedVisibility(
             visible = showWelcomeMsg && !showIntroSplash,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 16.dp)
         ) {
-            androidx.compose.material3.Surface(
+            Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF10B981),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.65f)),
                 shadowElevation = 8.dp
             ) {
                 Text(
                     text = "Welcome to E lite",
-                    color = Color.White,
+                    color = EmeraldBright,
+                    fontFamily = DisplayFontFamily,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -225,6 +282,8 @@ fun EliteWorkspace(
     var showConsoleSheet by remember { mutableStateOf(false) }
     var showAutoSetupSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var isLoginMode by rememberSaveable { mutableStateOf(false) }
+    var showFbBrowser by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
     val rangesState by eliteViewModel.rangesState.collectAsStateWithLifecycle()
@@ -237,6 +296,10 @@ fun EliteWorkspace(
     val selectedPanel by eliteViewModel.selectedPanel.collectAsStateWithLifecycle()
     val autoCreateOnRangeSelect by eliteViewModel.autoCreateOnRangeSelect.collectAsStateWithLifecycle()
     val freshCheckEnabled by eliteViewModel.freshNumberCheckEnabled.collectAsStateWithLifecycle()
+    val batchAccountCount by eliteViewModel.batchAccountCount.collectAsStateWithLifecycle()
+    val accountSlots by eliteViewModel.accountSlots.collectAsStateWithLifecycle()
+    val createdAccounts by eliteViewModel.createdAccounts.collectAsStateWithLifecycle()
+    val consoleLogs by eliteViewModel.consoleLogs.collectAsStateWithLifecycle()
     val autoCreateSession by eliteViewModel.autoCreateState.collectAsStateWithLifecycle()
     val customPassword by eliteViewModel.customPassword.collectAsStateWithLifecycle()
     val autoVirtualNameEnabled by eliteViewModel.autoVirtualNameEnabled.collectAsStateWithLifecycle()
@@ -282,10 +345,21 @@ fun EliteWorkspace(
         }
     }
 
-    val onSessionReadyCallback: (ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
+    // Keep MultiAccountManager pane count synchronized with selected batch count (1..5)
+    LaunchedEffect(batchAccountCount) {
+        if (manager.accountCount != batchAccountCount) {
+            manager.updateAccountCount(batchAccountCount, enableAutoSync = false)
+        }
+    }
+
+    val onSlotSessionReadyCallback: (Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
         remember(manager) {
-            { number, identity, password, runAutomation, checkFreshFirst ->
-                manager.startFacebookAutoCreateWithNumber(
+            { slotIdx, number, identity, password, runAutomation, checkFreshFirst ->
+                if (slotIdx >= manager.accountCount) {
+                    manager.updateAccountCount(slotIdx + 1, enableAutoSync = false)
+                }
+                manager.startFacebookAutoCreateForPane(
+                    paneIndex = slotIdx,
                     fullNumber = number.fullNumber,
                     noPlusNumber = number.noPlusNumber,
                     firstName = identity.firstName,
@@ -298,13 +372,15 @@ fun EliteWorkspace(
                     runAutomation = runAutomation,
                     checkFreshFirst = checkFreshFirst
                 )
-                coroutineScope.launch {
-                    val msg = when {
-                        checkFreshFirst -> "Checking fresh status for ${number.fullNumber}..."
-                        runAutomation -> "Auto Create ON: ${identity.fullName} • ${number.fullNumber}"
-                        else -> "Auto Create OFF (Manual): ${number.fullNumber} ready"
+                if (slotIdx == 0) {
+                    coroutineScope.launch {
+                        val msg = when {
+                            checkFreshFirst -> "Checking fresh status for ${number.fullNumber}..."
+                            runAutomation -> "Auto Create ON: ${identity.fullName} • ${number.fullNumber}"
+                            else -> "Auto Create OFF (Manual): ${number.fullNumber} ready"
+                        }
+                        snackbarHostState.showSnackbar(msg)
                     }
-                    snackbarHostState.showSnackbar(msg)
                 }
             }
         }
@@ -314,8 +390,9 @@ fun EliteWorkspace(
     ) { _ -> }
 
     var askedNotificationOnce by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(autoCreateSession.isPollingOtp) {
-        if (autoCreateSession.isPollingOtp &&
+    LaunchedEffect(autoCreateSession.isPollingOtp, accountSlots.size) {
+        val pollingAny = autoCreateSession.isPollingOtp || accountSlots.any { it.isPollingOtp }
+        if (pollingAny &&
             !askedNotificationOnce &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         ) {
@@ -330,18 +407,23 @@ fun EliteWorkspace(
         }
     }
 
-    val onOtpReceivedCallback: (String, String, ArzenNumberData) -> Unit =
+    val onSlotOtpReceivedCallback: (Int, String, String, ArzenNumberData) -> Unit =
         remember(manager, eliteViewModel) {
-            { otp, _, _ ->
-                manager.injectOtpIntoFacebook(otp, copyToClipboardAlso = true, fillIntoPage = false)
+            { slotIdx, otp, _, number ->
+                manager.injectOtpIntoPane(slotIdx, otp, copyToClipboardAlso = true, fillIntoPage = false)
                 eliteViewModel.markAutoCopyOtpDone(otp)
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("OTP $otp auto-copied • Auto Create OFF")
+                    snackbarHostState.showSnackbar("Slot #${slotIdx + 1} (${number.fullNumber}) OTP $otp auto-copied!")
                 }
             }
         }
 
-    // Auto-copy OTP received in background as soon as app returns to foreground
+    // Keep global ViewModel OTP callback registered even for background events
+    LaunchedEffect(eliteViewModel, onSlotOtpReceivedCallback) {
+        eliteViewModel.setSlotOtpCallback(onSlotOtpReceivedCallback)
+    }
+
+    // Auto-copy OTP received while app was backgrounded/exited as soon as app resumes
     DisposableEffect(lifecycleOwner, manager, eliteViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -371,39 +453,44 @@ fun EliteWorkspace(
         }
     }
 
-    // Timeout failsafe for Fresh Number Check so login/identify captcha never stalls
-    LaunchedEffect(autoCreateSession.isCheckingFresh, autoCreateSession.currentNumber?.noPlusNumber) {
-        if (autoCreateSession.isCheckingFresh && autoCreateSession.currentNumber != null) {
-            kotlinx.coroutines.delay(11000L)
-            eliteViewModel.onFreshCheckTimedOut()
-            manager.proceedToSignupAfterFreshCheck()
+    // Timeout failsafe for Fresh Number Check across active slots so login/identify captcha never stalls
+    LaunchedEffect(accountSlots.map { "${it.slotIndex}:${it.isCheckingFresh}:${it.number?.noPlusNumber}" }) {
+        val checkingSlots = accountSlots.filter { it.isCheckingFresh && it.number != null }
+        if (checkingSlots.isNotEmpty()) {
+            delay(11000L)
+            checkingSlots.forEach { slot ->
+                eliteViewModel.onFreshCheckTimedOut(slot.slotIndex)
+                manager.proceedToSignupAfterFreshCheck(slot.slotIndex)
+            }
         }
     }
 
-    // Auto-swap number when Facebook reports existing account; auto-turn OFF Auto Create on OTP step
+    // Auto-swap number when Facebook reports existing account; handle fresh verify, OTP screen, and 2FA detection
     DisposableEffect(manager, eliteViewModel) {
-        manager.onFacebookNumberAlreadyUsed = { _, reason ->
+        manager.onFacebookNumberAlreadyUsed = { paneIdx, reason ->
             eliteViewModel.swapToFreshNumber(
                 reason = reason,
                 isAutoDetectedDuplicate = true,
-                onSessionReady = onSessionReadyCallback,
-                onOtpReceived = onOtpReceivedCallback
+                slotIndex = paneIdx,
+                onSlotSessionReady = onSlotSessionReadyCallback,
+                onSlotOtpReceived = onSlotOtpReceivedCallback
             )
         }
-        manager.onNumberFreshVerified = {
-            eliteViewModel.onNumberFreshVerified()
-            manager.proceedToSignupAfterFreshCheck()
+        manager.onNumberFreshVerified = { paneIdx ->
+            eliteViewModel.onNumberFreshVerified(paneIdx)
+            manager.proceedToSignupAfterFreshCheck(paneIdx)
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("✅ Fresh number! Creating account via limited.facebook.com...")
+                snackbarHostState.showSnackbar("Slot #${paneIdx + 1} fresh! Auto-creating via limited.facebook.com...")
             }
         }
-        manager.onOtpScreenReached = {
-            eliteViewModel.onOtpScreenReached()
+        manager.onOtpScreenReached = { paneIdx ->
+            eliteViewModel.onOtpScreenReached(paneIdx)
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("OTP screen reached — Auto Create OFF (Manual mode)")
+                snackbarHostState.showSnackbar("Slot #${paneIdx + 1} OTP screen reached • Waiting SMS")
             }
         }
         manager.onRateLimitRecovered = { msg ->
+            eliteViewModel.reportSlotError(manager.lastActivePane, "Facebook Limit / Issue", msg)
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(msg)
             }
@@ -416,9 +503,9 @@ fun EliteWorkspace(
         }
     }
 
-    // Preserve active WebViews across 1 / 2 / 3 layout changes
+    // Preserve active WebViews across 1..5 layout changes
     val paneContents = remember(manager) {
-        List(3) { index ->
+        List(5) { index ->
             movableContentOf<Int, Boolean> { totalPanes, compactWidth ->
                 FacebookPaneView(
                     paneIndex = index,
@@ -441,15 +528,24 @@ fun EliteWorkspace(
             showConsoleSheet -> showConsoleSheet = false
             showAutoSetupSheet -> showAutoSetupSheet = false
             showHistorySheet -> showHistorySheet = false
-            manager.handleSystemBack() -> Unit
+            isLoginMode -> {
+                if (!manager.goBackLoginWebView()) {
+                    isLoginMode = false
+                }
+            }
+            showFbBrowser -> {
+                if (!manager.handleSystemBack()) {
+                    showFbBrowser = false
+                }
+            }
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMs < 2000L) {
-                    (context as? Activity)?.finish()
+                    (context as? Activity)?.moveTaskToBack(true)
                 } else {
                     lastBackPressMs = now
                     coroutineScope.launch {
-                        snackbarHostState.showSnackbar("Press back again to exit E lite")
+                        snackbarHostState.showSnackbar("Press back again to minimize E lite")
                     }
                 }
             }
@@ -459,258 +555,455 @@ fun EliteWorkspace(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF070B14))
+            .background(MidnightBg)
     ) {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A0F1A))
+                .background(MidnightBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding(),
             contentWindowInsets = WindowInsets(0.dp),
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = Color(0xFF070B14)
+            containerColor = MidnightBg
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                EliteTopBar(
-                    accountCount = manager.accountCount,
-                    isAutoMode = manager.isAutoMode,
-                    isTwoXSpeed = manager.isTwoXSpeed,
-                    facebookMode = manager.facebookMode,
-                    activeRangeLabel = autoCreateSession.selectedRange?.let { "${it.flagEmoji} ${it.range}" },
-                    onClearAllData = {
-                        manager.clearAllData {
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("All Facebook data & cookies cleared!")
-                            }
-                        }
-                    },
-                    onSelectFacebookMode = { mode ->
-                        manager.setFacebookMode(mode)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Switched to $mode")
-                        }
-                    },
-                    onOpenAutoSetup = {
-                        showAutoSetupSheet = true
-                    },
-                    onOpenRangesSheet = {
-                        when (selectedPanel) {
-                            1 -> eliteViewModel.loadSmsLyticRanges()
-                            2 -> eliteViewModel.loadCloud2009Ranges()
-                            else -> eliteViewModel.loadFacebookRanges()
-                        }
-                        showRangesSheet = true
-                    },
-                    onOpenLiveConsole = {
-                        showConsoleSheet = true
-                    },
-                    onOpenHistory = {
-                        eliteViewModel.refreshNumberOtpHistory()
-                        showHistorySheet = true
-                    },
-                    onSelectAccountCount = { count ->
-                        manager.updateAccountCount(count)
-                        coroutineScope.launch {
-                            val msg = if (count == 1) {
-                                "1 Facebook account active"
-                            } else {
-                                "$count Cloud active • Sync ON"
-                            }
-                            snackbarHostState.showSnackbar(msg)
-                        }
-                    },
-                    onSetAutoMode = { enabled ->
-                        manager.updateAutoMode(enabled)
-                        coroutineScope.launch {
-                            val msg = if (enabled) {
-                                "Sync ON: Actions mirror across all panes"
-                            } else {
-                                "Sync OFF: Manual mode active"
-                            }
-                            snackbarHostState.showSnackbar(msg)
-                        }
-                    },
-                    onReloadAll = {
-                        manager.reloadAll()
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Reloading Facebook...")
-                        }
-                    }
-                )
-
-                // Control Deck: Dark Mode & Desktop Site + UID, Cookies, 2x Speed + Pass Setup & 1-Tap Auto Create
-                EliteBottomControls(
-                    isDarkMode = manager.isDarkMode,
-                    isDesktopMode = manager.isDesktopMode,
-                    isTwoXSpeed = manager.isTwoXSpeed,
-                    isAutoCreateActive = autoCreateSession.isAutoLoopActive,
-                    customPasswordPreview = customPassword,
-                    autoVirtualNameEnabled = autoVirtualNameEnabled,
-                    activePaneNumber = manager.lastActivePane + 1,
-                    totalPanes = manager.accountCount,
-                    onToggleDarkMode = { enabled ->
-                        manager.updateDarkMode(enabled)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (enabled) "Dark Mode ON" else "Dark Mode OFF"
-                            )
-                        }
-                    },
-                    onToggleDesktopMode = { enabled ->
-                        manager.updateDesktopMode(enabled)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (enabled) "Desktop Site ON" else "Desktop Site OFF"
-                            )
-                        }
-                    },
-                    onCopyUid = {
-                        manager.copyActiveAccountUid { _, msg ->
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(msg)
-                            }
-                        }
-                    },
-                    onCopyCookies = {
-                        manager.copyActiveAccountCookies { _, msg ->
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(msg)
-                            }
-                        }
-                    },
-                    onToggleTwoXSpeed = { enabled ->
-                        manager.updateTwoXSpeed(enabled)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (enabled) "2× Speed Mode ON" else "2× Speed Mode OFF"
-                            )
-                        }
-                    },
-                    onOpenAutoSetup = {
-                        showAutoSetupSheet = true
-                    },
-                    onOneTapAutoCreate = {
-                        eliteViewModel.toggleAutoCreate(
-                            onTurnedOffManual = {
-                                manager.stopAutoCreateAutomationOnly()
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Auto Create OFF • Work manually with your number")
-                                }
-                            },
-                            onResumeExisting = {
-                                manager.resumeFacebookAutoCreate()
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Auto Create ON • Filling Name, DOB, Number & Pass...")
-                                }
-                            },
-                            onSessionReady = onSessionReadyCallback,
-                            onOtpReceived = onOtpReceivedCallback,
-                            onFallbackError = { errMsg ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(errMsg)
-                                }
-                                showRangesSheet = true
-                            }
-                        )
-                    }
-                )
-
-                // Active Auto-Create Virtual Name, Custom Pass, Number & OTP Box HUD
-                ActiveNumberOtpBanner(
-                    session = autoCreateSession,
-                    onCopyNumber = { num ->
-                        manager.copyPlainText("Phone Number", num)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Copied number: $num")
-                        }
-                    },
-                    onCopyText = { label, value ->
-                        manager.copyPlainText(label, value)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("$label copied: $value")
-                        }
-                    },
-                    onCopyAndPasteOtp = { otp ->
-                        manager.injectOtpIntoFacebook(otp, copyToClipboardAlso = true)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("OTP $otp copied & pasted!")
-                        }
-                    },
-                    onSwapNumber = {
-                        eliteViewModel.swapToFreshNumber(
-                            reason = "Manual number swap",
-                            isAutoDetectedDuplicate = false,
-                            onSessionReady = onSessionReadyCallback,
-                            onOtpReceived = onOtpReceivedCallback
-                        )
-                    },
-                    onCheckFreshNow = {
-                        eliteViewModel.beginManualFreshCheck()
-                        manager.triggerFreshNumberCheckOnCurrentTarget()
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Checking number • Swaps if used, auto-creates if fresh...")
-                        }
-                    },
-                    onCancelSession = {
-                        eliteViewModel.cancelActiveNumber()
-                        manager.clearAutoCreateTargets()
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Auto Create session stopped")
-                        }
-                    }
-                )
-
-                // Multi-Account Home Page Grid (1 to 3 Facebook panes)
-                val count = manager.accountCount
-                Box(
+                // ==========================================================
+                // HOME WORKSPACE (Always kept mounted so 1-5 accounts run live)
+                // ==========================================================
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color(0xFF070B14))
-                        .then(if (count > 1) Modifier.padding(4.dp) else Modifier)
+                        .fillMaxSize()
+                        .zIndex(if (isLoginMode) 0f else 1f)
                 ) {
-                    when (count) {
-                        1 -> {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                paneContents[0](1, false)
+                    EliteTopBar(
+                        accountCount = manager.accountCount,
+                        isAutoMode = manager.isAutoMode,
+                        isTwoXSpeed = manager.isTwoXSpeed,
+                        facebookMode = manager.facebookMode,
+                        activeRangeLabel = autoCreateSession.selectedRange?.let { "${it.flagEmoji} ${it.range}" },
+                        onClearAllData = {
+                            manager.clearAllData {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("All Facebook data & cookies cleared!")
+                                }
+                            }
+                        },
+                        onOpenLogin = {
+                            isLoginMode = true
+                            manager.openLoginUrl("https://m.facebook.com/login/")
+                        },
+                        onSelectFacebookMode = { mode ->
+                            manager.setFacebookMode(mode)
+                            manager.ensureActivePaneLoaded(manager.lastActivePane)
+                            showFbBrowser = true
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Switched to $mode")
+                            }
+                        },
+                        onOpenAutoSetup = {
+                            showAutoSetupSheet = true
+                        },
+                        onOpenRangesSheet = {
+                            when (selectedPanel) {
+                                1 -> eliteViewModel.loadSmsLyticRanges()
+                                2 -> eliteViewModel.loadCloud2009Ranges()
+                                else -> eliteViewModel.loadFacebookRanges()
+                            }
+                            showRangesSheet = true
+                        },
+                        onOpenLiveConsole = {
+                            showConsoleSheet = true
+                        },
+                        onOpenHistory = {
+                            eliteViewModel.refreshNumberOtpHistory()
+                            showHistorySheet = true
+                        },
+                        onSelectAccountCount = { count ->
+                            eliteViewModel.setBatchAccountCount(count)
+                            manager.updateAccountCount(count, enableAutoSync = false)
+                            coroutineScope.launch {
+                                val msg = if (count == 1) {
+                                    "1 Account mode active"
+                                } else {
+                                    "$count Multi-Account slots active"
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        onSetAutoMode = { enabled ->
+                            manager.updateAutoMode(enabled)
+                            coroutineScope.launch {
+                                val msg = if (enabled) {
+                                    "Sync ON: Actions mirror across panes"
+                                } else {
+                                    "Sync OFF: Independent panes"
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        onReloadAll = {
+                            manager.reloadAll()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Reloading Facebook...")
                             }
                         }
-                        2 -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    paneContents[0](2, false)
+                    )
+
+                    // Home Control Deck: Dark, 2x Speed, Tir ("Options": Pass Set, Count 1-5, Range Select), Start & Stop
+                    EliteBottomControls(
+                        isDarkMode = manager.isDarkMode,
+                        isDesktopMode = manager.isDesktopMode,
+                        isTwoXSpeed = manager.isTwoXSpeed,
+                        isRunningSession = autoCreateSession.isActive || accountSlots.isNotEmpty(),
+                        customPasswordPreview = customPassword,
+                        autoVirtualNameEnabled = autoVirtualNameEnabled,
+                        selectedRange = eliteViewModel.activeSelectedRange(),
+                        activePaneNumber = manager.lastActivePane + 1,
+                        totalPanes = manager.accountCount,
+                        batchAccountCount = batchAccountCount,
+                        onSelectBatchCount = { count ->
+                            eliteViewModel.setBatchAccountCount(count)
+                            manager.updateAccountCount(count, enableAutoSync = false)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Account Create Count set to ${count}x")
+                            }
+                        },
+                        onToggleDarkMode = { enabled ->
+                            manager.updateDarkMode(enabled)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (enabled) "Dark Mode ON" else "Dark Mode OFF"
+                                )
+                            }
+                        },
+                        onToggleDesktopMode = { enabled ->
+                            manager.updateDesktopMode(enabled)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (enabled) "Desktop Site ON" else "Desktop Site OFF"
+                                )
+                            }
+                        },
+                        onCopyUid = {
+                            manager.copyActiveAccountUid { _, msg ->
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(msg)
                                 }
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    paneContents[1](2, false)
+                            }
+                        },
+                        onCopyCookies = {
+                            manager.copyActiveAccountCookies { _, msg ->
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(msg)
+                                }
+                            }
+                        },
+                        onToggleTwoXSpeed = { enabled ->
+                            manager.updateTwoXSpeed(enabled)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (enabled) "2× Speed Mode ON" else "2× Speed Mode OFF"
+                                )
+                            }
+                        },
+                        onOpenAutoSetup = {
+                            showAutoSetupSheet = true
+                        },
+                        onOpenRangesSheet = {
+                            when (selectedPanel) {
+                                1 -> eliteViewModel.loadSmsLyticRanges()
+                                2 -> eliteViewModel.loadCloud2009Ranges()
+                                else -> eliteViewModel.loadFacebookRanges()
+                            }
+                            showRangesSheet = true
+                        },
+                        onStartAutoCreate = {
+                            eliteViewModel.startAutoCreate(
+                                onResumeExisting = {
+                                    manager.resumeFacebookAutoCreate()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Started • Creating account...")
+                                    }
+                                },
+                                onSlotSessionReady = onSlotSessionReadyCallback,
+                                onSlotOtpReceived = onSlotOtpReceivedCallback,
+                                onFallbackError = { errMsg ->
+                                    eliteViewModel.reportSlotError(0, "Cannot Start", errMsg)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(errMsg)
+                                    }
+                                    showRangesSheet = true
+                                }
+                            )
+                        },
+                        onStopAutoCreate = {
+                            eliteViewModel.cancelActiveNumber()
+                            manager.clearAutoCreateTargets()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Stopped account creation")
+                            }
+                        }
+                    )
+
+                    // Home Main Viewport: Dedicated strictly to Console 1 (Accounts) + Console 2 (Auto Create).
+                    // Multi-Account WebViews (1..5) stay mounted underneath so automation runs live and can be opened via "FB View".
+                    val count = manager.accountCount.coerceIn(1, 5)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .background(MidnightBg)
+                    ) {
+                        // Layer 0 (or 5 when opened via FB View): Live Multi-Account WebViews
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MidnightBg)
+                                .zIndex(if (showFbBrowser) 5f else 0f)
+                        ) {
+                            if (showFbBrowser) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(ObsidianSurface)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { showFbBrowser = false },
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = SlateElevated,
+                                        border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("fb_browser_back_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Back to Consoles",
+                                                tint = ElectricBlueSoft,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Consoles",
+                                                color = PureWhite,
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        (0 until count).forEach { idx ->
+                                            val selected = manager.lastActivePane == idx
+                                            val slotOtp = accountSlots.firstOrNull { it.slotIndex == idx }?.otpCode.orEmpty()
+                                            Surface(
+                                                onClick = {
+                                                    manager.lastActivePane = idx
+                                                    manager.ensureActivePaneLoaded(idx)
+                                                },
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = if (selected) ElectricBlue.copy(alpha = 0.25f) else SlateCard,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        slotOtp.isNotBlank() -> EmeraldSuccess
+                                                        selected -> ElectricBlueBright
+                                                        else -> HairlineBorder
+                                                    }
+                                                ),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = if (slotOtp.isNotBlank()) "FB #${idx + 1} • $slotOtp" else "FB #${idx + 1}",
+                                                        color = if (slotOtp.isNotBlank()) EmeraldBright else if (selected) PureWhite else SoftGray,
+                                                        fontFamily = MonoFontFamily,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = { manager.reloadAll() },
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .testTag("fb_browser_reload_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Reload Facebook",
+                                            tint = ElectricBlueSoft,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .then(if (count == 2) Modifier.padding(4.dp) else Modifier)
+                            ) {
+                                when (count) {
+                                    1 -> {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            paneContents[0](1, false)
+                                        }
+                                    }
+                                    2 -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                                paneContents[0](2, false)
+                                            }
+                                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                                paneContents[1](2, false)
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        // Keep all 3..5 WebViews mounted & running simultaneously while bringing selected slot to front
+                                        val activeIdx = manager.lastActivePane.coerceIn(0, count - 1)
+                                        (0 until count).forEach { idx ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .zIndex(if (idx == activeIdx) 1f else 0f)
+                                            ) {
+                                                paneContents[idx](1, false)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                        else -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    paneContents[0](3, false)
-                                }
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    paneContents[1](3, false)
-                                }
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    paneContents[2](3, false)
-                                }
-                            }
+
+                        // Layer 1 (Default Home Screen): Console 1 (Numbers Creating / Failed / Errors) + Console 2 (Created Accounts: Name, Num Copy, Pass, OTP)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(1f)
+                                .background(MidnightBg)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                        ) {
+                            HomeConsolesPanel(
+                                accountSlots = accountSlots,
+                                createdAccounts = createdAccounts,
+                                consoleLogs = consoleLogs,
+                                autoCreateSession = autoCreateSession,
+                                selectedRange = eliteViewModel.activeSelectedRange(),
+                                batchAccountCount = batchAccountCount,
+                                activePaneIndex = manager.lastActivePane,
+                                onSelectPane = { idx ->
+                                    manager.lastActivePane = idx
+                                },
+                                onOpenFbPane = { idx ->
+                                    manager.lastActivePane = idx
+                                    manager.ensureActivePaneLoaded(idx)
+                                    showFbBrowser = true
+                                },
+                                onCopyText = { label, value ->
+                                    manager.copyPlainText(label, value)
+                                    coroutineScope.launch {
+                                        val msg = if (label == "Number" || label == "Password") {
+                                            "$label copied to clipboard!"
+                                        } else {
+                                            "$label copied: $value"
+                                        }
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onCopyAndPasteOtp = { slotIdx, otp ->
+                                    manager.lastActivePane = slotIdx
+                                    manager.injectOtpIntoPane(slotIdx, otp, copyToClipboardAlso = true, fillIntoPage = true)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Slot #${slotIdx + 1} OTP $otp copied & pasted!")
+                                    }
+                                },
+                                onSwapSlotNumber = { slotIdx ->
+                                    eliteViewModel.swapToFreshNumber(
+                                        reason = "Manual swap",
+                                        isAutoDetectedDuplicate = false,
+                                        slotIndex = slotIdx,
+                                        onSlotSessionReady = onSlotSessionReadyCallback,
+                                        onSlotOtpReceived = onSlotOtpReceivedCallback
+                                    )
+                                },
+                                onCheckFreshSlot = { slotIdx ->
+                                    eliteViewModel.beginManualFreshCheck(slotIdx)
+                                    manager.triggerFreshNumberCheckOnCurrentTarget(slotIdx)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Checking Slot #${slotIdx + 1} • Swaps if used, creates if fresh...")
+                                    }
+                                },
+                                onClearConsoleLogs = {
+                                    eliteViewModel.clearConsoleLogs()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Console 1 logs cleared")
+                                    }
+                                },
+                                onClearCreateConsole2 = {
+                                    eliteViewModel.clearCreatedAccountsConsole()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Created Accounts Console 2 cleared")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
+                }
+
+                // ==========================================================
+                // LOGIN MODE OVERLAY (Opened from "Login" beside Clear Data)
+                // Top bar has UID Copy & Cookies Copy + Facebook Login WebView
+                // ==========================================================
+                if (isLoginMode) {
+                    LoginModeOverlay(
+                        manager = manager,
+                        onBackToHome = { isLoginMode = false },
+                        onShowMessage = { msg ->
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(10f)
+                    )
                 }
             }
         }
@@ -754,8 +1047,8 @@ fun EliteWorkspace(
                     showAutoSetupSheet = false
                     eliteViewModel.startOneTapAutoCreate(
                         runAutomation = true,
-                        onSessionReady = onSessionReadyCallback,
-                        onOtpReceived = onOtpReceivedCallback,
+                        onSlotSessionReady = onSlotSessionReadyCallback,
+                        onSlotOtpReceived = onSlotOtpReceivedCallback,
                         onFallbackError = { errMsg ->
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(errMsg)
@@ -793,8 +1086,8 @@ fun EliteWorkspace(
                     eliteViewModel.startAutoCreateWithRange(
                         rangeItem = rangeItem,
                         runAutomation = autoCreateOnRangeSelect,
-                        onSessionReady = onSessionReadyCallback,
-                        onOtpReceived = onOtpReceivedCallback
+                        onSlotSessionReady = onSlotSessionReadyCallback,
+                        onSlotOtpReceived = onSlotOtpReceivedCallback
                     )
                 },
                 onSelectSmsLyticRange = { rangeItem ->
@@ -802,8 +1095,8 @@ fun EliteWorkspace(
                     eliteViewModel.startSmsLyticAutoCreateWithRange(
                         rangeItem = rangeItem,
                         runAutomation = autoCreateOnRangeSelect,
-                        onSessionReady = onSessionReadyCallback,
-                        onOtpReceived = onOtpReceivedCallback
+                        onSlotSessionReady = onSlotSessionReadyCallback,
+                        onSlotOtpReceived = onSlotOtpReceivedCallback
                     )
                 },
                 onSelectCloud2009Range = { rangeItem ->
@@ -811,8 +1104,8 @@ fun EliteWorkspace(
                     eliteViewModel.startCloud2009AutoCreateWithRange(
                         rangeItem = rangeItem,
                         runAutomation = autoCreateOnRangeSelect,
-                        onSessionReady = onSessionReadyCallback,
-                        onOtpReceived = onOtpReceivedCallback
+                        onSlotSessionReady = onSlotSessionReadyCallback,
+                        onSlotOtpReceived = onSlotOtpReceivedCallback
                     )
                 },
                 onDismiss = { showRangesSheet = false }
@@ -855,21 +1148,21 @@ fun EliteWorkspace(
                         1 -> eliteViewModel.startSmsLyticAutoCreateWithRange(
                             rangeItem = rangeObj,
                             runAutomation = autoCreateOnRangeSelect,
-                            onSessionReady = onSessionReadyCallback,
-                            onOtpReceived = onOtpReceivedCallback
+                            onSlotSessionReady = onSlotSessionReadyCallback,
+                            onSlotOtpReceived = onSlotOtpReceivedCallback
                         )
                         2 -> eliteViewModel.startCloud2009AutoCreateWithRange(
                             rangeItem = rangeObj,
                             runAutomation = autoCreateOnRangeSelect,
-                            onSessionReady = onSessionReadyCallback,
-                            onOtpReceived = onOtpReceivedCallback
+                            onSlotSessionReady = onSlotSessionReadyCallback,
+                            onSlotOtpReceived = onSlotOtpReceivedCallback
                         )
                         else -> eliteViewModel.startAutoCreateFromRangeString(
                             rangeCode = hit.range,
                             country = hit.country,
                             runAutomation = autoCreateOnRangeSelect,
-                            onSessionReady = onSessionReadyCallback,
-                            onOtpReceived = onOtpReceivedCallback
+                            onSlotSessionReady = onSlotSessionReadyCallback,
+                            onSlotOtpReceived = onSlotOtpReceivedCallback
                         )
                     }
                 },
@@ -898,6 +1191,233 @@ fun EliteWorkspace(
                 },
                 onDismiss = { showHistorySheet = false }
             )
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun LoginModeOverlay(
+    manager: MultiAccountManager,
+    onBackToHome: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    DisposableEffect(Unit) {
+        onDispose {
+            manager.unregisterLoginWebView()
+        }
+    }
+
+    val progress = manager.loginLoadingProgress
+    val errorText = manager.loginError
+    val isLoading = progress in 1..99
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MidnightBg)
+    ) {
+        LoginModeTopBar(
+            onBackToHome = onBackToHome,
+            onCopyUid = {
+                manager.copyLoginUid { _, msg -> onShowMessage(msg) }
+            },
+            onCopyCookies = {
+                manager.copyLoginCookies { _, msg -> onShowMessage(msg) }
+            },
+            onReloadLogin = {
+                manager.reloadLoginWebView()
+            }
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { ctx ->
+                    SyncWebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                        manager.configureLoginWebView(this)
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                super.onProgressChanged(view, newProgress)
+                                manager.loginLoadingProgress = newProgress
+                            }
+
+                            override fun onJsAlert(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.confirm()
+                                return true
+                            }
+
+                            override fun onJsConfirm(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.confirm()
+                                return true
+                            }
+
+                            override fun onJsPrompt(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                defaultValue: String?,
+                                result: JsPromptResult?
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean = false
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val urlStr = request?.url?.toString() ?: return false
+                                if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+                                    return false
+                                }
+                                if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
+                                    val resolved = manager.resolveInsideFacebookUrl(urlStr)
+                                    if (!resolved.isNullOrBlank()) {
+                                        view?.loadUrl(resolved)
+                                    }
+                                    return true
+                                }
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                manager.loginError = null
+                                manager.loginLoadingProgress = 10
+                                manager.refreshLoginBackState()
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                manager.loginLoadingProgress = 100
+                                manager.refreshLoginBackState()
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                val code = error?.errorCode ?: 0
+                                val desc = error?.description?.toString().orEmpty()
+                                if (code == ERROR_UNKNOWN || desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                    return
+                                }
+                                if (request?.isForMainFrame == true) {
+                                    manager.loginError = desc.ifBlank { "Unable to connect to Facebook Login" }
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                manager.loginError = null
+                                runCatching {
+                                    view?.loadUrl("https://m.facebook.com/login/")
+                                }
+                                return true
+                            }
+                        }
+
+                        loadUrl("https://m.facebook.com/login/")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("facebook_login_webview")
+            )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isLoading,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = ElectricBlueBright,
+                    trackColor = ElectricBlue.copy(alpha = 0.2f)
+                )
+            }
+
+            if (errorText != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianSurface)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WifiOff,
+                        contentDescription = "Connection Error",
+                        tint = SoftGray,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Connection failed",
+                        color = PureWhite,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = errorText,
+                        color = SoftGray,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = { manager.reloadLoginWebView() },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            "Retry",
+                            color = PureWhite,
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
         }
     }
 }

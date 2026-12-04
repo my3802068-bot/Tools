@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -46,6 +45,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalIndigo
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import com.example.ui.theme.SoftGray
+import com.example.ui.theme.SoftViolet
 import kotlinx.coroutines.delay
 
 @Composable
@@ -57,30 +72,36 @@ fun DeveloperSplashOverlay(
     val currentOnFinished by rememberUpdatedState(onFinished)
     val startTimeMs = remember { System.currentTimeMillis() }
     var secondsLeft by remember { mutableIntStateOf(5) }
+    var finishedOnce by remember { mutableStateOf(false) }
+
+    fun finishOnce() {
+        if (!finishedOnce) {
+            finishedOnce = true
+            currentOnFinished()
+        }
+    }
+
     val progress by animateFloatAsState(
-        targetValue = ((5 - secondsLeft) / 5f).coerceIn(0.05f, 1f),
+        targetValue = ((5 - secondsLeft) / 5f).coerceIn(0.06f, 1f),
         animationSpec = tween(durationMillis = 320),
         label = "splash_progress"
     )
 
     BackHandler(enabled = true) {
-        currentOnFinished()
+        finishOnce()
     }
 
     LaunchedEffect(startTimeMs) {
-        try {
-            while (true) {
-                val elapsed = System.currentTimeMillis() - startTimeMs
-                if (elapsed >= 5000L) {
-                    secondsLeft = 0
-                    break
-                }
-                secondsLeft = ((5000L - elapsed + 999L) / 1000L).toInt().coerceIn(1, 5)
-                delay(200L)
+        while (true) {
+            val elapsed = System.currentTimeMillis() - startTimeMs
+            if (elapsed >= 5000L) {
+                secondsLeft = 0
+                break
             }
-        } finally {
-            currentOnFinished()
+            secondsLeft = ((5000L - elapsed + 999L) / 1000L).toInt().coerceIn(1, 5)
+            delay(200L)
         }
+        finishOnce()
     }
 
     Box(
@@ -88,84 +109,116 @@ fun DeveloperSplashOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF060A14),
-                        Color(0xFF0C1528),
-                        Color(0xFF070B14)
-                    )
+                    colors = listOf(MidnightBg, ObsidianSurface, MidnightBg)
                 )
             )
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
+        // Subtle radial ambient glow behind the obsidian card
+        Box(
+            modifier = Modifier
+                .size(320.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            ElectricBlue.copy(alpha = 0.16f),
+                            SoftViolet.copy(alpha = 0.08f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 380.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF111827).copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, Color(0xFF23324D)),
-            shadowElevation = 16.dp
+            shape = RoundedCornerShape(28.dp),
+            color = SlateCard,
+            border = BorderStroke(1.dp, HairlineBorder),
+            shadowElevation = 20.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                    .padding(horizontal = 24.dp, vertical = 30.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // E lite Logo Badge
+                // Luxury Emblem Halo + Badge
                 Box(
                     modifier = Modifier
-                        .size(74.dp)
+                        .size(86.dp)
                         .clip(CircleShape)
                         .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color(0xFF38BDF8), Color(0xFF1877F2), Color(0xFF0F4AC7))
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    ElectricBlue.copy(alpha = 0.28f),
+                                    Color.Transparent
+                                )
                             )
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "E",
-                            color = Color.White,
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = Color(0xFFFACC15),
-                            modifier = Modifier.size(22.dp)
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(ElectricBlueBright, RoyalIndigo, SoftViolet)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "E",
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = AmberSoft,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
                     text = "E lite",
-                    color = Color.White,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.5.sp
+                    color = PureWhite,
+                    fontFamily = DisplayFontFamily,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp
                 )
+
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Multi Facebook Workspace",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    text = "MULTI-CLOUD AUTOMATION SUITE",
+                    color = SoftGray,
+                    fontFamily = MonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.4.sp
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 // Telegram Handle & Clickable "Developed by Shakib" Card
                 Surface(
                     onClick = onOpenTelegramProfile,
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF172338),
-                    border = BorderStroke(1.dp, Color(0xFF2AABEE).copy(alpha = 0.55f)),
+                    color = SlateElevated,
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("developer_telegram_card")
@@ -184,21 +237,26 @@ fun DeveloperSplashOverlay(
                                 modifier = Modifier
                                     .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF2AABEE)),
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(ElectricBlueBright, RoyalIndigo)
+                                        )
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "Telegram",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = "@shakib_Ahmed_007",
-                                color = Color(0xFF38BDF8),
-                                fontSize = 18.sp,
+                                color = ElectricBlueSoft,
+                                fontFamily = MonoFontFamily,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -211,8 +269,9 @@ fun DeveloperSplashOverlay(
                         ) {
                             Text(
                                 text = "Developed by Shakib",
-                                color = Color.White,
-                                fontSize = 14.sp,
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center
                             )
@@ -220,31 +279,43 @@ fun DeveloperSplashOverlay(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "Open Profile",
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(16.dp)
+                                tint = ElectricBlueSoft,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
 
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Tap to open Telegram profile",
-                            color = Color(0xFF94A3B8),
+                            color = SoftGray,
+                            fontFamily = BodyFontFamily,
                             fontSize = 11.sp
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0.05f, 1f) },
+                // Sleek Gradient Progress Track
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = Color(0xFF2AABEE),
-                    trackColor = Color(0xFF1E293B)
-                )
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(SlateElevated)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0.06f, 1f))
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(ElectricBlueBright, RoyalIndigo, SoftViolet)
+                                )
+                            )
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -255,18 +326,20 @@ fun DeveloperSplashOverlay(
                 ) {
                     Text(
                         text = "Opening in ${secondsLeft}s…",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp,
+                        color = SoftGray,
+                        fontFamily = MonoFontFamily,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
 
                     TextButton(
-                        onClick = onFinished,
+                        onClick = { finishOnce() },
                         modifier = Modifier.testTag("splash_skip_button")
                     ) {
                         Text(
                             text = "Enter Now",
-                            color = Color(0xFF38BDF8),
+                            color = ElectricBlueSoft,
+                            fontFamily = BodyFontFamily,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
