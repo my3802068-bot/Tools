@@ -1066,7 +1066,13 @@ class EliteViewModel(
 
         val current = _autoCreateState.value
         val pendingNum = current.currentNumber
-        if (current.isActive && pendingNum != null && pendingNum.status == "pending" && current.otpCode.isBlank()) {
+        val canResumePaused = current.isActive &&
+            !current.isAutoLoopActive &&
+            pendingNum != null &&
+            pendingNum.status == "pending" &&
+            current.otpCode.isBlank() &&
+            _accountSlots.value.any { it.number != null && !it.otpScreenReached && it.error == null }
+        if (canResumePaused) {
             _autoCreateState.update {
                 it.copy(
                     isAutoLoopActive = true,
@@ -1076,7 +1082,7 @@ class EliteViewModel(
             }
             appendConsoleLog(
                 slotIndex = 0,
-                number = pendingNum.fullNumber,
+                number = pendingNum!!.fullNumber,
                 title = "Resumed Account Creation",
                 detail = "Continuing registration on ${pendingNum.fullNumber}",
                 level = ConsoleLogLevel.INFO
@@ -1496,7 +1502,9 @@ class EliteViewModel(
         otpPollingJob = viewModelScope.launch(vmExceptionHandler) {
             try {
                 val usedBatchNumbers = mutableSetOf<String>()
-                val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
+                // Start directly on https://limited.facebook.com/reg/ immediately without mbasic identify stall;
+                // duplicate guard still auto-swaps any already-used number.
+                val shouldCheckFresh = false
 
                 for (slotIdx in 0 until batchCount) {
                 if (!isActive) break
@@ -1631,9 +1639,8 @@ class EliteViewModel(
                                 slotState.error != null
                             )
                         if (isComplete) break
-                        delay(250L)
+                        delay(80L)
                     }
-                    delay(250L)
                 }
                 }
                 batchAllocationComplete = true

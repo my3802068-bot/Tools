@@ -157,6 +157,7 @@ class EliteSyncBridge(
 }
 
 data class PaneAutoTarget(
+    var accountSlotIndex: Int = 0,
     var fullNumber: String? = null,
     var noPlusNumber: String? = null,
     var firstName: String? = null,
@@ -584,7 +585,7 @@ class MultiAccountManager(
                             target.lastDuplicateReportMs = now
                             target.isFreshCheckRunning = false
                             target.isAutoCreateRunning = false
-                            onFacebookNumberAlreadyUsed?.invoke(sourcePane, reason)
+                            onFacebookNumberAlreadyUsed?.invoke(target.accountSlotIndex, reason)
                         }
                     }
                 },
@@ -594,7 +595,7 @@ class MultiAccountManager(
                         val now = System.currentTimeMillis()
                         if (target.isFreshCheckRunning && target.fullNumber != null && now - target.lastFreshReportMs > 900L) {
                             target.lastFreshReportMs = now
-                            onNumberFreshVerified?.invoke(sourcePane)
+                            onNumberFreshVerified?.invoke(target.accountSlotIndex)
                         }
                     }
                 },
@@ -604,8 +605,9 @@ class MultiAccountManager(
                         val now = System.currentTimeMillis()
                         if (target.isAutoCreateRunning && now - target.lastOtpScreenReportMs > 1200L) {
                             target.lastOtpScreenReportMs = now
+                            val completedSlotIdx = target.accountSlotIndex
                             stopAutoCreateAutomationForPane(sourcePane)
-                            onOtpScreenReached?.invoke(sourcePane)
+                            onOtpScreenReached?.invoke(completedSlotIdx)
                         }
                     }
                 },
@@ -622,7 +624,7 @@ class MultiAccountManager(
                 onAutoPhaseCaptured = { sourcePane, phase ->
                     mainHandler.post {
                         if (phase.isNotBlank()) {
-                            onAutoCreatePhaseChanged?.invoke(sourcePane, phase)
+                            onAutoCreatePhaseChanged?.invoke(targetFor(sourcePane).accountSlotIndex, phase)
                         }
                     }
                 }
@@ -994,6 +996,13 @@ class MultiAccountManager(
         }
     }
 
+    fun isNumberActiveOnPane(paneIndex: Int, noPlusNumber: String): Boolean {
+        val clean = noPlusNumber.filter { it.isDigit() }
+        if (clean.isBlank()) return false
+        val idx = paneIndex.coerceIn(0, 4)
+        return targetFor(idx).noPlusNumber?.filter { it.isDigit() } == clean
+    }
+
     fun startFacebookAutoCreateForPane(
         paneIndex: Int,
         fullNumber: String,
@@ -1006,18 +1015,25 @@ class MultiAccountManager(
         birthYear: Int,
         gender: String,
         runAutomation: Boolean = true,
-        checkFreshFirst: Boolean = false
+        checkFreshFirst: Boolean = false,
+        accountSlotIndex: Int = paneIndex
     ) {
         val idx = paneIndex.coerceIn(0, 4)
         val cleanDigits = noPlusNumber.ifBlank { fullNumber }.filter { it.isDigit() }
         val cleanFull = if (cleanDigits.isNotBlank()) "+$cleanDigits" else fullNumber.trim()
 
         val target = targetFor(idx)
+        target.accountSlotIndex = accountSlotIndex
+        target.sessionGeneration++
         target.isFreshCheckRunning = checkFreshFirst
         target.pendingRunAutomationAfterFreshCheck = runAutomation
         target.isAutoCreateRunning = runAutomation && !checkFreshFirst
         target.rateLimitRetryCount = 0
         target.idleRateLimitRetryCount = 0
+        target.lastDuplicateReportMs = 0L
+        target.lastFreshReportMs = 0L
+        target.lastOtpScreenReportMs = 0L
+        target.lastRateLimitReportMs = 0L
         target.fullNumber = cleanFull
         target.noPlusNumber = cleanDigits
         target.firstName = firstName
@@ -1235,7 +1251,7 @@ class MultiAccountManager(
         if (!target.isAutoCreateRunning) {
             if (target.idleRateLimitRetryCount >= 2) {
                 onRateLimitExhausted?.invoke(
-                    paneIndex,
+                    target.accountSlotIndex,
                     "Facebook Limit — Airplane Mode 5s দিয়ে IP বদলান বা Clear Data দিন"
                 )
                 return
@@ -1277,14 +1293,15 @@ class MultiAccountManager(
         }
 
         if (target.rateLimitRetryCount > 3) {
+            val failedSlot = target.accountSlotIndex
             stopAutoCreateAutomationForPane(paneIndex)
             clearPaneWebStorageQuietly(paneIndex)
             clearCookiesQuietly(paneIndex) {
                 runCatching { view.loadUrl(FACEBOOK_LIMITED_REG_URL) }
             }
-            val errReason = "FB Limit on #${paneIndex + 1} — 5s Airplane Mode / IP পরিবর্তন করে Start দিন"
-            onAutoCreatePhaseChanged?.invoke(paneIndex, "Rate-limited by Facebook (change IP)")
-            onRateLimitExhausted?.invoke(paneIndex, errReason)
+            val errReason = "FB Limit on #${failedSlot + 1} — 5s Airplane Mode / IP পরিবর্তন করে Start দিন"
+            onAutoCreatePhaseChanged?.invoke(failedSlot, "Rate-limited by Facebook (change IP)")
+            onRateLimitExhausted?.invoke(failedSlot, errReason)
             return
         }
 
@@ -1298,7 +1315,7 @@ class MultiAccountManager(
         val waitSec = ((totalWaitMs + 500L) / 1000L).toInt()
 
         onAutoCreatePhaseChanged?.invoke(
-            paneIndex,
+            target.accountSlotIndex,
             "Limit cooldown (${waitSec}s) • Fresh session (${target.rateLimitRetryCount}/3)"
         )
         onRateLimitRecovered?.invoke(
@@ -1354,15 +1371,27 @@ class MultiAccountManager(
         }
     }
 
-    fun injectOtpIntoPane(paneIndex: Int, otp: String, copyToClipboardAlso: Boolean = true, fillIntoPage: Boolean = true) {
+    fun injectOtpIntoPane(
+        paneIndex: Int,
+        otp: String,
+        copyToClipboardAlso: Boolean = true,
+        fillIntoPage: Boolean = true,
+        expectedNoPlusNumber: String? = null
+    ) {
         val cleanOtp = otp.trim()
         if (cleanOtp.isBlank()) return
-        val idx = paneIndex.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
-        val target = targetFor(idx)
-        target.otp = cleanOtp
         if (copyToClipboardAlso) {
             copyToClipboard("Facebook OTP", cleanOtp)
         }
+        val idx = paneIndex.coerceIn(0, (accountCount - 1).coerceAtLeast(0))
+        val target = targetFor(idx)
+        val expectedDigits = expectedNoPlusNumber.orEmpty().filter { it.isDigit() }
+        val activeDigits = target.noPlusNumber.orEmpty().filter { it.isDigit() }
+        if (expectedDigits.isNotBlank() && activeDigits != expectedDigits) {
+            // Pane already moved on to creating the next account — don't stop or overwrite it!
+            return
+        }
+        target.otp = cleanOtp
         stopAutoCreateAutomationForPane(idx)
         if (fillIntoPage) {
             webViews[idx]?.let { view ->
@@ -2696,7 +2725,9 @@ class MultiAccountManager(
                         ]);
                         var otpInput = findVisibleInput([
                             'input[name="code"]',
+                            'input[name="reg_code"]',
                             'input[name="n"]',
+                            'input[name="pin"]',
                             'input[autocomplete="one-time-code"]',
                             'input[aria-label*="confirmation" i]',
                             'input[placeholder*="confirmation" i]',
@@ -2714,7 +2745,6 @@ class MultiAccountManager(
                         // Distinguish "choose/send SMS" pre-OTP prompts from actual "code sent / enter code" OTP screens
                         var needsSmsTriggerPrompt = !otpInput && (
                             bodyText.indexOf('is this your mobile number') !== -1 ||
-                            bodyText.indexOf('confirm your mobile number') !== -1 ||
                             bodyText.indexOf('choose how you want to confirm') !== -1 ||
                             bodyText.indexOf('send code via sms') !== -1 ||
                             bodyText.indexOf('confirm by sms') !== -1 ||
@@ -2726,12 +2756,25 @@ class MultiAccountManager(
                             bodyText.indexOf('enter confirmation code') !== -1 ||
                             bodyText.indexOf('enter the 5-digit code') !== -1 ||
                             bodyText.indexOf('enter the 6-digit code') !== -1 ||
+                            bodyText.indexOf('enter the code') !== -1 ||
+                            bodyText.indexOf('we sent a confirmation code') !== -1 ||
+                            bodyText.indexOf('we sent an sms') !== -1 ||
                             bodyText.indexOf('we sent a code') !== -1 ||
+                            bodyText.indexOf('send code again') !== -1 ||
+                            bodyText.indexOf('resend code') !== -1 ||
+                            bodyText.indexOf('resend sms') !== -1 ||
+                            bodyText.indexOf('change phone number') !== -1 ||
                             bodyText.indexOf('didn\'t receive a code') !== -1 ||
                             bodyText.indexOf('didn\'t get a code') !== -1 ||
                             bodyText.indexOf('confirm your account') !== -1 ||
+                            (bodyText.indexOf('confirm your mobile number') !== -1 && bodyText.indexOf('code') !== -1) ||
+                            bodyText.indexOf('save your login info') !== -1 ||
                             currentUrl.indexOf('confirmemail') !== -1 ||
-                            currentUrl.indexOf('reg_confirm') !== -1
+                            currentUrl.indexOf('reg_confirm') !== -1 ||
+                            currentUrl.indexOf('confirm_code') !== -1 ||
+                            currentUrl.indexOf('/confirm/') !== -1 ||
+                            currentUrl.indexOf('save-device') !== -1 ||
+                            currentUrl.indexOf('home.php') !== -1
                         );
 
                         // Manual OTP Paste when user taps OTP badge
@@ -2744,7 +2787,7 @@ class MultiAccountManager(
                             return;
                         }
 
-                        // Immediately turn OFF Auto Create once limited.facebook.com reaches actual OTP input / code-sent screen
+                        // Immediately turn OFF Auto Create once limited.facebook.com reaches actual OTP input / confirmation screen
                         if (active && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !agreeVisible && (otpInput || isOtpScreenText)) {
                             window.__eliteAutoCreateActive = false;
                             reportPhase('OTP screen reached');

@@ -63,7 +63,7 @@ class OtpWatchService : Service() {
     private val arzenApi by lazy { ArzenSmsApi() }
     private val smsLyticApi by lazy { SmsLyticApi() }
     private val cloud2009Api by lazy { Cloud2009Api() }
-    private val localStore by lazy { LocalEliteStore(applicationContext) }
+    private val localStore by lazy { LocalEliteStore.getInstance(applicationContext) }
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var keepAliveLabel: String = ""

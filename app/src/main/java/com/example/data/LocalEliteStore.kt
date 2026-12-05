@@ -571,5 +571,14 @@ class LocalEliteStore(context: Context) {
         private const val KEY_PENDING_AUTO_COPY_OTP = "pending_auto_copy_otp_v1"
         private const val KEY_PENDING_AUTO_COPY_NUMBER = "pending_auto_copy_number_v1"
         private const val KEY_PENDING_AUTO_COPY_DONE = "pending_auto_copy_done_v1"
+
+        @Volatile
+        private var INSTANCE: LocalEliteStore? = null
+
+        fun getInstance(context: Context): LocalEliteStore {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: LocalEliteStore(context.applicationContext).also { INSTANCE = it }
+            }
+        }
     }
 }

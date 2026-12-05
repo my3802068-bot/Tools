@@ -117,7 +117,6 @@ import com.example.data.VirtualIdentity
 import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
-import com.example.ui.components.ActiveNumberOtpBanner
 import com.example.ui.components.AutoCreateSetupSheet
 import com.example.ui.components.DeveloperSplashOverlay
 import com.example.ui.components.EliteBottomControls
@@ -267,7 +266,7 @@ fun EliteRootApp(
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 EliteViewModel(
-                    localStore = LocalEliteStore(app),
+                    localStore = LocalEliteStore.getInstance(app),
                     arzenApi = ArzenSmsApi(),
                     smsLyticApi = SmsLyticApi(),
                     cloud2009Api = Cloud2009Api(),
@@ -437,10 +436,10 @@ fun EliteWorkspace(
         }
     }
 
-    // Keep MultiAccountManager pane count synchronized with selected batch count (1..5)
-    LaunchedEffect(batchAccountCount) {
-        if (manager.accountCount != batchAccountCount) {
-            manager.updateAccountCount(batchAccountCount, enableAutoSync = false)
+    // Keep Home cleanly as 1 active WebView pane while 1..5 batch accounts run sequentially and save into ID
+    LaunchedEffect(Unit) {
+        if (manager.accountCount != 1) {
+            manager.updateAccountCount(1, enableAutoSync = false)
         }
     }
 
@@ -456,12 +455,14 @@ fun EliteWorkspace(
     val onSlotSessionReadyCallback: (Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
         remember(manager) {
             { slotIdx, number, identity, password, runAutomation, checkFreshFirst ->
-                if (slotIdx >= manager.accountCount) {
-                    manager.updateAccountCount(slotIdx + 1, enableAutoSync = false)
+                // Run sequential 1..5 creation cleanly on Pane 0 so Home stays a single uncluttered WebView
+                // and completed accounts collect exclusively inside ID option.
+                if (manager.accountCount != 1) {
+                    manager.updateAccountCount(1, enableAutoSync = false)
                 }
-                manager.lastActivePane = slotIdx
+                manager.lastActivePane = 0
                 manager.startFacebookAutoCreateForPane(
-                    paneIndex = slotIdx,
+                    paneIndex = 0,
                     fullNumber = number.fullNumber,
                     noPlusNumber = number.noPlusNumber,
                     firstName = identity.firstName,
@@ -472,12 +473,13 @@ fun EliteWorkspace(
                     birthYear = identity.birthYear,
                     gender = identity.gender,
                     runAutomation = runAutomation,
-                    checkFreshFirst = checkFreshFirst
+                    checkFreshFirst = checkFreshFirst,
+                    accountSlotIndex = slotIdx
                 )
                 val msg = when {
-                    checkFreshFirst -> "Slot #${slotIdx + 1} checking ${number.fullNumber}..."
-                    runAutomation -> "Slot #${slotIdx + 1} Auto Create: ${identity.fullName}"
-                    else -> "Slot #${slotIdx + 1} ${number.fullNumber} ready"
+                    checkFreshFirst -> "Account #${slotIdx + 1} checking..."
+                    runAutomation -> "Creating #${slotIdx + 1} (${identity.fullName})..."
+                    else -> "Account #${slotIdx + 1} ready"
                 }
                 showBanner(msg)
             }
@@ -508,9 +510,15 @@ fun EliteWorkspace(
     val onSlotOtpReceivedCallback: (Int, String, String, ArzenNumberData) -> Unit =
         remember(manager, eliteViewModel) {
             { slotIdx, otp, _, number ->
-                manager.injectOtpIntoPane(slotIdx, otp, copyToClipboardAlso = true, fillIntoPage = true)
+                manager.injectOtpIntoPane(
+                    paneIndex = 0,
+                    otp = otp,
+                    copyToClipboardAlso = true,
+                    fillIntoPage = true,
+                    expectedNoPlusNumber = number.noPlusNumber
+                )
                 eliteViewModel.markAutoCopyOtpDone(otp)
-                showBanner("Slot #${slotIdx + 1} (${number.fullNumber}) OTP $otp ready!")
+                showBanner("ID #${slotIdx + 1} (${number.fullNumber}) OTP $otp ready!")
             }
         }
 
@@ -736,13 +744,8 @@ fun EliteWorkspace(
                         },
                         onSelectAccountCount = { count ->
                             eliteViewModel.setBatchAccountCount(count)
-                            manager.updateAccountCount(count, enableAutoSync = false)
-                            val msg = if (count == 1) {
-                                "1 Account mode active"
-                            } else {
-                                "$count Multi-Account slots active"
-                            }
-                            showBanner(msg)
+                            manager.updateAccountCount(1, enableAutoSync = false)
+                            showBanner("Account Create Count set to ${count}x")
                         },
                         onSetAutoMode = { enabled ->
                             manager.updateAutoMode(enabled)
@@ -770,7 +773,7 @@ fun EliteWorkspace(
                         batchAccountCount = batchAccountCount,
                         onSelectBatchCount = { count ->
                             eliteViewModel.setBatchAccountCount(count)
-                            manager.updateAccountCount(count, enableAutoSync = false)
+                            manager.updateAccountCount(1, enableAutoSync = false)
                             showBanner("Account Create Count set to ${count}x")
                         },
                         onToggleDarkMode = { enabled ->
@@ -824,45 +827,8 @@ fun EliteWorkspace(
                         }
                     )
 
-                    // Active creation number & live OTP banner directly above the Facebook WebView
-                    ActiveNumberOtpBanner(
-                        session = autoCreateSession,
-                        onCopyNumber = { num ->
-                            manager.copyPlainText("Phone Number", num)
-                            showBanner("Copied number: $num")
-                        },
-                        onCopyText = { label, value ->
-                            manager.copyPlainText(label, value)
-                            showBanner("$label copied!")
-                        },
-                        onCopyAndPasteOtp = { otp ->
-                            val targetPane = manager.lastActivePane
-                            manager.injectOtpIntoPane(targetPane, otp, copyToClipboardAlso = true, fillIntoPage = true)
-                            showBanner("OTP $otp copied & pasted!")
-                        },
-                        onSwapNumber = {
-                            eliteViewModel.swapToFreshNumber(
-                                reason = "Manual swap",
-                                isAutoDetectedDuplicate = false,
-                                slotIndex = manager.lastActivePane,
-                                onSlotSessionReady = onSlotSessionReadyCallback,
-                                onSlotOtpReceived = onSlotOtpReceivedCallback
-                            )
-                        },
-                        onCheckFreshNow = {
-                            val slotIdx = manager.lastActivePane
-                            eliteViewModel.beginManualFreshCheck(slotIdx)
-                            manager.triggerFreshNumberCheckOnCurrentTarget(slotIdx)
-                            showBanner("Checking Slot #${slotIdx + 1}...")
-                        },
-                        onCancelSession = {
-                            eliteViewModel.cancelActiveNumber()
-                            manager.clearAutoCreateTargets()
-                            showBanner("Creation stopped")
-                        }
-                    )
-
-                    // Direct Facebook WebView Viewport (1..5 isolated accounts)
+                    // Created accounts & live OTPs are displayed exclusively inside the ID vault (not on Home)
+                    // Direct Facebook WebView Viewport (clean creation workspace on Home)
                     val count = manager.accountCount.coerceIn(1, 5)
                     Column(
                         modifier = Modifier

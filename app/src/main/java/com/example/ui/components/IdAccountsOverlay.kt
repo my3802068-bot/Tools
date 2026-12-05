@@ -475,7 +475,7 @@ private fun IdAccountCard(
                     }
                 }
 
-                // Live OTP Badge beside the account
+                // Live OTP Badge beside the account number
                 Surface(
                     onClick = {
                         if (hasOtp) onCopyText("OTP", rec.otp)
@@ -496,11 +496,11 @@ private fun IdAccountCard(
                         }
                     ),
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(46.dp)
                         .testTag("id_otp_${rec.noPlusNumber}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         when {
@@ -512,31 +512,49 @@ private fun IdAccountCard(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = rec.otp,
-                                    color = EmeraldBright,
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "OTP",
+                                        color = EmeraldBright.copy(alpha = 0.85f),
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = rec.otp,
+                                        color = EmeraldBright,
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                             isExpired -> {
                                 Text(
-                                    text = "No OTP",
+                                    text = "OTP Expired",
                                     color = RoseSoft,
                                     fontFamily = BodyFontFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             else -> {
-                                Text(
-                                    text = if (isWatched) "OTP Live..." else "Wait OTP...",
-                                    color = ElectricBlueSoft,
-                                    fontFamily = BodyFontFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "OTP",
+                                        color = ElectricBlueSoft.copy(alpha = 0.8f),
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isWatched) "Live..." else "Waiting...",
+                                        color = ElectricBlueSoft,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
