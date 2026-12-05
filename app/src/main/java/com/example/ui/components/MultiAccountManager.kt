@@ -1100,8 +1100,13 @@ class MultiAccountManager(
             window.__eliteLastDupText = '';
             window.__eliteLastPhase = '';
             window.__eliteStepLast = {};
+            window.__eliteFieldReadyAt = {};
+            window.__elitePhoneRetryCount = 0;
+            window.__elitePhoneFormatMode = 0;
             window.__eliteReadyToSubmitAt = 0;
             window.__eliteAgreeReadyAt = 0;
+            window.__eliteSaveInfoReadyAt = 0;
+            window.__eliteSaveInfoClicks = 0;
             window.__eliteUiVisible = ${if (isBrowserVisible) "true" else "false"};
             """.trimIndent()
         )
@@ -1483,6 +1488,11 @@ class MultiAccountManager(
                 window.__eliteFreshNotified = false;
                 window.__eliteOtpNotified = false;
                 window.__eliteRateLimitHandled = false;
+                window.__elitePhoneRetryCount = 0;
+                window.__elitePhoneFormatMode = 0;
+                window.__eliteFieldReadyAt = {};
+                window.__eliteSaveInfoReadyAt = 0;
+                window.__eliteSaveInfoClicks = 0;
                 window.__eliteTargetNumber = '';
                 window.__eliteTargetNoPlus = '';
                 window.__eliteTargetFirstName = '';
@@ -2325,6 +2335,13 @@ class MultiAccountManager(
 
                 function setNativeInput(el, value) {
                     if (!el) return;
+                    try { el.dispatchEvent(new FocusEvent('focus', { bubbles: true })); } catch (fe) {}
+                    try {
+                        if (window.__eliteUiVisible && typeof el.focus === 'function') {
+                            el.focus();
+                        }
+                    } catch (fe2) {}
+                    var prevVal = el.value;
                     var proto = el.tagName === 'SELECT'
                         ? HTMLSelectElement.prototype
                         : (el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype);
@@ -2334,9 +2351,23 @@ class MultiAccountManager(
                     } else {
                         el.value = value;
                     }
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    try {
+                        var tracker = el._valueTracker;
+                        if (tracker && typeof tracker.setValue === 'function') {
+                            tracker.setValue(prevVal === value ? '' : (prevVal || ''));
+                        }
+                    } catch (te) {}
+                    try {
+                        el.dispatchEvent(new InputEvent('input', {
+                            bubbles: true,
+                            cancelable: true,
+                            data: value,
+                            inputType: 'insertText'
+                        }));
+                    } catch (ie) {
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
                     el.dispatchEvent(new Event('change', { bubbles: true }));
-                    el.dispatchEvent(new Event('blur', { bubbles: true }));
                 }
 
                 function isVisibleEl(el) {
@@ -2377,7 +2408,7 @@ class MultiAccountManager(
                 }
 
                 function clickButtonByLabels(labels, exactOnly) {
-                    var candidates = document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a[role="button"], a');
+                    var candidates = document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a[role="button"], a, div[tabindex="0"], span[tabindex="0"]');
                     for (var l = 0; l < labels.length; l++) {
                         var needle = labels[l].toLowerCase();
                         for (var i = 0; i < candidates.length; i++) {
@@ -2394,7 +2425,7 @@ class MultiAccountManager(
                 }
 
                 function hasButtonLabel(labels) {
-                    var candidates = document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a[role="button"], a');
+                    var candidates = document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a[role="button"], a, div[tabindex="0"], span[tabindex="0"]');
                     for (var l = 0; l < labels.length; l++) {
                         var needle = labels[l].toLowerCase();
                         for (var i = 0; i < candidates.length; i++) {
@@ -2448,6 +2479,8 @@ class MultiAccountManager(
                     var baseCd;
                     if (stepKey === 'step_agree' || stepKey === 'step_password') {
                         baseCd = window.__elite2x ? 3800 : 5200;
+                    } else if (stepKey === 'step_save_info' || stepKey === 'invalid_phone_retry') {
+                        baseCd = window.__elite2x ? 1000 : 1400;
                     } else if (stepKey === 'cookie_banner') {
                         baseCd = 1600;
                     } else {
@@ -2515,13 +2548,7 @@ class MultiAccountManager(
                             'belongs to an existing account',
                             'already registered',
                             'account with that phone',
-                            'account with that number',
-                            'enter a valid mobile number',
-                            'please enter a valid mobile',
-                            'please enter a valid phone',
-                            'invalid phone number',
-                            'not a valid phone number',
-                            'mobile number looks wrong'
+                            'account with that number'
                         ];
                         for (var i = 0; i < dupPatterns.length; i++) {
                             if (bodyText.indexOf(dupPatterns[i]) !== -1) {
@@ -2531,10 +2558,7 @@ class MultiAccountManager(
                                 var sig = window.__eliteTargetNumber + ':' + dupPatterns[i];
                                 if (window.__eliteLastDupText !== sig) {
                                     window.__eliteLastDupText = sig;
-                                    var reasonMsg = (dupPatterns[i].indexOf('valid') !== -1 || dupPatterns[i].indexOf('wrong') !== -1)
-                                        ? 'Phone number rejected by FB limited.facebook.com'
-                                        : 'Existing Facebook ID detected on this number';
-                                    try { EliteBridge.onNumberAlreadyUsed(reasonMsg); } catch (err) {}
+                                    try { EliteBridge.onNumberAlreadyUsed('Existing Facebook ID detected on this number'); } catch (err) {}
                                 }
                                 return true;
                             }
@@ -2788,8 +2812,17 @@ class MultiAccountManager(
                         }
 
                         var agreeVisible = hasButtonLabel(['i agree', 'agree']);
-                        var isLoginScreen = bodyText.indexOf('log in to facebook') !== -1 ||
-                            !!findVisibleInput(['input[name="email"]', 'input[name="pass"]', 'button[name="login"]']);
+                        var hasOneTapOrSavePrompt = (
+                            bodyText.indexOf('log in with one tap') !== -1 ||
+                            bodyText.indexOf('save your password now') !== -1 ||
+                            bodyText.indexOf('save your login info') !== -1 ||
+                            bodyText.indexOf('remember your password') !== -1 ||
+                            bodyText.indexOf('make logging in even easier') !== -1
+                        );
+                        var isLoginScreen = (
+                            bodyText.indexOf('log in to facebook') !== -1 ||
+                            !!findVisibleInput(['input[name="email"]', 'input[name="pass"]', 'button[name="login"]'])
+                        ) && !hasOneTapOrSavePrompt;
 
                         // Distinguish "choose/send SMS" pre-OTP prompts from actual "code sent / enter code" OTP screens
                         var needsSmsTriggerPrompt = !otpInput && (
@@ -2800,7 +2833,7 @@ class MultiAccountManager(
                             bodyText.indexOf('text message (sms)') !== -1
                         );
 
-                        var isOtpScreenText = !needsSmsTriggerPrompt && !isLoginScreen && (
+                        var isOtpScreenText = !needsSmsTriggerPrompt && !isLoginScreen && !hasOneTapOrSavePrompt && (
                             bodyText.indexOf('enter the confirmation code') !== -1 ||
                             bodyText.indexOf('enter confirmation code') !== -1 ||
                             bodyText.indexOf('enter the 5-digit code') !== -1 ||
@@ -2816,6 +2849,25 @@ class MultiAccountManager(
                             currentUrl.indexOf('confirm_code') !== -1
                         );
 
+                        var hasLoggedInCookie = false;
+                        try {
+                            var cMatch = (document.cookie || '').match(/c_user=(\d+)/);
+                            hasLoggedInCookie = !!(cMatch && cMatch[1] && cMatch[1] !== '0' && cMatch[1].length >= 5);
+                        } catch (ce) {}
+
+                        var isCreatedLoggedInScreen = !needsSmsTriggerPrompt && !isLoginScreen && !hasOneTapOrSavePrompt && (
+                            currentUrl.indexOf('home.php') !== -1 ||
+                            currentUrl.indexOf('/nux') !== -1 ||
+                            currentUrl.indexOf('getting_started') !== -1 ||
+                            currentUrl.indexOf('profile_pic') !== -1 ||
+                            bodyText.indexOf('add a profile picture') !== -1 ||
+                            bodyText.indexOf('find your friends') !== -1 ||
+                            bodyText.indexOf('welcome to facebook') !== -1 ||
+                            bodyText.indexOf('people you may know') !== -1 ||
+                            bodyText.indexOf('what\'s on your mind') !== -1 ||
+                            (hasLoggedInCookie && currentUrl.indexOf('/reg') === -1)
+                        );
+
                         // Manual OTP Paste when user taps OTP badge
                         if (forceFill && otp && otpInput) {
                             if (window.__eliteUiVisible) {
@@ -2826,10 +2878,40 @@ class MultiAccountManager(
                             return;
                         }
 
+                        // Dismiss "Log in with one tap" / "Save your password now" / "Save your login info" promptly without stalling
+                        if (active && hasOneTapOrSavePrompt && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !otpInput && !agreeVisible) {
+                            window.__eliteRegSubmitted = true;
+                            try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
+                            if (!window.__eliteSaveInfoReadyAt) {
+                                window.__eliteSaveInfoReadyAt = Date.now() + (window.__elite2x ? 250 : 420);
+                                return;
+                            }
+                            if (Date.now() < window.__eliteSaveInfoReadyAt) return;
+
+                            var saveClicks = window.__eliteSaveInfoClicks || 0;
+                            if (saveClicks < 2) {
+                                if (canRunStep('step_save_info')) {
+                                    reportPhase('Confirming Account...');
+                                    window.__eliteSaveInfoClicks = saveClicks + 1;
+                                    clickButtonByLabels(['not now', 'ok', 'okay', 'save'], true);
+                                }
+                                return;
+                            } else {
+                                // Prompt already clicked twice yet account is created on screen — complete and move to next ID
+                                window.__eliteAutoCreateActive = false;
+                                reportPhase('Account created');
+                                if (!window.__eliteOtpNotified) {
+                                    window.__eliteOtpNotified = true;
+                                    try { EliteBridge.onOtpScreenReached(); } catch (err) {}
+                                }
+                                return;
+                            }
+                        }
+
                         // Strictly require registration submission before marking account created & moving to ID vault
-                        if (active && window.__eliteRegSubmitted && !isLoginScreen && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !agreeVisible && (otpInput || isOtpScreenText)) {
+                        if (active && window.__eliteRegSubmitted && !isLoginScreen && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !agreeVisible && (otpInput || isOtpScreenText || isCreatedLoggedInScreen)) {
                             window.__eliteAutoCreateActive = false;
-                            reportPhase('OTP screen reached');
+                            reportPhase(otpInput || isOtpScreenText ? 'OTP screen reached' : 'Account created');
                             if (!window.__eliteOtpNotified) {
                                 window.__eliteOtpNotified = true;
                                 try { EliteBridge.onOtpScreenReached(); } catch (err) {}
@@ -2853,6 +2935,8 @@ class MultiAccountManager(
                             clickButtonByLabels(['yes, continue', 'yes', 'send code', 'send sms', 'continue', 'confirm', 'ok'], false);
                             return;
                         }
+
+                        window.__eliteFieldReadyAt = window.__eliteFieldReadyAt || {};
 
                         // 1. Auto Virtual Name Step
                         if (firstName || lastName) {
@@ -2878,18 +2962,23 @@ class MultiAccountManager(
                                     nameFilledNow = true;
                                 }
                             }
+                            if (nameFilledNow) {
+                                window.__eliteFieldReadyAt.name = Date.now() + (window.__elite2x ? 220 : 380);
+                                if (!passInput && !phoneInput) return;
+                            }
                             var isMultiStepNameScreen = (firstInput || fullNameInput) && !passInput && !phoneInput;
-                            if (isMultiStepNameScreen && firstInput && (!lastInput || lastInput.value) && firstInput.value && canRunStep('step_name')) {
+                            var namePauseOk = !window.__eliteFieldReadyAt.name || Date.now() >= window.__eliteFieldReadyAt.name;
+                            if (isMultiStepNameScreen && namePauseOk && firstInput && (!lastInput || !!lastInput.value) && !!firstInput.value && canRunStep('step_name')) {
                                 reportPhase('Entering Name...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
-                            if (isMultiStepNameScreen && fullNameInput && fullNameInput.value && canRunStep('step_name')) {
+                            if (isMultiStepNameScreen && namePauseOk && fullNameInput && !!fullNameInput.value && canRunStep('step_name')) {
                                 reportPhase('Entering Name...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
-                            if (nameFilledNow && !passInput && !phoneInput) return;
+                            if (isMultiStepNameScreen) return;
                         }
 
                         // 2. Date of Birth / Age Step (supports <select> AND <input> fields on limited.facebook.com/reg/)
@@ -2904,47 +2993,59 @@ class MultiAccountManager(
 
                         if (daySel && monthSel && yearSel) {
                             var desiredSignature = birthDay + '-' + birthMonth + '-' + birthYear;
+                            var dobChanged = false;
                             if (daySel.dataset.eliteDob !== desiredSignature || yearSel.value !== ('' + birthYear)) {
                                 reportPhase('Setting Birthday...');
                                 setSelectValue(daySel, birthDay, false);
                                 setSelectValue(monthSel, birthMonth, true);
                                 setSelectValue(yearSel, birthYear, false);
                                 daySel.dataset.eliteDob = desiredSignature;
+                                dobChanged = true;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !dobChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
                         } else if (dayInp && monthInp && yearInp) {
+                            var dobInpChanged = false;
                             if (dayInp.value !== ('' + birthDay) || monthInp.value !== ('' + birthMonth) || yearInp.value !== ('' + birthYear)) {
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(dayInp, '' + birthDay);
                                 setNativeInput(monthInp, '' + birthMonth);
                                 setNativeInput(yearInp, '' + birthYear);
+                                dobInpChanged = true;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !dobInpChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
                         } else if (dateInp) {
                             var isoDate = birthYear + '-' + pad2(birthMonth) + '-' + pad2(birthDay);
+                            var dateChanged = false;
                             if (dateInp.value !== isoDate) {
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(dateInp, isoDate);
+                                dateChanged = true;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !dateChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
                         } else if (ageInp) {
                             var targetAge = '' + (new Date().getFullYear() - birthYear);
+                            var ageChanged = false;
                             if (ageInp.value !== targetAge) {
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(ageInp, targetAge);
+                                ageChanged = true;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !ageChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 clickButtonByLabels(['next', 'continue', 'use date of birth'], true);
                                 return;
                             }
@@ -3003,7 +3104,7 @@ class MultiAccountManager(
                             }
                         }
 
-                        // 4. Phone Number Step
+                        // 4. Phone Number Step (with React state commit delay + invalid-phone auto-recovery)
                         if (phone) {
                             var emailOnlyMode = phoneInput &&
                                 (phoneInput.type || '').toLowerCase() === 'email' &&
@@ -3025,6 +3126,16 @@ class MultiAccountManager(
                                 }
                             }
                             if (phoneInput) {
+                                var invalidPhoneMsgVisible = (
+                                    bodyText.indexOf('please enter a valid phone') !== -1 ||
+                                    bodyText.indexOf('please enter a valid mobile') !== -1 ||
+                                    bodyText.indexOf('enter a valid mobile number') !== -1 ||
+                                    bodyText.indexOf('enter a valid phone number') !== -1 ||
+                                    bodyText.indexOf('invalid phone number') !== -1 ||
+                                    bodyText.indexOf('not a valid phone number') !== -1 ||
+                                    bodyText.indexOf('mobile number looks wrong') !== -1
+                                );
+
                                 var dialStr = (window.__eliteTargetDial || '').replace(/\D/g, '');
                                 var noPlusStr = (window.__eliteTargetNoPlus || phone).replace(/\D/g, '');
                                 var valueToType = phone;
@@ -3033,13 +3144,18 @@ class MultiAccountManager(
                                     'select[aria-label*="country" i]',
                                     'select[id*="country" i]'
                                 ]);
+                                var countryMatched = false;
                                 if (countrySel && dialStr) {
                                     var cOpts = countrySel.options || [];
                                     for (var ci = 0; ci < cOpts.length; ci++) {
                                         var optTxt = (cOpts[ci].text || '') + ' ' + (cOpts[ci].value || '');
                                         if (optTxt.indexOf('+' + dialStr) !== -1 || cOpts[ci].value === dialStr) {
-                                            countrySel.selectedIndex = ci;
-                                            countrySel.dispatchEvent(new Event('change', { bubbles: true }));
+                                            countryMatched = true;
+                                            if (countrySel.selectedIndex !== ci) {
+                                                countrySel.selectedIndex = ci;
+                                                setNativeInput(countrySel, cOpts[ci].value);
+                                                window.__eliteFieldReadyAt.phone = Date.now() + 360;
+                                            }
                                             if (noPlusStr.indexOf(dialStr) === 0 && noPlusStr.length > dialStr.length + 5) {
                                                 valueToType = noPlusStr.slice(dialStr.length);
                                             }
@@ -3047,21 +3163,54 @@ class MultiAccountManager(
                                         }
                                     }
                                 }
-                                if (forceFill || !phoneInput.value || phoneInput.dataset.eliteFilled !== valueToType) {
+
+                                if (invalidPhoneMsgVisible && canRunStep('invalid_phone_retry')) {
+                                    window.__elitePhoneRetryCount = (window.__elitePhoneRetryCount || 0) + 1;
+                                    if (window.__elitePhoneRetryCount >= 3) {
+                                        window.__eliteDupBlocked = true;
+                                        window.__eliteAutoCreateActive = false;
+                                        window.__eliteFreshCheckActive = false;
+                                        try { EliteBridge.onNumberAlreadyUsed('Invalid phone format — swapping number'); } catch (err) {}
+                                        return;
+                                    }
+                                    // Retry #1: refill cleanly if box was blank/missed; Retry #2: toggle format (+digits vs noPlus/full)
+                                    var curPhoneDigits = (phoneInput.value || '').replace(/\D/g, '').length;
+                                    if (curPhoneDigits >= 7 && (window.__elitePhoneFormatMode || 0) === 0) {
+                                        window.__elitePhoneFormatMode = 1;
+                                    }
+                                    phoneInput.dataset.eliteFilled = '';
+                                    if (phoneConfirmInput) phoneConfirmInput.dataset.eliteFilled = '';
+                                    delete window.__eliteStepLast['step_phone|' + (location.pathname || '') + '|' + (location.search || '')];
+                                    reportPhase('Retrying Phone...');
+                                }
+
+                                if ((window.__elitePhoneFormatMode || 0) === 1) {
+                                    valueToType = countryMatched ? phone : noPlusStr;
+                                }
+
+                                var phoneJustTyped = false;
+                                var curInputTrim = (phoneInput.value || '').trim();
+                                if (forceFill || !curInputTrim || curInputTrim !== valueToType || phoneInput.dataset.eliteFilled !== valueToType) {
                                     reportPhase('Entering Phone...');
                                     setNativeInput(phoneInput, valueToType);
                                     phoneInput.dataset.eliteFilled = valueToType;
+                                    phoneJustTyped = true;
+                                    window.__eliteFieldReadyAt.phone = Date.now() + (window.__elite2x ? 260 : 420);
                                 }
-                                if (phoneConfirmInput && (forceFill || !phoneConfirmInput.value || phoneConfirmInput.dataset.eliteFilled !== valueToType)) {
+                                if (phoneConfirmInput && (forceFill || (phoneConfirmInput.value || '').trim() !== valueToType || phoneConfirmInput.dataset.eliteFilled !== valueToType)) {
                                     setNativeInput(phoneConfirmInput, valueToType);
                                     phoneConfirmInput.dataset.eliteFilled = valueToType;
+                                    phoneJustTyped = true;
+                                    window.__eliteFieldReadyAt.phone = Date.now() + (window.__elite2x ? 260 : 420);
                                 }
                                 var phoneDigitsLen = (phoneInput.value || '').replace(/\D/g, '').length;
-                                if (!passInput && !firstInput && phoneDigitsLen >= 7 && canRunStep('step_phone')) {
+                                var phonePauseOk = !window.__eliteFieldReadyAt.phone || Date.now() >= window.__eliteFieldReadyAt.phone;
+                                if (!passInput && !firstInput && !phoneJustTyped && phonePauseOk && phoneDigitsLen >= 7 && canRunStep('step_phone')) {
                                     reportPhase('Entering Phone...');
                                     clickButtonByLabels(['next', 'continue'], true);
                                     return;
                                 }
+                                if (!passInput && !firstInput) return;
                             }
                         }
 
@@ -3135,11 +3284,6 @@ class MultiAccountManager(
                             if ((bodyText.indexOf('get started') !== -1 || bodyText.indexOf('join facebook') !== -1 || bodyText.indexOf('create new account') !== -1) && canRunStep('step_get_started')) {
                                 reportPhase('Opening registration...');
                                 clickButtonByLabels(['get started', 'create new account', 'create account', 'next'], false);
-                                return;
-                            }
-                            if (bodyText.indexOf('save your login info') !== -1 && canRunStep('step_save_info')) {
-                                reportPhase('Confirming Account...');
-                                clickButtonByLabels(['save', 'ok', 'okay', 'not now'], true);
                                 return;
                             }
                         }
