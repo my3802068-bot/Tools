@@ -380,7 +380,7 @@ class Cloud2009Api {
             if (System.currentTimeMillis() - startMs >= timeoutMs) {
                 break
             }
-            delay(1100L)
+            delay(350L)
         }
 
         val fallbackCountry = CountryFlagHelper.countryNameFor("", cleanTarget)

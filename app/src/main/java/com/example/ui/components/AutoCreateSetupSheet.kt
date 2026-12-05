@@ -551,8 +551,9 @@ fun AutoCreateSetupSheet(
                 val seed = item.dial.ifBlank { item.prefix }
                 val country = CountryFlagHelper.countryNameFor(item.country, seed)
                 val dial = CountryFlagHelper.dialCodeFor(country, seed)
+                val iso = CountryFlagHelper.isoCodeFor(country, dial.ifBlank { seed })
                 val flag = CountryFlagHelper.flagFor(country, dial.ifBlank { seed })
-                if (dial.isNotBlank()) "$flag $country ($dial)" else "$flag $country"
+                if (dial.isNotBlank()) "$flag $country ($iso) ($dial)" else "$flag $country ($iso)"
             } ?: "No Country Range Selected"
 
             Surface(

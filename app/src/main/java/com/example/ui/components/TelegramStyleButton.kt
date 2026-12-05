@@ -51,6 +51,7 @@ fun TelegramStyleButton(
     cornerRadius: Dp = 14.dp,
     height: Dp = 52.dp,
     textSize: TextUnit = 13.5.sp,
+    horizontalPadding: Dp = 14.dp,
     enabled: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -91,7 +92,7 @@ fun TelegramStyleButton(
                     enabled = enabled,
                     onClick = onClick
                 )
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = horizontalPadding),
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -102,8 +103,8 @@ fun TelegramStyleButton(
                 if (emojiOrIcon.isNotBlank()) {
                     Text(
                         text = emojiOrIcon,
-                        fontSize = 16.sp,
-                        modifier = Modifier.padding(end = 8.dp)
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(end = 5.dp)
                     )
                 }
                 Text(

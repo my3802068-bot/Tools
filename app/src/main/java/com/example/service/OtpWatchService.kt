@@ -174,6 +174,9 @@ class OtpWatchService : Service() {
         val country = intent?.getStringExtra(EXTRA_COUNTRY).orEmpty()
         val dial = intent?.getStringExtra(EXTRA_DIAL).orEmpty()
         val keepExisting = intent?.getBooleanExtra(EXTRA_KEEP_EXISTING, false) ?: false
+        val nowMs = System.currentTimeMillis()
+        val rawExpMs = intent?.getLongExtra(EXTRA_EXPIRES_AT_MS, 0L) ?: 0L
+        val expiresAtMs = if (rawExpMs > nowMs) rawExpMs else nowMs + 1_200_000L
 
         if (fullNumber.isBlank() && noPlusNumber.isBlank()) {
             if (activeJobs.isEmpty() && keepAliveLabel.isBlank()) {
@@ -202,7 +205,8 @@ class OtpWatchService : Service() {
             range = range,
             country = country,
             dial = dial,
-            createdAtMs = System.currentTimeMillis()
+            createdAtMs = nowMs,
+            expiresAtMs = expiresAtMs
         )
         startTargetWatch(record, persist = true)
         acquireWakeLock()
@@ -257,7 +261,8 @@ class OtpWatchService : Service() {
                 sourcePanel = record.sourcePanel,
                 range = record.range,
                 country = record.country,
-                dial = record.dial
+                dial = record.dial,
+                expiresAtMs = record.expiresAtMs
             )
         }
         activeJobs[cleanNoPlus] = job
@@ -294,11 +299,11 @@ class OtpWatchService : Service() {
         sourcePanel: Int,
         range: String,
         country: String,
-        dial: String
+        dial: String,
+        expiresAtMs: Long
     ) {
-        val startMs = System.currentTimeMillis()
-        val maxWaitMs = 1_200_000L // 20 minutes
-        while (serviceScope.isActive && (System.currentTimeMillis() - startMs) < maxWaitMs) {
+        val effectiveDeadlineMs = if (expiresAtMs > System.currentTimeMillis()) expiresAtMs else System.currentTimeMillis() + 1_200_000L
+        while (serviceScope.isActive && System.currentTimeMillis() < effectiveDeadlineMs) {
             try {
                 if (sourcePanel == 0 && numberId > 0L) {
                     val updated = arzenApi.pollNumberOtp(numberId = numberId, waitSeconds = 12).getOrNull()
@@ -307,6 +312,10 @@ class OtpWatchService : Service() {
                             Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
                         }
                         if (extractedOtp.isNotBlank()) {
+                            if (System.currentTimeMillis() >= effectiveDeadlineMs) {
+                                localStore.markCreatedAccountExpired(noPlusNumber)
+                                break
+                            }
                             onOtpFound(
                                 noPlusNumber = noPlusNumber,
                                 fullNumber = fullNumber,
@@ -321,6 +330,7 @@ class OtpWatchService : Service() {
                             return
                         }
                         if (updated.status != "pending" && updated.status != "success") {
+                            localStore.markCreatedAccountExpired(noPlusNumber, updated.status.replaceFirstChar { it.uppercase() })
                             _liveOtpEvents.tryEmit(
                                 OtpWatchEvent(
                                     noPlusNumber = noPlusNumber,
@@ -333,7 +343,7 @@ class OtpWatchService : Service() {
                             break
                         }
                     }
-                    delay(450L)
+                    delay(150L)
                 } else {
                     val updatedSl = if (sourcePanel == 1) {
                         smsLyticApi.pollNumberOtp(
@@ -351,6 +361,10 @@ class OtpWatchService : Service() {
                         ).getOrNull()
                     }
                     if (updatedSl != null && updatedSl.otp.isNotBlank()) {
+                        if (System.currentTimeMillis() >= effectiveDeadlineMs) {
+                            localStore.markCreatedAccountExpired(noPlusNumber)
+                            break
+                        }
                         onOtpFound(
                             noPlusNumber = noPlusNumber,
                             fullNumber = fullNumber,
@@ -364,11 +378,14 @@ class OtpWatchService : Service() {
                         )
                         return
                     }
-                    delay(350L)
+                    delay(150L)
                 }
             } catch (_: Throwable) {
-                delay(1000L)
+                delay(500L)
             }
+        }
+        if (System.currentTimeMillis() >= effectiveDeadlineMs) {
+            localStore.markCreatedAccountExpired(noPlusNumber)
         }
         finishSingleWatch(noPlusNumber)
     }
@@ -584,6 +601,7 @@ class OtpWatchService : Service() {
         const val EXTRA_DIAL = "extra_dial"
         const val EXTRA_COPY_OTP = "extra_copy_otp"
         const val EXTRA_KEEP_EXISTING = "extra_keep_existing"
+        const val EXTRA_EXPIRES_AT_MS = "extra_expires_at_ms"
 
         @Volatile
         private var launchRequested: Boolean = false
@@ -620,7 +638,8 @@ class OtpWatchService : Service() {
             range: String,
             country: String,
             dial: String,
-            keepExisting: Boolean = false
+            keepExisting: Boolean = false,
+            expiresAtMs: Long = 0L
         ): Boolean {
             if (!_isRunning.value && !launchRequested && !isAppInForeground(context)) {
                 return false
@@ -636,6 +655,9 @@ class OtpWatchService : Service() {
                     putExtra(EXTRA_COUNTRY, country)
                     putExtra(EXTRA_DIAL, dial)
                     putExtra(EXTRA_KEEP_EXISTING, keepExisting)
+                    if (expiresAtMs > 0L) {
+                        putExtra(EXTRA_EXPIRES_AT_MS, expiresAtMs)
+                    }
                 }
                 if (_isRunning.value) {
                     context.applicationContext.startService(intent)

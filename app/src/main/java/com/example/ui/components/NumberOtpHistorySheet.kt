@@ -248,6 +248,7 @@ fun NumberOtpHistorySheet(
                                     ) {
                                         val hint = entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
                                         val displayCountry = com.example.data.CountryFlagHelper.countryNameFor(entry.country, hint)
+                                        val displayIso = com.example.data.CountryFlagHelper.isoCodeFor(displayCountry, hint)
                                         val displayDial = entry.dialCode.ifBlank {
                                             com.example.data.CountryFlagHelper.dialCodeFor(displayCountry, hint)
                                         }
@@ -275,7 +276,7 @@ fun NumberOtpHistorySheet(
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = displayCountry,
+                                                    text = "$displayCountry ($displayIso)",
                                                     color = PureWhite,
                                                     fontFamily = BodyFontFamily,
                                                     fontSize = 11.sp,

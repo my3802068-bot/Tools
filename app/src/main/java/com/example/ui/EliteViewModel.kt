@@ -160,6 +160,50 @@ class EliteViewModel(
         localStore.reloadCreatedAccountsFromDisk()
     }
 
+    private fun saveCompletedSlotToIdVault(
+        slot: AccountSlotState,
+        otpOverride: String = "",
+        statusOverride: String = "Created • Waiting OTP"
+    ): Boolean {
+        val num = slot.number ?: return false
+        val nowSec = System.currentTimeMillis() / 1000L
+        val expSec = if (num.expiresAt > 0L) num.expiresAt else (nowSec + 1200L)
+        if (nowSec > expSec) {
+            localStore.markCreatedAccountExpired(num.noPlusNumber, "Expired")
+            return false
+        }
+        val effectiveOtp = otpOverride.ifBlank { slot.otpCode }.trim()
+        val effectiveStatus = if (effectiveOtp.isNotBlank()) "Created • OTP Ready" else statusOverride
+        val dobText = "%02d/%02d/%04d".format(
+            slot.identity.birthDay,
+            slot.identity.birthMonth,
+            slot.identity.birthYear
+        )
+        localStore.recordCreatedAccount(
+            CreatedAccountRecord(
+                id = "${slot.sourcePanel}_${num.noPlusNumber}",
+                slotNumber = slot.slotIndex + 1,
+                name = slot.identity.fullName,
+                dob = dobText,
+                gender = slot.identity.gender,
+                number = num.fullNumber,
+                noPlusNumber = num.noPlusNumber,
+                country = slot.countryName,
+                dialCode = slot.dialCode,
+                flagEmoji = slot.flagEmoji,
+                password = slot.password,
+                otp = effectiveOtp,
+                status = effectiveStatus,
+                timestampSec = nowSec,
+                expiresAtSec = expSec,
+                numberId = num.id,
+                sourcePanel = slot.sourcePanel,
+                isExpired = false
+            )
+        )
+        return true
+    }
+
     private val _virtualIdentity = MutableStateFlow(VirtualNameGenerator.generate())
     val virtualIdentity: StateFlow<VirtualIdentity> = _virtualIdentity.asStateFlow()
 
@@ -279,6 +323,36 @@ class EliteViewModel(
         )
     }
 
+    fun failSlotRateLimit(slotIndex: Int, reason: String) {
+        reportSlotError(slotIndex, "Facebook Rate Limit", reason)
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex) {
+                    s.copy(
+                        isAllocating = false,
+                        isSwapping = false,
+                        isCheckingFresh = false,
+                        statusText = "FB Limit",
+                        error = reason
+                    )
+                } else s
+            }
+        }
+        if (slotIndex == 0 || _accountSlots.value.none { it.error == null }) {
+            _autoCreateState.update { current ->
+                if (!current.isActive) current
+                else current.copy(
+                    isAllocating = false,
+                    isSwapping = false,
+                    isCheckingFresh = false,
+                    statusText = reason,
+                    error = reason
+                )
+            }
+        }
+        checkBatchAutoStopCondition()
+    }
+
     private fun handleIncomingOtpEvent(
         noPlusNumber: String,
         otp: String,
@@ -293,7 +367,34 @@ class EliteViewModel(
         }
 
         if (otp.isNotBlank()) {
-            localStore.updateCreatedAccountOtp(cleanNoPlus, otp, "Created • OTP Ready")
+            val savedRec = localStore.createdAccounts.value.firstOrNull {
+                it.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus
+            }
+            if (matchedSlots.isEmpty() && savedRec == null) {
+                return
+            }
+            var accepted = false
+            if (matchedSlots.isNotEmpty()) {
+                matchedSlots.forEach { slot ->
+                    if (saveCompletedSlotToIdVault(slot, otpOverride = otp, statusOverride = "Created • OTP Ready")) {
+                        accepted = true
+                    }
+                }
+            } else {
+                accepted = localStore.updateCreatedAccountOtp(cleanNoPlus, otp, "Created • OTP Ready")
+            }
+            if (!accepted) {
+                appendConsoleLog(
+                    slotIndex = matchedSlots.firstOrNull()?.slotIndex ?: 0,
+                    number = "+$cleanNoPlus",
+                    flagEmoji = "⏱️",
+                    title = "Expired Number Ignored",
+                    detail = "Number +$cleanNoPlus already expired — OTP not delivered",
+                    level = ConsoleLogLevel.WARNING
+                )
+                return
+            }
+
             val firstMatched = matchedSlots.firstOrNull()
             appendConsoleLog(
                 slotIndex = firstMatched?.slotIndex ?: 0,
@@ -319,6 +420,7 @@ class EliteViewModel(
                                 fullSmsMessage = message,
                                 isPollingOtp = false,
                                 isCheckingFresh = false,
+                                otpScreenReached = true,
                                 statusText = "OTP Ready & Copied: $otp"
                             )
                         } else slot
@@ -356,32 +458,31 @@ class EliteViewModel(
                 if (matchedSlots.isEmpty()) {
                     activeSlotOtpCallback?.invoke(0, otp, message, updated)
                 }
-            } else if (matchedSlots.isEmpty()) {
-                val savedRec = localStore.createdAccounts.value.firstOrNull {
-                    it.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus
-                }
+            } else if (matchedSlots.isEmpty() && savedRec != null) {
                 val nowSec = System.currentTimeMillis() / 1000L
                 val fallbackNum = ArzenNumberData(
-                    id = 0L,
-                    number = savedRec?.number ?: "+$cleanNoPlus",
-                    fullNumber = savedRec?.number ?: "+$cleanNoPlus",
+                    id = savedRec.numberId,
+                    number = savedRec.number,
+                    fullNumber = savedRec.number,
                     nationalNumber = cleanNoPlus,
                     noPlusNumber = cleanNoPlus,
-                    dial = savedRec?.dialCode.orEmpty(),
-                    country = savedRec?.country.orEmpty(),
+                    dial = savedRec.dialCode,
+                    country = savedRec.country,
                     operator = "",
                     service = "Facebook",
                     status = status.ifBlank { "success" },
                     otp = otp,
                     message = message,
                     range = activeSelectedRange()?.range.orEmpty(),
-                    createdAt = savedRec?.timestampSec ?: nowSec,
-                    expiresAt = nowSec + 1200L
+                    createdAt = savedRec.timestampSec,
+                    expiresAt = savedRec.expiresAtSec.takeIf { it > 0L } ?: (nowSec + 1200L)
                 )
-                recordToHistory(fallbackNum, sourcePanel = _selectedPanel.value, otp = otp, message = message)
-                activeSlotOtpCallback?.invoke(((savedRec?.slotNumber ?: 1) - 1).coerceIn(0, 4), otp, message, fallbackNum)
+                recordToHistory(fallbackNum, sourcePanel = savedRec.sourcePanel, otp = otp, message = message)
+                activeSlotOtpCallback?.invoke(((savedRec.slotNumber) - 1).coerceIn(0, 4), otp, message, fallbackNum)
             }
+            checkBatchAutoStopCondition()
         } else if (status.isNotBlank()) {
+            localStore.markCreatedAccountExpired(cleanNoPlus, status.replaceFirstChar { it.uppercase() })
             val firstMatched = matchedSlots.firstOrNull()
             appendConsoleLog(
                 slotIndex = firstMatched?.slotIndex ?: 0,
@@ -394,10 +495,11 @@ class EliteViewModel(
             _accountSlots.update { currentList ->
                 currentList.map { slot ->
                     if (slot.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus) {
-                        slot.copy(isPollingOtp = false, isCheckingFresh = false, statusText = "Number $status")
+                        slot.copy(isPollingOtp = false, isCheckingFresh = false, statusText = "Number $status", error = "Expired ($status)")
                     } else slot
                 }
             }
+            checkBatchAutoStopCondition()
         }
     }
 
@@ -1106,14 +1208,18 @@ class EliteViewModel(
     fun onOtpScreenReached(slotIndex: Int = 0) {
         val slotObj = _accountSlots.value.firstOrNull { it.slotIndex == slotIndex }
         val slotNum = slotObj?.number
-        if (slotNum != null) {
-            localStore.updateCreatedAccountStatus(slotNum.noPlusNumber, "OTP Step • Waiting SMS")
+        if (slotObj != null && slotNum != null) {
+            saveCompletedSlotToIdVault(
+                slot = slotObj,
+                otpOverride = slotObj.otpCode,
+                statusOverride = "Created • Waiting OTP"
+            )
         }
         appendConsoleLog(
             slotIndex = slotIndex,
             number = slotNum?.fullNumber.orEmpty(),
             flagEmoji = slotObj?.flagEmoji ?: "📲",
-            title = "Account Submitted • Waiting OTP",
+            title = "Account Created • Saved to ID",
             detail = "OTP confirmation reached for ${slotNum?.fullNumber ?: "Slot #${slotIndex + 1}"}",
             level = ConsoleLogLevel.SUCCESS
         )
@@ -1123,9 +1229,18 @@ class EliteViewModel(
                     s.copy(
                         isCheckingFresh = false,
                         otpScreenReached = true,
-                        statusText = if (s.otpCode.isNotBlank()) "OTP Ready: ${s.otpCode}" else "OTP Step • Waiting SMS"
+                        statusText = if (s.otpCode.isNotBlank()) "OTP Ready: ${s.otpCode}" else "Created • Waiting SMS OTP"
                     )
                 } else s
+            }
+        }
+        if (slotIndex == 0 || slotObj?.number?.noPlusNumber == _autoCreateState.value.currentNumber?.noPlusNumber) {
+            _autoCreateState.update { current ->
+                if (!current.isActive) current
+                else current.copy(
+                    isCheckingFresh = false,
+                    statusText = if (current.otpCode.isNotBlank()) "OTP Ready: ${current.otpCode}" else "Account Created • Waiting SMS OTP"
+                )
             }
         }
         checkBatchAutoStopCondition()
@@ -1440,28 +1555,9 @@ class EliteViewModel(
                     slotIndex = slotIdx,
                     number = allocated.fullNumber,
                     flagEmoji = slotFlag,
-                    title = "Creating Account on ${allocated.fullNumber}",
+                    title = "Creating Account #${slotIdx + 1} on ${allocated.fullNumber}",
                     detail = "${slotIdentity.fullName} ($slotCountry) • ${if (shouldCheckFresh) "Checking fresh..." else "Filling limited.facebook.com"}",
                     level = ConsoleLogLevel.INFO
-                )
-
-                localStore.recordCreatedAccount(
-                    CreatedAccountRecord(
-                        id = "${sourcePanel}_${allocated.noPlusNumber}",
-                        slotNumber = slotIdx + 1,
-                        name = slotIdentity.fullName,
-                        dob = dobText,
-                        gender = slotIdentity.gender,
-                        number = allocated.fullNumber,
-                        noPlusNumber = allocated.noPlusNumber,
-                        country = slotCountry,
-                        dialCode = slotDial,
-                        flagEmoji = slotFlag,
-                        password = password,
-                        otp = allocated.otp,
-                        status = if (runAutomation) "Creating • Waiting OTP" else "Number Ready",
-                        timestampSec = System.currentTimeMillis() / 1000L
-                    )
                 )
 
                 val effectiveAuto = runAutomation && (batchCount > 1 || _autoCreateState.value.isAutoLoopActive)
@@ -1482,8 +1578,8 @@ class EliteViewModel(
                                 isFreshVerified = false,
                                 statusText = when {
                                     shouldCheckFresh -> "Checking fresh..."
-                                    effectiveAuto -> "Auto creating • Waiting OTP..."
-                                    else -> "Ready • Waiting OTP"
+                                    effectiveAuto -> "Auto creating..."
+                                    else -> "Ready • Manual"
                                 },
                                 error = null
                             )
@@ -1491,30 +1587,28 @@ class EliteViewModel(
                     }
                 }
 
-                if (slotIdx == 0) {
-                    _autoCreateState.update {
-                        it.copy(
-                            isAllocating = false,
-                            isSwapping = false,
-                            isAutoLoopActive = effectiveAuto,
-                            isCheckingFresh = shouldCheckFresh,
-                            isFreshVerified = false,
-                            currentNumber = allocated,
-                            virtualIdentity = slotIdentity,
-                            passwordUsed = password,
-                            otpCode = allocated.otp,
-                            fullSmsMessage = allocated.message,
-                            attemptNumber = 1,
-                            statusText = when {
-                                batchCount > 1 -> "$batchCount accounts running • Waiting OTPs..."
-                                shouldCheckFresh -> "Checking if ${allocated.fullNumber} is fresh (no FB ID)..."
-                                effectiveAuto -> "Auto-filling ${slotIdentity.fullName} & waiting OTP..."
-                                else -> "Manual mode • Work with ${allocated.fullNumber} & wait OTP"
-                            },
-                            isPollingOtp = true,
-                            error = null
-                        )
-                    }
+                _autoCreateState.update {
+                    it.copy(
+                        isAllocating = false,
+                        isSwapping = false,
+                        isAutoLoopActive = effectiveAuto,
+                        isCheckingFresh = shouldCheckFresh,
+                        isFreshVerified = false,
+                        currentNumber = allocated,
+                        virtualIdentity = slotIdentity,
+                        passwordUsed = password,
+                        otpCode = allocated.otp,
+                        fullSmsMessage = allocated.message,
+                        attemptNumber = 1,
+                        statusText = when {
+                            batchCount > 1 -> "Creating #${slotIdx + 1}/$batchCount • ${slotIdentity.fullName}"
+                            shouldCheckFresh -> "Checking if ${allocated.fullNumber} is fresh..."
+                            effectiveAuto -> "Auto-filling ${slotIdentity.fullName}..."
+                            else -> "Manual mode • ${allocated.fullNumber}"
+                        },
+                        isPollingOtp = true,
+                        error = null
+                    )
                 }
 
                 onSlotSessionReady(slotIdx, allocated, slotIdentity, password, effectiveAuto, shouldCheckFresh)
@@ -1528,19 +1622,18 @@ class EliteViewModel(
 
                 if (slotIdx < batchCount - 1) {
                     val waitStart = System.currentTimeMillis()
-                    val maxWaitPerAccountMs = 60000L
+                    val maxWaitPerAccountMs = 95000L
                     while (isActive && (System.currentTimeMillis() - waitStart) < maxWaitPerAccountMs) {
                         val slotState = _accountSlots.value.firstOrNull { it.slotIndex == slotIdx }
                         val isComplete = slotState != null && (
-                            slotState.otpCode.isNotBlank() ||
-                            slotState.statusText.contains("OTP", ignoreCase = true) ||
-                            slotState.statusText.contains("success", ignoreCase = true) ||
-                            slotState.statusText.contains("reached", ignoreCase = true)
-                        )
+                            slotState.otpScreenReached ||
+                                slotState.otpCode.isNotBlank() ||
+                                slotState.error != null
+                            )
                         if (isComplete) break
-                        delay(1200L)
+                        delay(250L)
                     }
-                    delay(1500L)
+                    delay(250L)
                 }
                 }
                 batchAllocationComplete = true
@@ -1692,6 +1785,7 @@ class EliteViewModel(
         keepExisting: Boolean,
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
+        val expMs = if (allocated.expiresAt > 0L) allocated.expiresAt * 1000L else (System.currentTimeMillis() + 1_200_000L)
         val ctx = appContext
         val serviceStarted = if (ctx != null) {
             OtpWatchService.startWatching(
@@ -1703,7 +1797,8 @@ class EliteViewModel(
                 range = allocated.range,
                 country = allocated.country,
                 dial = allocated.dial,
-                keepExisting = keepExisting
+                keepExisting = keepExisting,
+                expiresAtMs = expMs
             )
         } else {
             false
@@ -1880,30 +1975,10 @@ class EliteViewModel(
 
             recordToHistory(allocated, sourcePanel = panel)
             val shouldCheckFresh = localStore.freshNumberCheckEnabled.value || checkLoopActive
-            val dobText = "%02d/%02d/%04d".format(identity.birthDay, identity.birthMonth, identity.birthYear)
             val slotCountry = CountryFlagHelper.countryNameFor(allocated.country.ifBlank { rangeItem.country }, allocated.noPlusNumber)
             val slotDial = allocated.dial.takeIf { it.isNotBlank() }?.let { if (it.startsWith("+")) it else "+$it" }
                 ?: CountryFlagHelper.dialCodeFor(slotCountry, allocated.noPlusNumber)
             val slotFlag = CountryFlagHelper.flagFor(slotCountry, slotDial.ifBlank { allocated.noPlusNumber })
-
-            localStore.recordCreatedAccount(
-                CreatedAccountRecord(
-                    id = "${panel}_${allocated.noPlusNumber}",
-                    slotNumber = slotIndex + 1,
-                    name = identity.fullName,
-                    dob = dobText,
-                    gender = identity.gender,
-                    number = allocated.fullNumber,
-                    noPlusNumber = allocated.noPlusNumber,
-                    country = slotCountry,
-                    dialCode = slotDial,
-                    flagEmoji = slotFlag,
-                    password = password,
-                    otp = allocated.otp,
-                    status = "Swapped • Waiting OTP",
-                    timestampSec = System.currentTimeMillis() / 1000L
-                )
-            )
 
             _accountSlots.update { list ->
                 list.map { s ->
@@ -1977,18 +2052,18 @@ class EliteViewModel(
         sourcePanel: Int,
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
-        val startMs = System.currentTimeMillis()
-        val maxWaitMs = 1_200_000L
+        val expMs = if (allocated.expiresAt > 0L) allocated.expiresAt * 1000L else (System.currentTimeMillis() + 1_200_000L)
         while (kotlinx.coroutines.currentCoroutineContext().isActive &&
-            (System.currentTimeMillis() - startMs) < maxWaitMs
+            System.currentTimeMillis() < expMs
         ) {
             if (sourcePanel == 0) {
-                val updated = arzenApi.pollNumberOtp(numberId = allocated.id, waitSeconds = 15).getOrNull()
+                val updated = arzenApi.pollNumberOtp(numberId = allocated.id, waitSeconds = 12).getOrNull()
                 if (updated != null) {
                     val extractedOtp = updated.otp.ifBlank {
                         Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
                     }
                     if (extractedOtp.isNotBlank()) {
+                        if (System.currentTimeMillis() >= expMs) break
                         handleIncomingOtpEvent(allocated.noPlusNumber, extractedOtp, updated.message, updated.status)
                         return
                     } else if (updated.status != "pending" && updated.status != "success") {
@@ -1996,29 +2071,33 @@ class EliteViewModel(
                         return
                     }
                 }
-                delay(450L)
+                delay(150L)
             } else {
                 val updatedSl = if (sourcePanel == 1) {
                     smsLyticApi.pollNumberOtp(
                         numberWithoutPlus = allocated.noPlusNumber,
-                        waitSeconds = 18,
+                        waitSeconds = 15,
                         ignoreKeys = seenOtpKeys.toSet(),
                         minTimestampSec = resendRequestedAtSec
                     ).getOrNull()
                 } else {
                     cloud2009Api.pollNumberOtp(
                         numberWithoutPlus = allocated.noPlusNumber,
-                        waitSeconds = 18,
+                        waitSeconds = 15,
                         ignoreKeys = seenOtpKeys.toSet(),
                         minTimestampSec = resendRequestedAtSec
                     ).getOrNull()
                 }
                 if (updatedSl != null && updatedSl.otp.isNotBlank()) {
+                    if (System.currentTimeMillis() >= expMs) break
                     handleIncomingOtpEvent(allocated.noPlusNumber, updatedSl.otp, updatedSl.message, updatedSl.status)
                     return
                 }
-                delay(300L)
+                delay(150L)
             }
+        }
+        if (System.currentTimeMillis() >= expMs) {
+            localStore.markCreatedAccountExpired(allocated.noPlusNumber, "Expired")
         }
     }
 
@@ -2026,7 +2105,7 @@ class EliteViewModel(
         otpPollingJob?.cancel()
         otpPollingJob = null
         batchAllocationComplete = false
-        // Keep OtpWatchService & fallback OTP pollers alive for accounts already created so arriving OTPs still show & auto-copy
+        // Keep OtpWatchService & fallback OTP pollers alive for accounts already created so arriving OTPs still show in ID
         appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
         checkLoopActive = false
         lastSwappedNoPlusNumber = ""
@@ -2038,14 +2117,14 @@ class EliteViewModel(
             number = activeNum?.fullNumber.orEmpty(),
             flagEmoji = "⏹️",
             title = "Stopped Account Creation",
-            detail = "Creation stopped • Created accounts stay in Console 2 & keep receiving OTPs",
+            detail = "Creation stopped • Created accounts stay in ID & receive OTP until expired",
             level = ConsoleLogLevel.WARNING
         )
         _accountSlots.value = emptyList()
         _autoCreateState.value = AutoCreateSessionState(
             isActive = false,
             isAutoLoopActive = false,
-            statusText = "Stopped • Watching created accounts for OTP"
+            statusText = "Stopped • Watching created IDs for OTP"
         )
     }
 

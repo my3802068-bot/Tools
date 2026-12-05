@@ -41,7 +41,11 @@ data class CreatedAccountRecord(
     val password: String,
     val otp: String,
     val status: String,
-    val timestampSec: Long
+    val timestampSec: Long,
+    val expiresAtSec: Long = 0L,
+    val numberId: Long = 0L,
+    val sourcePanel: Int = 0,
+    val isExpired: Boolean = false
 )
 
 data class OtpWatchTargetRecord(
@@ -52,7 +56,8 @@ data class OtpWatchTargetRecord(
     val range: String,
     val country: String,
     val dial: String,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val expiresAtMs: Long = createdAtMs + 1_200_000L
 )
 
 class LocalEliteStore(context: Context) {
@@ -189,7 +194,11 @@ class LocalEliteStore(context: Context) {
                     name = record.name.ifBlank { prev.name },
                     dob = record.dob.ifBlank { prev.dob },
                     password = record.password.ifBlank { prev.password },
-                    timestampSec = maxOf(record.timestampSec, prev.timestampSec)
+                    timestampSec = maxOf(record.timestampSec, prev.timestampSec),
+                    expiresAtSec = maxOf(record.expiresAtSec, prev.expiresAtSec),
+                    numberId = if (record.numberId > 0L) record.numberId else prev.numberId,
+                    sourcePanel = record.sourcePanel,
+                    isExpired = record.isExpired
                 )
             } else {
                 record
@@ -201,9 +210,40 @@ class LocalEliteStore(context: Context) {
         }
     }
 
-    fun updateCreatedAccountOtp(noPlusNumber: String, otp: String, status: String = "OTP Ready") {
+    fun updateCreatedAccountOtp(noPlusNumber: String, otp: String, status: String = "OTP Ready"): Boolean {
         val cleanDigits = noPlusNumber.filter { it.isDigit() }
-        if (cleanDigits.isBlank() || otp.isBlank()) return
+        if (cleanDigits.isBlank() || otp.isBlank()) return false
+        val nowSec = System.currentTimeMillis() / 1000L
+        synchronized(this) {
+            val current = _createdAccounts.value.toMutableList()
+            val idx = current.indexOfFirst {
+                it.noPlusNumber.filter { ch -> ch.isDigit() } == cleanDigits
+            }
+            if (idx < 0) return false
+            val prev = current[idx]
+            val expired = prev.isExpired || (prev.expiresAtSec > 0L && nowSec > prev.expiresAtSec)
+            if (expired) {
+                if (!prev.isExpired) {
+                    current[idx] = prev.copy(isExpired = true, status = "Expired")
+                    _createdAccounts.value = current
+                    saveCreatedAccounts(current)
+                }
+                return false
+            }
+            current[idx] = prev.copy(
+                otp = otp.trim(),
+                status = status,
+                timestampSec = nowSec
+            )
+            _createdAccounts.value = current
+            saveCreatedAccounts(current)
+            return true
+        }
+    }
+
+    fun markCreatedAccountExpired(noPlusNumber: String, reason: String = "Expired") {
+        val cleanDigits = noPlusNumber.filter { it.isDigit() }
+        if (cleanDigits.isBlank()) return
         synchronized(this) {
             val current = _createdAccounts.value.toMutableList()
             val idx = current.indexOfFirst {
@@ -211,13 +251,11 @@ class LocalEliteStore(context: Context) {
             }
             if (idx >= 0) {
                 val prev = current[idx]
-                current[idx] = prev.copy(
-                    otp = otp.trim(),
-                    status = status,
-                    timestampSec = System.currentTimeMillis() / 1000L
-                )
-                _createdAccounts.value = current
-                saveCreatedAccounts(current)
+                if (!prev.isExpired) {
+                    current[idx] = prev.copy(isExpired = true, status = if (prev.otp.isBlank()) reason else prev.status)
+                    _createdAccounts.value = current
+                    saveCreatedAccounts(current)
+                }
             }
         }
     }
@@ -232,7 +270,7 @@ class LocalEliteStore(context: Context) {
             }
             if (idx >= 0) {
                 val prev = current[idx]
-                if (prev.otp.isBlank()) {
+                if (prev.otp.isBlank() && !prev.isExpired) {
                     current[idx] = prev.copy(status = status)
                     _createdAccounts.value = current
                     saveCreatedAccounts(current)
@@ -279,6 +317,10 @@ class LocalEliteStore(context: Context) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val num = obj.optString("number", "").trim()
                 if (num.isEmpty()) continue
+                val tsSec = obj.optLong("timestampSec", 0L)
+                val expSec = obj.optLong("expiresAtSec", if (tsSec > 0L) tsSec + 1200L else 0L)
+                val nowSec = System.currentTimeMillis() / 1000L
+                val expiredFlag = obj.optBoolean("isExpired", false) || (expSec > 0L && nowSec > expSec)
                 list.add(
                     CreatedAccountRecord(
                         id = obj.optString("id", num),
@@ -294,7 +336,11 @@ class LocalEliteStore(context: Context) {
                         password = obj.optString("password", ""),
                         otp = obj.optString("otp", ""),
                         status = obj.optString("status", "Created"),
-                        timestampSec = obj.optLong("timestampSec", 0L)
+                        timestampSec = tsSec,
+                        expiresAtSec = expSec,
+                        numberId = obj.optLong("numberId", 0L),
+                        sourcePanel = obj.optInt("sourcePanel", 0),
+                        isExpired = expiredFlag
                     )
                 )
             }
@@ -323,6 +369,10 @@ class LocalEliteStore(context: Context) {
                     put("otp", r.otp)
                     put("status", r.status)
                     put("timestampSec", r.timestampSec)
+                    put("expiresAtSec", r.expiresAtSec)
+                    put("numberId", r.numberId)
+                    put("sourcePanel", r.sourcePanel)
+                    put("isExpired", r.isExpired)
                 }
             )
         }
@@ -334,7 +384,7 @@ class LocalEliteStore(context: Context) {
             val current = loadWatchTargets().toMutableList()
             current.removeAll { it.noPlusNumber == target.noPlusNumber }
             current.add(target)
-            saveWatchTargetsList(current.takeLast(8))
+            saveWatchTargetsList(current.takeLast(12))
         }
     }
 
@@ -363,7 +413,8 @@ class LocalEliteStore(context: Context) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val noPlus = obj.optString("noPlusNumber", "").filter { it.isDigit() }
                 val createdAtMs = obj.optLong("createdAtMs", now)
-                if (noPlus.isBlank() || now - createdAtMs > 1_200_000L) continue
+                val expiresAtMs = obj.optLong("expiresAtMs", createdAtMs + 1_200_000L)
+                if (noPlus.isBlank() || now >= expiresAtMs) continue
                 list.add(
                     OtpWatchTargetRecord(
                         numberId = obj.optLong("numberId", 0L),
@@ -373,7 +424,8 @@ class LocalEliteStore(context: Context) {
                         range = obj.optString("range", ""),
                         country = obj.optString("country", ""),
                         dial = obj.optString("dial", ""),
-                        createdAtMs = createdAtMs
+                        createdAtMs = createdAtMs,
+                        expiresAtMs = expiresAtMs
                     )
                 )
             }
@@ -396,6 +448,7 @@ class LocalEliteStore(context: Context) {
                     put("country", t.country)
                     put("dial", t.dial)
                     put("createdAtMs", t.createdAtMs)
+                    put("expiresAtMs", t.expiresAtMs)
                 }
             )
         }

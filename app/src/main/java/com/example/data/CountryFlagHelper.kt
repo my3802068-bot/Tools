@@ -385,11 +385,10 @@ object CountryFlagHelper {
         return cleaned
     }
 
-    fun flagFor(countryName: String?, dialOrRange: String? = null): String {
+    fun isoCodeFor(countryName: String?, dialOrRange: String? = null): String {
         val cleanCountry = normalizeRawCountry(countryName).lowercase()
         if (cleanCountry.length == 2 && cleanCountry.all { it.isLetter() }) {
-            val iso = if (cleanCountry == "uk") "GB" else cleanCountry.uppercase()
-            return isoToEmoji(iso)
+            return if (cleanCountry == "uk") "GB" else cleanCountry.uppercase()
         }
 
         val isoFromCountry = if (!isGenericLabel(cleanCountry)) {
@@ -397,8 +396,11 @@ object CountryFlagHelper {
                 ?: COUNTRY_TO_ISO.entries.firstOrNull { cleanCountry.contains(it.key) }?.value
         } else null
 
-        val iso = isoFromCountry ?: matchDialEntry(dialOrRange)?.iso ?: "US"
-        return isoToEmoji(iso)
+        return (isoFromCountry ?: matchDialEntry(dialOrRange)?.iso ?: "US").uppercase()
+    }
+
+    fun flagFor(countryName: String?, dialOrRange: String? = null): String {
+        return isoToEmoji(isoCodeFor(countryName, dialOrRange))
     }
 
     private fun isoToEmoji(iso: String): String {

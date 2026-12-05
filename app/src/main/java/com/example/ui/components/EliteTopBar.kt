@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
@@ -84,6 +83,7 @@ import com.example.ui.theme.SoftVioletBright
 @Composable
 fun EliteTopBar(
     accountCount: Int,
+    idCount: Int,
     isAutoMode: Boolean,
     isTwoXSpeed: Boolean,
     facebookMode: String,
@@ -92,7 +92,7 @@ fun EliteTopBar(
     isMusicPlaying: Boolean,
     onClearAllData: () -> Unit,
     onOpenMusicSheet: () -> Unit,
-    onOpenLogin: () -> Unit,
+    onOpenIds: () -> Unit,
     onSelectFacebookMode: (String) -> Unit,
     onOpenAutoSetup: () -> Unit,
     onOpenRangesSheet: () -> Unit,
@@ -212,9 +212,10 @@ fun EliteTopBar(
                             }
                         }
 
-                        val isBasicMode = facebookMode.equals("Facebook basic", ignoreCase = true) ||
+                        val isBasicMode = facebookMode.equals("Facebook Basic", ignoreCase = true) ||
                             facebookMode.equals("Facebook beta", ignoreCase = true)
-                        val isDesktopSel = facebookMode.equals("Facebook desktop", ignoreCase = true)
+                        val isRegMode = facebookMode.equals("Facebook Registration", ignoreCase = true)
+                        val isDesktopSel = facebookMode.equals("Facebook Desktop", ignoreCase = true)
                         val statusText = buildString {
                             append(if (accountCount == 1) "1 Cloud" else "$accountCount Cloud")
                             if (accountCount > 1) {
@@ -232,6 +233,7 @@ fun EliteTopBar(
                             color = when {
                                 !activeRangeLabel.isNullOrBlank() -> EmeraldBright
                                 isDesktopSel -> SoftVioletBright
+                                isRegMode -> AmberSoft
                                 isBasicMode -> ElectricBlueSoft
                                 else -> AmberSoft
                             },
@@ -307,29 +309,32 @@ fun EliteTopBar(
                         }
                     }
 
-                    // Login button
+                    // ID Vault button (replaces old Login button; stores only device-created accounts)
                     Surface(
-                        onClick = onOpenLogin,
+                        onClick = onOpenIds,
                         shape = RoundedCornerShape(10.dp),
                         color = SlateElevated,
-                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.5f)),
+                        border = BorderStroke(
+                            1.dp,
+                            if (idCount > 0) EmeraldBright.copy(alpha = 0.75f) else EmeraldSuccess.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
                             .height(35.dp)
-                            .testTag("top_login_button")
+                            .testTag("top_id_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Login,
-                                contentDescription = "Facebook Login",
+                                imageVector = Icons.Default.Badge,
+                                contentDescription = "Created IDs",
                                 tint = EmeraldBright,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "Login",
+                                text = if (idCount > 0) "ID ($idCount)" else "ID",
                                 color = PureWhite,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 10.5.sp,
@@ -338,20 +343,23 @@ fun EliteTopBar(
                         }
                     }
 
-                    // Arrow dropdown button: Facebook base / Facebook basic / Facebook desktop
+                    // Arrow dropdown button: Facebook Main / Registration / Basic / Desktop
                     Box {
-                        val isBasic = facebookMode.equals("Facebook basic", ignoreCase = true) ||
+                        val isReg = facebookMode.equals("Facebook Registration", ignoreCase = true)
+                        val isBasic = facebookMode.equals("Facebook Basic", ignoreCase = true) ||
                             facebookMode.equals("Facebook beta", ignoreCase = true)
-                        val isDesktop = facebookMode.equals("Facebook desktop", ignoreCase = true)
+                        val isDesktop = facebookMode.equals("Facebook Desktop", ignoreCase = true)
                         val pillColor = when {
                             isDesktop -> SoftVioletBright
                             isBasic -> EmeraldBright
+                            isReg -> AmberSoft
                             else -> ElectricBlueSoft
                         }
                         val pillLabel = when {
                             isDesktop -> "Desktop"
                             isBasic -> "Basic"
-                            else -> "Base"
+                            isReg -> "Reg"
+                            else -> "Main"
                         }
                         Surface(
                             onClick = { fbModeMenuExpanded = true },
@@ -391,12 +399,14 @@ fun EliteTopBar(
                             border = BorderStroke(1.dp, HairlineBorder)
                         ) {
                             listOf(
-                                Triple("Facebook base", "https://m.facebook.com", "fb_mode_base_item"),
-                                Triple("Facebook basic", "https://mbasic.facebook.com", "fb_mode_basic_item"),
-                                Triple("Facebook desktop", "https://www.facebook.com", "fb_mode_desktop_item")
+                                Triple("Facebook Main", "https://m.facebook.com", "fb_mode_main_item"),
+                                Triple("Facebook Registration", "https://limited.facebook.com/reg/", "fb_mode_reg_item"),
+                                Triple("Facebook Basic", "https://mbasic.facebook.com", "fb_mode_basic_item"),
+                                Triple("Facebook Desktop", "https://www.facebook.com", "fb_mode_desktop_item")
                             ).forEach { (option, urlLabel, tag) ->
                                 val selected = facebookMode.equals(option, ignoreCase = true) ||
-                                    (option == "Facebook basic" && facebookMode.equals("Facebook beta", ignoreCase = true))
+                                    (option == "Facebook Main" && facebookMode.equals("Facebook base", ignoreCase = true)) ||
+                                    (option == "Facebook Basic" && facebookMode.equals("Facebook beta", ignoreCase = true))
                                 DropdownMenuItem(
                                     text = {
                                         Column {

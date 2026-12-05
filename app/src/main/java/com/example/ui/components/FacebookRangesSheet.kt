@@ -541,6 +541,7 @@ fun FacebookRangesSheet(
                             val dialSeed = item.dial.ifBlank { item.prefix }
                             val resolvedCountry = CountryFlagHelper.countryNameFor(item.country, dialSeed)
                             val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, dialSeed)
+                            val resolvedIso = CountryFlagHelper.isoCodeFor(resolvedCountry, resolvedDial.ifBlank { dialSeed })
                             val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, resolvedDial.ifBlank { dialSeed })
 
                             Surface(
@@ -591,7 +592,7 @@ fun FacebookRangesSheet(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = resolvedCountry,
+                                                    text = "$resolvedCountry ($resolvedIso)",
                                                     color = PureWhite,
                                                     fontFamily = DisplayFontFamily,
                                                     fontSize = 14.sp,

@@ -64,6 +64,7 @@ fun ActiveNumberOtpBanner(
             numberObj?.country ?: rangeItem?.country,
             hint
         )
+        val isoCode = CountryFlagHelper.isoCodeFor(countryName, hint)
         val dialCode = numberObj?.dial?.takeIf { it.isNotBlank() }
             ?: rangeItem?.dial?.takeIf { it.isNotBlank() }
             ?: CountryFlagHelper.dialCodeFor(countryName, hint)
@@ -139,7 +140,7 @@ fun ActiveNumberOtpBanner(
                                 }
                             }
                             Text(
-                                text = "$countryName ${if (dialCode.isNotBlank()) "($dialCode) " else ""}• ${session.error ?: session.statusText}",
+                                text = "$countryName ($isoCode) ${if (dialCode.isNotBlank()) "($dialCode) " else ""}• ${session.error ?: session.statusText}",
                                 color = when {
                                     session.error != null -> Color(0xFFFB7185)
                                     hasOtp -> Color(0xFF34D399)

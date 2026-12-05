@@ -365,7 +365,7 @@ fun FacebookPaneView(
                                 }
                             }
 
-                            loadUrl("about:blank")
+                            loadUrl(manager.getInitialUrl())
                         }
                     },
                     modifier = Modifier
