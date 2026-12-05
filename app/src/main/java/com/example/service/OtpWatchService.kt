@@ -262,6 +262,7 @@ class OtpWatchService : Service() {
                 range = record.range,
                 country = record.country,
                 dial = record.dial,
+                createdAtMs = record.createdAtMs,
                 expiresAtMs = record.expiresAtMs
             )
         }
@@ -300,8 +301,10 @@ class OtpWatchService : Service() {
         range: String,
         country: String,
         dial: String,
+        createdAtMs: Long,
         expiresAtMs: Long
     ) {
+        val minOtpTsSec = ((createdAtMs / 1000L) - 5L).coerceAtLeast(0L)
         val effectiveDeadlineMs = if (expiresAtMs > System.currentTimeMillis()) expiresAtMs else System.currentTimeMillis() + 1_200_000L
         while (serviceScope.isActive && System.currentTimeMillis() < effectiveDeadlineMs) {
             try {
@@ -350,14 +353,14 @@ class OtpWatchService : Service() {
                             numberWithoutPlus = noPlusNumber,
                             waitSeconds = 15,
                             ignoreKeys = emptySet(),
-                            minTimestampSec = 0L
+                            minTimestampSec = minOtpTsSec
                         ).getOrNull()
                     } else {
                         cloud2009Api.pollNumberOtp(
                             numberWithoutPlus = noPlusNumber,
                             waitSeconds = 15,
                             ignoreKeys = emptySet(),
-                            minTimestampSec = 0L
+                            minTimestampSec = minOtpTsSec
                         ).getOrNull()
                     }
                     if (updatedSl != null && updatedSl.otp.isNotBlank()) {

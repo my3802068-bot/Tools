@@ -69,6 +69,7 @@ data class AccountSlotState(
     val isSwapping: Boolean = false,
     val isCheckingFresh: Boolean = false,
     val isFreshVerified: Boolean = false,
+    val registrationSubmitted: Boolean = false,
     val otpScreenReached: Boolean = false,
     val attemptNumber: Int = 1,
     val error: String? = null
@@ -370,17 +371,18 @@ class EliteViewModel(
             val savedRec = localStore.createdAccounts.value.firstOrNull {
                 it.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus
             }
-            if (matchedSlots.isEmpty() && savedRec == null) {
+            val readySlots = matchedSlots.filter { it.otpScreenReached || it.registrationSubmitted }
+            if (readySlots.isEmpty() && savedRec == null) {
                 return
             }
             var accepted = false
-            if (matchedSlots.isNotEmpty()) {
-                matchedSlots.forEach { slot ->
+            if (readySlots.isNotEmpty()) {
+                readySlots.forEach { slot ->
                     if (saveCompletedSlotToIdVault(slot, otpOverride = otp, statusOverride = "Created • OTP Ready")) {
                         accepted = true
                     }
                 }
-            } else {
+            } else if (savedRec != null) {
                 accepted = localStore.updateCreatedAccountOtp(cleanNoPlus, otp, "Created • OTP Ready")
             }
             if (!accepted) {
@@ -1207,6 +1209,16 @@ class EliteViewModel(
             _autoCreateState.update { current ->
                 if (!current.isActive || current.otpCode.isNotBlank() || !current.error.isNullOrBlank()) current
                 else current.copy(statusText = "Background • $cleanPhase")
+            }
+        }
+    }
+
+    fun onRegistrationSubmitted(slotIndex: Int = 0) {
+        _accountSlots.update { list ->
+            list.map { s ->
+                if (s.slotIndex == slotIndex) {
+                    s.copy(registrationSubmitted = true, statusText = "Submitting registration...")
+                } else s
             }
         }
     }

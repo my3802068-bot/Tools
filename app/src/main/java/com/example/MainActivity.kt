@@ -6,12 +6,10 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.speech.tts.Voice
-import java.util.Locale
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JsPromptResult
@@ -203,46 +201,31 @@ fun EliteRootApp(
     var showIntroSplash by rememberSaveable { mutableStateOf(true) }
     var showWelcomeMsg by rememberSaveable { mutableStateOf(false) }
     var spokeWelcomeOnce by rememberSaveable { mutableStateOf(false) }
-    var ttsReady by remember { mutableStateOf(false) }
-    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var welcomePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     DisposableEffect(context) {
-        var localTts: TextToSpeech? = null
-        localTts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                runCatching {
-                    val engine = localTts ?: return@runCatching
-                    engine.language = Locale.US
-                    val bestFemale = pickBestFemaleVoice(engine)
-                    if (bestFemale != null) {
-                        engine.voice = bestFemale
-                    }
-                    engine.setPitch(1.15f)
-                    engine.setSpeechRate(0.92f)
-                    ttsReady = true
-                }
-            }
-        }
-        ttsEngine = localTts
         onDispose {
             runCatching {
-                localTts?.stop()
-                localTts?.shutdown()
+                welcomePlayer?.stop()
+                welcomePlayer?.release()
             }
-            ttsEngine = null
+            welcomePlayer = null
         }
     }
 
-    LaunchedEffect(showIntroSplash, ttsReady) {
-        if (!showIntroSplash && ttsReady && !spokeWelcomeOnce) {
+    LaunchedEffect(showIntroSplash) {
+        if (!showIntroSplash && !spokeWelcomeOnce) {
             spokeWelcomeOnce = true
             runCatching {
-                ttsEngine?.speak(
-                    "Hey babe, welcome to E lite! Ready when you are.",
-                    TextToSpeech.QUEUE_FLUSH,
-                    null,
-                    "elite_welcome"
-                )
+                val mp = MediaPlayer.create(context.applicationContext, R.raw.welcome_voice)
+                welcomePlayer = mp
+                mp?.setOnCompletionListener { player ->
+                    runCatching { player.release() }
+                    if (welcomePlayer === player) {
+                        welcomePlayer = null
+                    }
+                }
+                mp?.start()
             }
         }
     }
@@ -594,9 +577,12 @@ fun EliteWorkspace(
             manager.proceedToSignupAfterFreshCheck(paneIdx)
             showBanner("Slot #${paneIdx + 1} fresh! Creating...")
         }
+        manager.onRegistrationSubmitted = { slotIdx ->
+            eliteViewModel.onRegistrationSubmitted(slotIdx)
+        }
         manager.onOtpScreenReached = { paneIdx ->
             eliteViewModel.onOtpScreenReached(paneIdx)
-            showBanner("Slot #${paneIdx + 1} created • Saved to ID & waiting OTP")
+            showBanner("Account #${paneIdx + 1} created • Saved to ID & waiting OTP")
         }
         manager.onRateLimitRecovered = { msg ->
             eliteViewModel.reportSlotError(manager.lastActivePane, "Facebook Limit / Issue", msg)
@@ -616,6 +602,7 @@ fun EliteWorkspace(
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
             manager.onNumberFreshVerified = null
+            manager.onRegistrationSubmitted = null
             manager.onOtpScreenReached = null
             manager.onRateLimitRecovered = null
             manager.onRateLimitExhausted = null
@@ -1231,32 +1218,6 @@ fun EliteWorkspace(
             )
         }
     }
-}
-
-private fun pickBestFemaleVoice(tts: TextToSpeech): Voice? {
-    val voices = runCatching { tts.voices?.toList().orEmpty() }.getOrDefault(emptyList())
-    if (voices.isEmpty()) return null
-    val englishVoices = voices.filter { it.locale?.language.equals("en", ignoreCase = true) }
-    val pool = englishVoices.ifEmpty { voices }
-
-    fun score(v: Voice): Int {
-        val name = v.name.lowercase()
-        var s = 0
-        if (v.locale?.country.equals("US", ignoreCase = true)) s += 20
-        if (v.quality >= Voice.QUALITY_HIGH) s += 30
-        if (!v.isNetworkConnectionRequired) s += 10
-        if (name.contains("female") || name.contains("-f-") || name.contains("_f_") ||
-            name.contains("sfg") || name.contains("tpf") || name.contains("iob") ||
-            name.contains("iol") || name.contains("iom") || name.contains("woman")
-        ) {
-            s += 100
-        }
-        if (name.contains("male") && !name.contains("female")) s -= 150
-        if (name.contains("-m-") || name.contains("_m_") || name.contains("sfb")) s -= 80
-        return s
-    }
-
-    return pool.maxByOrNull { score(it) }
 }
 
 @SuppressLint("SetJavaScriptEnabled")

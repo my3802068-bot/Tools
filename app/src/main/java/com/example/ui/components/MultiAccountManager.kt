@@ -121,6 +121,7 @@ class EliteSyncBridge(
     private val onEventCaptured: (sourcePane: Int, payloadJson: String) -> Unit,
     private val onNumberUsedCaptured: (sourcePane: Int, reason: String) -> Unit,
     private val onNumberFreshCaptured: (sourcePane: Int) -> Unit,
+    private val onRegistrationSubmittedCaptured: (sourcePane: Int) -> Unit,
     private val onOtpScreenReachedCaptured: (sourcePane: Int) -> Unit,
     private val onRateLimitCaptured: (sourcePane: Int, url: String) -> Unit,
     private val onAutoPhaseCaptured: (sourcePane: Int, phase: String) -> Unit
@@ -138,6 +139,11 @@ class EliteSyncBridge(
     @JavascriptInterface
     fun onNumberFreshVerified() {
         onNumberFreshCaptured(paneIndex)
+    }
+
+    @JavascriptInterface
+    fun onRegistrationSubmitted() {
+        onRegistrationSubmittedCaptured(paneIndex)
     }
 
     @JavascriptInterface
@@ -170,6 +176,7 @@ data class PaneAutoTarget(
     var otp: String? = null,
     var isAutoCreateRunning: Boolean = false,
     var isFreshCheckRunning: Boolean = false,
+    var hasSubmittedRegistration: Boolean = false,
     var pendingRunAutomationAfterFreshCheck: Boolean = true,
     var rateLimitRetryCount: Int = 0,
     var idleRateLimitRetryCount: Int = 0,
@@ -195,6 +202,7 @@ class MultiAccountManager(
 
     var onFacebookNumberAlreadyUsed: ((paneIndex: Int, reason: String) -> Unit)? = null
     var onNumberFreshVerified: ((paneIndex: Int) -> Unit)? = null
+    var onRegistrationSubmitted: ((slotIndex: Int) -> Unit)? = null
     var onOtpScreenReached: ((paneIndex: Int) -> Unit)? = null
     var onRateLimitRecovered: ((message: String) -> Unit)? = null
     var onRateLimitExhausted: ((paneIndex: Int, reason: String) -> Unit)? = null
@@ -599,11 +607,26 @@ class MultiAccountManager(
                         }
                     }
                 },
+                onRegistrationSubmittedCaptured = { sourcePane ->
+                    mainHandler.post {
+                        val target = targetFor(sourcePane)
+                        if (target.isAutoCreateRunning) {
+                            target.hasSubmittedRegistration = true
+                            onRegistrationSubmitted?.invoke(target.accountSlotIndex)
+                        }
+                    }
+                },
                 onOtpScreenReachedCaptured = { sourcePane ->
                     mainHandler.post {
                         val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        if (target.isAutoCreateRunning && now - target.lastOtpScreenReportMs > 1200L) {
+                        val curUrl = runCatching { webViews[sourcePane]?.url.orEmpty().lowercase() }.getOrDefault("")
+                        val validPage = curUrl.contains("facebook.com") && !curUrl.contains("about:blank")
+                        if (validPage &&
+                            target.isAutoCreateRunning &&
+                            target.hasSubmittedRegistration &&
+                            now - target.lastOtpScreenReportMs > 1200L
+                        ) {
                             target.lastOtpScreenReportMs = now
                             val completedSlotIdx = target.accountSlotIndex
                             stopAutoCreateAutomationForPane(sourcePane)
@@ -1026,6 +1049,7 @@ class MultiAccountManager(
         target.accountSlotIndex = accountSlotIndex
         target.sessionGeneration++
         target.isFreshCheckRunning = checkFreshFirst
+        target.hasSubmittedRegistration = false
         target.pendingRunAutomationAfterFreshCheck = runAutomation
         target.isAutoCreateRunning = runAutomation && !checkFreshFirst
         target.rateLimitRetryCount = 0
@@ -1051,6 +1075,7 @@ class MultiAccountManager(
 
     private fun launchConfiguredSessionOnView(view: SyncWebView, idx: Int) {
         val target = targetFor(idx)
+        val launchGeneration = target.sessionGeneration
         val signupUrl = getSignupUrl()
         val identifyUrl = "https://mbasic.facebook.com/login/identify/?ctx=recover"
 
@@ -1060,9 +1085,13 @@ class MultiAccountManager(
             applyViewSettings(view, idx, compactFlags[idx] ?: false, desktopMode = false)
         }
 
+        // Disable watcher flags & leave previous page immediately so prior OTP screen DOM never triggers for next slot
         evalJsSafely(
             view,
             """
+            window.__eliteAutoCreateActive = false;
+            window.__eliteFreshCheckActive = false;
+            window.__eliteRegSubmitted = false;
             window.__eliteOtpNotified = false;
             window.__eliteDupBlocked = false;
             window.__eliteFreshSubmitted = false;
@@ -1077,22 +1106,26 @@ class MultiAccountManager(
             """.trimIndent()
         )
         if (target.isFreshCheckRunning) {
-            pushAutoFillTargetsToView(view, idx, forceFill = false)
+            runCatching {
+                view.stopLoading()
+                view.loadUrl("about:blank")
+            }
             clearPaneWebStorageQuietly(idx)
             clearCookiesQuietly(idx) {
-                runCatching {
-                    view.stopLoading()
-                    view.loadUrl(identifyUrl)
-                }
+                if (targetFor(idx).sessionGeneration != launchGeneration) return@clearCookiesQuietly
+                pushAutoFillTargetsToView(view, idx, forceFill = false)
+                runCatching { view.loadUrl(identifyUrl) }
             }
         } else if (target.isAutoCreateRunning) {
-            pushAutoFillTargetsToView(view, idx, forceFill = false)
+            runCatching {
+                view.stopLoading()
+                view.loadUrl("about:blank")
+            }
             clearPaneWebStorageQuietly(idx)
             clearCookiesQuietly(idx) {
-                runCatching {
-                    view.stopLoading()
-                    view.loadUrl(signupUrl)
-                }
+                if (targetFor(idx).sessionGeneration != launchGeneration) return@clearCookiesQuietly
+                pushAutoFillTargetsToView(view, idx, forceFill = false)
+                runCatching { view.loadUrl(signupUrl) }
             }
         } else {
             pushAutoFillTargetsToView(view, idx, forceFill = false)
@@ -1444,6 +1477,7 @@ class MultiAccountManager(
                 """
                 window.__eliteAutoCreateActive = false;
                 window.__eliteFreshCheckActive = false;
+                window.__eliteRegSubmitted = false;
                 window.__eliteDupBlocked = false;
                 window.__eliteFreshSubmitted = false;
                 window.__eliteFreshNotified = false;
@@ -1469,6 +1503,7 @@ class MultiAccountManager(
         val target = targetFor(paneIndex)
         val activeFlag = if (target.isAutoCreateRunning) "true" else "false"
         val freshFlag = if (target.isFreshCheckRunning) "true" else "false"
+        val submittedFlag = if (target.hasSubmittedRegistration) "true" else "false"
         val cleanDigits = target.noPlusNumber.orEmpty().filter { it.isDigit() }
         val dialRaw = com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits)
         val full = JSONObject.quote(target.fullNumber.orEmpty())
@@ -1484,6 +1519,7 @@ class MultiAccountManager(
             (function() {
                 window.__eliteAutoCreateActive = $activeFlag;
                 window.__eliteFreshCheckActive = $freshFlag;
+                window.__eliteRegSubmitted = $submittedFlag;
                 window.__eliteTargetNumber = $full;
                 window.__eliteTargetNoPlus = $noPlus;
                 window.__eliteTargetDial = $dial;
@@ -2723,24 +2759,37 @@ class MultiAccountManager(
                         var phoneConfirmInput = findVisibleInput([
                             'input[name="reg_email_confirmation__"]'
                         ]);
+                        var currentUrl = (location.href || '').toLowerCase();
+                        if (!currentUrl || currentUrl === 'about:blank' || currentUrl.indexOf('facebook.com') === -1) return;
+
                         var otpInput = findVisibleInput([
                             'input[name="code"]',
                             'input[name="reg_code"]',
                             'input[name="n"]',
                             'input[name="pin"]',
                             'input[autocomplete="one-time-code"]',
-                            'input[aria-label*="confirmation" i]',
-                            'input[placeholder*="confirmation" i]',
-                            'input[aria-label*="code" i]',
-                            'input[placeholder*="code" i]',
-                            'input[inputmode="numeric"]'
+                            'input[aria-label*="confirmation code" i]',
+                            'input[placeholder*="confirmation code" i]',
+                            'input[aria-label*="enter code" i]',
+                            'input[placeholder*="enter code" i]'
                         ]);
-                        if (otpInput && (otpInput.name === 'reg_email__' || otpInput.name === 'reg_email_confirmation__' || otpInput.name === 'contactpoint' || otpInput.name === 'birthday_day' || otpInput.name === 'birthday_month' || otpInput.name === 'birthday_year')) {
+                        if (otpInput && (
+                            otpInput.type === 'tel' ||
+                            otpInput.name === 'reg_email__' ||
+                            otpInput.name === 'reg_email_confirmation__' ||
+                            otpInput.name === 'contactpoint' ||
+                            otpInput.name === 'email' ||
+                            otpInput.name === 'pass' ||
+                            otpInput.name === 'birthday_day' ||
+                            otpInput.name === 'birthday_month' ||
+                            otpInput.name === 'birthday_year'
+                        )) {
                             otpInput = null;
                         }
 
                         var agreeVisible = hasButtonLabel(['i agree', 'agree']);
-                        var currentUrl = (location.href || '').toLowerCase();
+                        var isLoginScreen = bodyText.indexOf('log in to facebook') !== -1 ||
+                            !!findVisibleInput(['input[name="email"]', 'input[name="pass"]', 'button[name="login"]']);
 
                         // Distinguish "choose/send SMS" pre-OTP prompts from actual "code sent / enter code" OTP screens
                         var needsSmsTriggerPrompt = !otpInput && (
@@ -2751,30 +2800,20 @@ class MultiAccountManager(
                             bodyText.indexOf('text message (sms)') !== -1
                         );
 
-                        var isOtpScreenText = !needsSmsTriggerPrompt && (
+                        var isOtpScreenText = !needsSmsTriggerPrompt && !isLoginScreen && (
                             bodyText.indexOf('enter the confirmation code') !== -1 ||
                             bodyText.indexOf('enter confirmation code') !== -1 ||
                             bodyText.indexOf('enter the 5-digit code') !== -1 ||
                             bodyText.indexOf('enter the 6-digit code') !== -1 ||
-                            bodyText.indexOf('enter the code') !== -1 ||
                             bodyText.indexOf('we sent a confirmation code') !== -1 ||
-                            bodyText.indexOf('we sent an sms') !== -1 ||
-                            bodyText.indexOf('we sent a code') !== -1 ||
-                            bodyText.indexOf('send code again') !== -1 ||
-                            bodyText.indexOf('resend code') !== -1 ||
-                            bodyText.indexOf('resend sms') !== -1 ||
-                            bodyText.indexOf('change phone number') !== -1 ||
+                            bodyText.indexOf('we sent a code to') !== -1 ||
+                            bodyText.indexOf('we sent an sms to') !== -1 ||
                             bodyText.indexOf('didn\'t receive a code') !== -1 ||
                             bodyText.indexOf('didn\'t get a code') !== -1 ||
-                            bodyText.indexOf('confirm your account') !== -1 ||
-                            (bodyText.indexOf('confirm your mobile number') !== -1 && bodyText.indexOf('code') !== -1) ||
-                            bodyText.indexOf('save your login info') !== -1 ||
+                            bodyText.indexOf('resend sms') !== -1 ||
                             currentUrl.indexOf('confirmemail') !== -1 ||
                             currentUrl.indexOf('reg_confirm') !== -1 ||
-                            currentUrl.indexOf('confirm_code') !== -1 ||
-                            currentUrl.indexOf('/confirm/') !== -1 ||
-                            currentUrl.indexOf('save-device') !== -1 ||
-                            currentUrl.indexOf('home.php') !== -1
+                            currentUrl.indexOf('confirm_code') !== -1
                         );
 
                         // Manual OTP Paste when user taps OTP badge
@@ -2787,8 +2826,8 @@ class MultiAccountManager(
                             return;
                         }
 
-                        // Immediately turn OFF Auto Create once limited.facebook.com reaches actual OTP input / confirmation screen
-                        if (active && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !agreeVisible && (otpInput || isOtpScreenText)) {
+                        // Strictly require registration submission before marking account created & moving to ID vault
+                        if (active && window.__eliteRegSubmitted && !isLoginScreen && !firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !agreeVisible && (otpInput || isOtpScreenText)) {
                             window.__eliteAutoCreateActive = false;
                             reportPhase('OTP screen reached');
                             if (!window.__eliteOtpNotified) {
@@ -3049,6 +3088,8 @@ class MultiAccountManager(
                             var submitPausePassed = !window.__eliteReadyToSubmitAt || Date.now() >= window.__eliteReadyToSubmitAt;
                             if (!passJustTyped && submitPausePassed && allVisibleFilled && passInput.value.length >= 6 && canRunStep('step_password')) {
                                 reportPhase('Submitting registration...');
+                                window.__eliteRegSubmitted = true;
+                                try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 var websubmitBtn = findVisibleInput([
                                     'button[name="websubmit"]',
                                     'input[name="websubmit"]',
@@ -3076,12 +3117,16 @@ class MultiAccountManager(
                             if (agreeVisible && canRunStep('step_agree')) {
                                 reportPhase('Submitting Agreement...');
                                 window.__eliteAgreeReadyAt = Date.now() + 5000;
+                                window.__eliteRegSubmitted = true;
+                                try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 clickButtonByLabels(['i agree', 'agree'], true);
                                 return;
                             }
                             if ((bodyText.indexOf('agree to facebook') !== -1 || bodyText.indexOf('agree to meta') !== -1 || bodyText.indexOf('terms and privacy') !== -1 || bodyText.indexOf('privacy policy') !== -1 || bodyText.indexOf('finish signing up') !== -1) && canRunStep('step_agree')) {
                                 reportPhase('Submitting Agreement...');
                                 window.__eliteAgreeReadyAt = Date.now() + 5000;
+                                window.__eliteRegSubmitted = true;
+                                try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 if (!clickButtonByLabels(['i agree', 'agree', 'sign up', 'create account', 'yes, continue', 'continue'], true)) {
                                     clickButtonByLabels(['i agree', 'finish signing up', 'create account'], false);
                                 }
