@@ -45,9 +45,9 @@ data class SmsLyticNumberData(
 
 class SmsLyticApi {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -196,7 +196,8 @@ class SmsLyticApi {
 
         val fbHits = mutableListOf<LiveConsoleHit>()
         val rangeHitCounts = mutableMapOf<String, Int>()
-        val rawItems = mutableListOf<Triple<String, String, Long>>()
+        val rawItems = mutableListOf<List<String>>()
+        val rawTimes = mutableListOf<Long>()
         val nowSec = System.currentTimeMillis() / 1000L
         val perMinBuckets = IntArray(30)
 
@@ -206,21 +207,32 @@ class SmsLyticApi {
             val message = h.optString("message", "").trim()
             if (!isFacebookService(sid) && !isFacebookMessage(message)) continue
             val range = h.optString("range", "").trim()
-            val tsSec = normalizeUnixSeconds(h.optLong("time", 0L))
+            val number = h.optString("number", "")
+                .ifBlank { h.optString("cli", "") }
+                .ifBlank { h.optString("phone", "") }
+                .trim()
+            val tsSec = parseConsoleTimestampSec(h)
             if (range.isNotEmpty()) {
                 rangeHitCounts[range] = (rangeHitCounts[range] ?: 0) + 1
             }
-            val ageMin = ((nowSec - tsSec).coerceAtLeast(0L) / 60L).toInt()
-            if (ageMin in 0..29) {
-                perMinBuckets[29 - ageMin]++
+            if (tsSec > 0L) {
+                val ageMin = ((nowSec - tsSec).coerceAtLeast(0L) / 60L).toInt()
+                if (ageMin in 0..29) {
+                    perMinBuckets[29 - ageMin]++
+                }
             }
-            rawItems.add(Triple(range, message, tsSec))
+            rawItems.add(listOf(range, message, number))
+            rawTimes.add(tsSec)
         }
 
-        rawItems.forEachIndexed { idx, (range, message, tsSec) ->
+        rawItems.forEachIndexed { idx, fields ->
+            val range = fields[0]
+            val message = fields[1]
+            val number = fields[2]
+            val tsSec = rawTimes[idx]
             val prefix = range.replace("X", "", ignoreCase = true)
-            val country = CountryFlagHelper.countryNameFor("", prefix)
-            val dialCode = CountryFlagHelper.dialCodeFor(country, prefix)
+            val country = CountryFlagHelper.countryNameFor("", prefix.ifBlank { number })
+            val dialCode = CountryFlagHelper.dialCodeFor(country, prefix.ifBlank { number })
             val countForRange = rangeHitCounts[range] ?: 1
             fbHits.add(
                 LiveConsoleHit(
@@ -236,7 +248,8 @@ class SmsLyticApi {
                     sourcePanel = 1,
                     hitCount = countForRange,
                     bulk = false,
-                    flagEmoji = CountryFlagHelper.flagFor(country, prefix)
+                    flagEmoji = CountryFlagHelper.flagFor(country, prefix.ifBlank { number }),
+                    number = number
                 )
             )
         }
@@ -448,6 +461,47 @@ class SmsLyticApi {
     private fun isFacebookMessage(text: String): Boolean {
         val lower = text.lowercase()
         return lower.contains("facebook") || lower.contains("fb-") || lower.contains("fb code") || lower.contains("meta")
+    }
+
+    private fun parseConsoleTimestampSec(obj: JSONObject): Long {
+        val keys = listOf("time", "ts", "timestamp", "created_at", "date", "datetime")
+        for (k in keys) {
+            if (!obj.has(k) || obj.isNull(k)) continue
+            val asLong = obj.optLong(k, 0L)
+            if (asLong > 0L) {
+                return if (asLong > 10_000_000_000L) asLong / 1000L else asLong
+            }
+            val rawStr = obj.optString(k, "").trim()
+            if (rawStr.isEmpty()) continue
+            val parsedNum = rawStr.toLongOrNull()
+            if (parsedNum != null && parsedNum > 0L) {
+                return if (parsedNum > 10_000_000_000L) parsedNum / 1000L else parsedNum
+            }
+            val parsedDateSec = parseDateStringToEpochSec(rawStr)
+            if (parsedDateSec > 0L) return parsedDateSec
+        }
+        return 0L
+    }
+
+    private fun parseDateStringToEpochSec(raw: String): Long {
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss",
+            "dd-MM-yyyy HH:mm:ss",
+            "yyyy/MM/dd HH:mm:ss"
+        )
+        for (pattern in patterns) {
+            try {
+                val sdf = SimpleDateFormat(pattern, Locale.US)
+                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                val dt = sdf.parse(raw)
+                if (dt != null) return dt.time / 1000L
+            } catch (_: Throwable) {
+            }
+        }
+        return 0L
     }
 
     private fun normalizeUnixSeconds(raw: Long): Long {

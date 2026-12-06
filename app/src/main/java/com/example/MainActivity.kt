@@ -365,6 +365,7 @@ fun EliteWorkspace(
     val consoleState by eliteViewModel.consoleState.collectAsStateWithLifecycle()
     val smsLyticConsoleState by eliteViewModel.smsLyticConsoleState.collectAsStateWithLifecycle()
     val cloud2009ConsoleState by eliteViewModel.cloud2009ConsoleState.collectAsStateWithLifecycle()
+    val telegramForwardState by eliteViewModel.telegramForwardState.collectAsStateWithLifecycle()
     val historyState by eliteViewModel.historyState.collectAsStateWithLifecycle()
     val selectedPanel by eliteViewModel.selectedPanel.collectAsStateWithLifecycle()
     val autoCreateOnRangeSelect by eliteViewModel.autoCreateOnRangeSelect.collectAsStateWithLifecycle()
@@ -1141,9 +1142,17 @@ fun EliteWorkspace(
                 state = consoleState,
                 smsLyticState = smsLyticConsoleState,
                 cloud2009State = cloud2009ConsoleState,
+                telegramForwardState = telegramForwardState,
                 activePanel = selectedPanel,
                 onSelectPanel = { panelIdx ->
                     eliteViewModel.selectPanel(panelIdx)
+                },
+                onToggleTelegramForward = { enabled ->
+                    eliteViewModel.setTelegramForwardEnabled(enabled)
+                    showBanner(
+                        if (enabled) "Telegram live forward ON (-1004412525898)"
+                        else "Telegram live forward OFF"
+                    )
                 },
                 onStartArzenPolling = { eliteViewModel.startConsolePolling() },
                 onStopArzenPolling = { eliteViewModel.stopConsolePolling() },

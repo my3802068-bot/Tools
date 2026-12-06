@@ -22,12 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CountryFlagHelper
 import com.example.data.LiveConsoleHit
+import com.example.data.TelegramGroupForwarder
 import com.example.ui.ConsoleUiState
+import com.example.ui.TelegramForwardUiState
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BodyFontFamily
@@ -80,8 +84,10 @@ fun LiveConsoleSheet(
     state: ConsoleUiState,
     smsLyticState: ConsoleUiState,
     cloud2009State: ConsoleUiState,
+    telegramForwardState: TelegramForwardUiState,
     activePanel: Int, // 0 = Source 1, 1 = Source 2, 2 = Source 3
     onSelectPanel: (Int) -> Unit,
+    onToggleTelegramForward: (Boolean) -> Unit,
     onStartArzenPolling: () -> Unit,
     onStopArzenPolling: () -> Unit,
     onRefreshArzenNow: () -> Unit,
@@ -275,6 +281,112 @@ fun LiveConsoleSheet(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+                }
+            }
+
+            // Source 2 & Source 3 Live Telegram Group Sync Card
+            if (activePanel == 1 || activePanel == 2) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val tgReady = telegramForwardState.isEnabled && telegramForwardState.isTokenConfigured
+                val hasTgError = !telegramForwardState.lastError.isNullOrBlank()
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            hasTgError -> RoseAlert.copy(alpha = 0.65f)
+                            tgReady -> EmeraldSuccess.copy(alpha = 0.65f)
+                            else -> HairlineBorder
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Telegram Group Sync",
+                                tint = when {
+                                    hasTgError -> RoseSoft
+                                    tgReady -> EmeraldBright
+                                    else -> SoftGray
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "TG Live • ${TelegramGroupForwarder.TARGET_TELEGRAM_GROUP_ID}",
+                                    color = PureWhite,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        !telegramForwardState.isEnabled -> "Telegram sync paused"
+                                        hasTgError -> telegramForwardState.lastError.orEmpty()
+                                        telegramForwardState.forwardedCount > 0 -> "Panel 2 & 3 live (${telegramForwardState.forwardedCount} sent)"
+                                        else -> "Streaming Panel 2 & 3 FB codes live"
+                                    },
+                                    color = when {
+                                        hasTgError -> RoseSoft
+                                        tgReady -> EmeraldBright
+                                        else -> SoftGray
+                                    },
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Surface(
+                            onClick = { onToggleTelegramForward(!telegramForwardState.isEnabled) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (telegramForwardState.isEnabled) {
+                                EmeraldSuccess.copy(alpha = 0.2f)
+                            } else {
+                                SlateCard
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (telegramForwardState.isEnabled) EmeraldBright else HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(36.dp)
+                                .testTag("tg_live_forward_toggle")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (telegramForwardState.isEnabled) "LIVE ON" else "OFF",
+                                    color = if (telegramForwardState.isEnabled) EmeraldBright else SoftGray,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

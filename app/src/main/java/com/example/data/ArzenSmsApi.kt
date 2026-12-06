@@ -39,7 +39,8 @@ data class LiveConsoleHit(
     val sourcePanel: Int = 0,
     val hitCount: Int = 0,
     val bulk: Boolean,
-    val flagEmoji: String
+    val flagEmoji: String,
+    val number: String = ""
 )
 
 data class LiveConsoleSnapshot(

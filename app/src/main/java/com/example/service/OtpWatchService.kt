@@ -23,16 +23,20 @@ import com.example.R
 import com.example.data.ArzenSmsApi
 import com.example.data.Cloud2009Api
 import com.example.data.CountryFlagHelper
+import com.example.data.LiveConsoleSnapshot
 import com.example.data.LocalEliteStore
 import com.example.data.NumberHistoryEntry
 import com.example.data.OtpWatchTargetRecord
 import com.example.data.SmsLyticApi
+import com.example.data.TelegramGroupForwarder
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,6 +72,9 @@ class OtpWatchService : Service() {
     @Volatile
     private var keepAliveLabel: String = ""
     @Volatile
+    private var telegramBridgeActive: Boolean = false
+    private var telegramBridgeJob: Job? = null
+    @Volatile
     private var isForegroundActive: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -86,6 +93,41 @@ class OtpWatchService : Service() {
 
         val action = intent?.action.orEmpty()
         when (action) {
+            ACTION_START_TELEGRAM_BRIDGE -> {
+                if (localStore.telegramForwardEnabled.value && TelegramGroupForwarder.shared.isBotTokenConfigured()) {
+                    telegramBridgeActive = true
+                    acquireWakeLock()
+                    ensureTelegramBridgeLoop()
+                    refreshForegroundNotification()
+                    _isRunning.value = true
+                    return START_STICKY
+                }
+                if (activeJobs.isEmpty() && keepAliveLabel.isBlank() && !telegramBridgeActive) {
+                    _isRunning.value = false
+                    launchRequested = false
+                    releaseWakeLock()
+                    stopForegroundCompat()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                return START_STICKY
+            }
+            ACTION_STOP_TELEGRAM_BRIDGE -> {
+                telegramBridgeActive = false
+                _isTelegramBridgeRunning.value = false
+                telegramBridgeJob?.cancel()
+                telegramBridgeJob = null
+                if (activeJobs.isEmpty() && keepAliveLabel.isBlank()) {
+                    _isRunning.value = false
+                    launchRequested = false
+                    releaseWakeLock()
+                    stopForegroundCompat()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                refreshForegroundNotification()
+                return START_STICKY
+            }
             ACTION_STOP -> {
                 keepAliveLabel = ""
                 activeJobs.values.forEach { it.cancel() }
@@ -93,6 +135,12 @@ class OtpWatchService : Service() {
                 activeNumbers.clear()
                 _watchedNumbers.value = emptySet()
                 runCatching { localStore.clearWatchTargets() }
+                if (telegramBridgeActive && localStore.telegramForwardEnabled.value && TelegramGroupForwarder.shared.isBotTokenConfigured()) {
+                    ensureTelegramBridgeLoop()
+                    refreshForegroundNotification()
+                    _isRunning.value = true
+                    return START_STICKY
+                }
                 _isRunning.value = false
                 launchRequested = false
                 releaseWakeLock()
@@ -102,7 +150,7 @@ class OtpWatchService : Service() {
             }
             ACTION_FINISH_CREATION_KEEP_WATCHERS -> {
                 keepAliveLabel = ""
-                if (activeNumbers.isEmpty()) {
+                if (activeNumbers.isEmpty() && !telegramBridgeActive) {
                     _watchedNumbers.value = emptySet()
                     _isRunning.value = false
                     launchRequested = false
@@ -133,7 +181,7 @@ class OtpWatchService : Service() {
                     _watchedNumbers.value = activeNumbers.keys.toSet()
                     runCatching { localStore.removeWatchTarget(targetNoPlus) }
                 }
-                if (activeJobs.isEmpty() && keepAliveLabel.isBlank()) {
+                if (activeJobs.isEmpty() && keepAliveLabel.isBlank() && !telegramBridgeActive) {
                     _isRunning.value = false
                     launchRequested = false
                     releaseWakeLock()
@@ -146,9 +194,11 @@ class OtpWatchService : Service() {
                 }
             }
             "" -> {
-                // Service restarted by OS via START_STICKY: resume any persisted watch targets
+                // Service restarted by OS via START_STICKY: resume watch targets & Telegram live bridge
                 val saved = runCatching { localStore.loadWatchTargets() }.getOrDefault(emptyList())
-                if (saved.isEmpty()) {
+                val shouldRunBridge = localStore.telegramForwardEnabled.value &&
+                    TelegramGroupForwarder.shared.isBotTokenConfigured()
+                if (saved.isEmpty() && !shouldRunBridge) {
                     _isRunning.value = false
                     releaseWakeLock()
                     stopForegroundCompat()
@@ -158,6 +208,10 @@ class OtpWatchService : Service() {
                 acquireWakeLock()
                 saved.forEach { rec ->
                     startTargetWatch(rec, persist = false)
+                }
+                if (shouldRunBridge) {
+                    telegramBridgeActive = true
+                    ensureTelegramBridgeLoop()
                 }
                 refreshForegroundNotification()
                 _isRunning.value = true
@@ -269,6 +323,51 @@ class OtpWatchService : Service() {
         activeJobs[cleanNoPlus] = job
     }
 
+    private fun ensureTelegramBridgeLoop() {
+        if (telegramBridgeJob?.isActive == true) return
+        _isTelegramBridgeRunning.value = true
+        telegramBridgeJob = serviceScope.launch {
+            try {
+                while (isActive && telegramBridgeActive && localStore.telegramForwardEnabled.value) {
+                    acquireWakeLock()
+                    try {
+                        if (!TelegramGroupForwarder.shared.isBotTokenConfigured()) {
+                            _telegramBridgeError.value = "Add TELEGRAM_BOT_TOKEN in Secrets panel"
+                            delay(4000L)
+                            continue
+                        }
+                        coroutineScope {
+                            val p2Deferred = async { smsLyticApi.fetchLiveConsole() }
+                            val p3Deferred = async { cloud2009Api.fetchLiveConsole() }
+                            val p2Snap = p2Deferred.await().getOrNull()
+                            val p3Snap = p3Deferred.await().getOrNull()
+                            if (p2Snap != null) {
+                                _panel2ConsoleFlow.value = p2Snap
+                            }
+                            if (p3Snap != null) {
+                                _panel3ConsoleFlow.value = p3Snap
+                            }
+                            val combined = (p2Snap?.hits.orEmpty() + p3Snap?.hits.orEmpty()).sortedBy { it.ts }
+                            if (combined.isNotEmpty()) {
+                                val res = TelegramGroupForwarder.shared.forwardNewConsoleHits(combined, localStore)
+                                res.onSuccess {
+                                    _telegramBridgeError.value = null
+                                }.onFailure { err ->
+                                    _telegramBridgeError.value = err.message ?: "Telegram forward failed"
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        _telegramBridgeError.value = t.message
+                    }
+                    delay(2500L)
+                }
+            } finally {
+                _isTelegramBridgeRunning.value = false
+            }
+        }
+    }
+
     private fun refreshForegroundNotification() {
         val count = activeNumbers.size
         val preview = activeNumbers.values.firstOrNull().orEmpty()
@@ -276,6 +375,7 @@ class OtpWatchService : Service() {
             count == 1 -> "E lite Running • $preview"
             count > 1 -> "E lite Running • Watching $count numbers"
             keepAliveLabel.isNotBlank() -> "E lite Running • $keepAliveLabel"
+            telegramBridgeActive -> "E lite Live • Panel 2 & 3 → TG Active"
             else -> "E lite Running • Background OTP Active"
         }
         val notification = buildWatchingNotification(title)
@@ -459,7 +559,7 @@ class OtpWatchService : Service() {
         activeNumbers.remove(noPlusNumber)
         _watchedNumbers.value = activeNumbers.keys.toSet()
         localStore.removeWatchTarget(noPlusNumber)
-        if (activeJobs.isEmpty() && keepAliveLabel.isBlank()) {
+        if (activeJobs.isEmpty() && keepAliveLabel.isBlank() && !telegramBridgeActive) {
             _isRunning.value = false
             launchRequested = false
             releaseWakeLock()
@@ -572,6 +672,9 @@ class OtpWatchService : Service() {
 
     override fun onDestroy() {
         isForegroundActive = false
+        telegramBridgeActive = false
+        _isTelegramBridgeRunning.value = false
+        telegramBridgeJob?.cancel()
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
         activeNumbers.clear()
@@ -595,6 +698,8 @@ class OtpWatchService : Service() {
         const val ACTION_FINISH_CREATION_KEEP_WATCHERS = "com.example.action.FINISH_CREATION_KEEP_WATCHERS"
         const val ACTION_STOP_NUMBER = "com.example.action.STOP_OTP_WATCH_NUMBER"
         const val ACTION_STOP = "com.example.action.STOP_OTP_WATCH"
+        const val ACTION_START_TELEGRAM_BRIDGE = "com.example.action.START_TELEGRAM_BRIDGE"
+        const val ACTION_STOP_TELEGRAM_BRIDGE = "com.example.action.STOP_TELEGRAM_BRIDGE"
         const val EXTRA_NUMBER_ID = "extra_number_id"
         const val EXTRA_FULL_NUMBER = "extra_full_number"
         const val EXTRA_NO_PLUS_NUMBER = "extra_no_plus_number"
@@ -620,6 +725,18 @@ class OtpWatchService : Service() {
 
         private val _watchedNumbers = MutableStateFlow<Set<String>>(emptySet())
         val watchedNumbers: StateFlow<Set<String>> = _watchedNumbers.asStateFlow()
+
+        private val _telegramBridgeError = MutableStateFlow<String?>(null)
+        val telegramBridgeError: StateFlow<String?> = _telegramBridgeError.asStateFlow()
+
+        private val _isTelegramBridgeRunning = MutableStateFlow(false)
+        val isTelegramBridgeRunning: StateFlow<Boolean> = _isTelegramBridgeRunning.asStateFlow()
+
+        private val _panel2ConsoleFlow = MutableStateFlow<LiveConsoleSnapshot?>(null)
+        val panel2ConsoleFlow: StateFlow<LiveConsoleSnapshot?> = _panel2ConsoleFlow.asStateFlow()
+
+        private val _panel3ConsoleFlow = MutableStateFlow<LiveConsoleSnapshot?>(null)
+        val panel3ConsoleFlow: StateFlow<LiveConsoleSnapshot?> = _panel3ConsoleFlow.asStateFlow()
 
         private fun isAppInForeground(context: Context): Boolean {
             return runCatching {
@@ -707,6 +824,34 @@ class OtpWatchService : Service() {
                 val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
                     action = ACTION_STOP_NUMBER
                     putExtra(EXTRA_NO_PLUS_NUMBER, noPlusNumber)
+                }
+                context.applicationContext.startService(intent)
+            }
+        }
+
+        fun startTelegramBridge(context: Context): Boolean {
+            if (!_isRunning.value && !launchRequested && !isAppInForeground(context)) {
+                return false
+            }
+            return runCatching {
+                val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
+                    action = ACTION_START_TELEGRAM_BRIDGE
+                }
+                if (_isRunning.value) {
+                    context.applicationContext.startService(intent)
+                } else {
+                    launchRequested = true
+                    ContextCompat.startForegroundService(context.applicationContext, intent)
+                }
+                true
+            }.getOrDefault(false)
+        }
+
+        fun stopTelegramBridge(context: Context) {
+            if (!_isRunning.value && !launchRequested) return
+            runCatching {
+                val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
+                    action = ACTION_STOP_TELEGRAM_BRIDGE
                 }
                 context.applicationContext.startService(intent)
             }

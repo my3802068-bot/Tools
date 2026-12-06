@@ -87,6 +87,14 @@ class LocalEliteStore(context: Context) {
     private val _createdAccounts = MutableStateFlow(loadCreatedAccounts())
     val createdAccounts: StateFlow<List<CreatedAccountRecord>> = _createdAccounts.asStateFlow()
 
+    private val _telegramForwardEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_TELEGRAM_FORWARD_ENABLED, true)
+    )
+    val telegramForwardEnabled: StateFlow<Boolean> = _telegramForwardEnabled.asStateFlow()
+
+    private val telegramSentLock = Any()
+    private val telegramSentKeys: MutableList<String> = loadTelegramSentKeys()
+
     private val knownUsedLock = Any()
     private val knownUsedSet: MutableSet<String> = loadKnownUsedNumbers()
 
@@ -115,6 +123,70 @@ class LocalEliteStore(context: Context) {
         val clamped = count.coerceIn(1, 5)
         prefs.edit().putInt(KEY_BATCH_ACCOUNT_COUNT, clamped).apply()
         _batchAccountCount.value = clamped
+    }
+
+    fun setTelegramForwardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TELEGRAM_FORWARD_ENABLED, enabled).apply()
+        _telegramForwardEnabled.value = enabled
+    }
+
+    fun isTelegramForwardSeeded(): Boolean {
+        return prefs.getBoolean(KEY_TELEGRAM_FORWARD_SEEDED, false)
+    }
+
+    fun markTelegramForwardSeeded() {
+        prefs.edit().putBoolean(KEY_TELEGRAM_FORWARD_SEEDED, true).apply()
+    }
+
+    fun isTelegramPanelSeeded(panel: Int): Boolean {
+        if (panel == 2 && prefs.getBoolean(KEY_TELEGRAM_FORWARD_SEEDED, false)) {
+            return true
+        }
+        return prefs.getBoolean("${KEY_TELEGRAM_FORWARD_SEEDED}_p$panel", false)
+    }
+
+    fun markTelegramPanelSeeded(panel: Int) {
+        prefs.edit()
+            .putBoolean("${KEY_TELEGRAM_FORWARD_SEEDED}_p$panel", true)
+            .apply()
+    }
+
+    fun isTelegramHitAlreadySent(key: String): Boolean {
+        if (key.isBlank()) return true
+        synchronized(telegramSentLock) {
+            return telegramSentKeys.contains(key)
+        }
+    }
+
+    fun markTelegramHitSent(key: String) {
+        if (key.isBlank()) return
+        synchronized(telegramSentLock) {
+            if (!telegramSentKeys.contains(key)) {
+                telegramSentKeys.add(key)
+                while (telegramSentKeys.size > 2000) {
+                    telegramSentKeys.removeAt(0)
+                }
+                val arr = JSONArray()
+                telegramSentKeys.forEach { arr.put(it) }
+                prefs.edit().putString(KEY_TELEGRAM_SENT_KEYS, arr.toString()).apply()
+            }
+        }
+    }
+
+    private fun loadTelegramSentKeys(): MutableList<String> {
+        val raw = prefs.getString(KEY_TELEGRAM_SENT_KEYS, null).orEmpty()
+        if (raw.isBlank()) return mutableListOf()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).orEmpty()
+                if (item.isNotBlank()) list.add(item)
+            }
+            list
+        } catch (_: Throwable) {
+            mutableListOf()
+        }
     }
 
     fun markNumberKnownUsed(numberDigits: String) {
@@ -571,6 +643,9 @@ class LocalEliteStore(context: Context) {
         private const val KEY_PENDING_AUTO_COPY_OTP = "pending_auto_copy_otp_v1"
         private const val KEY_PENDING_AUTO_COPY_NUMBER = "pending_auto_copy_number_v1"
         private const val KEY_PENDING_AUTO_COPY_DONE = "pending_auto_copy_done_v1"
+        private const val KEY_TELEGRAM_FORWARD_ENABLED = "telegram_forward_panel3_enabled_v1"
+        private const val KEY_TELEGRAM_FORWARD_SEEDED = "telegram_forward_panel3_seeded_v1"
+        private const val KEY_TELEGRAM_SENT_KEYS = "telegram_forward_panel3_sent_keys_v1"
 
         @Volatile
         private var INSTANCE: LocalEliteStore? = null

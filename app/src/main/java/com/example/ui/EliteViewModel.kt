@@ -13,13 +13,17 @@ import com.example.data.LiveConsoleHit
 import com.example.data.LocalEliteStore
 import com.example.data.NumberHistoryEntry
 import com.example.data.SmsLyticApi
+import com.example.data.TelegramGroupForwarder
 import com.example.data.VirtualIdentity
 import com.example.data.VirtualNameGenerator
 import com.example.service.OtpWatchService
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +47,14 @@ data class ConsoleUiState(
     val totalHits: Int = 0,
     val isLivePolling: Boolean = false,
     val error: String? = null
+)
+
+data class TelegramForwardUiState(
+    val isEnabled: Boolean = true,
+    val isTokenConfigured: Boolean = false,
+    val isLiveRunning: Boolean = false,
+    val forwardedCount: Int = 0,
+    val lastError: String? = null
 )
 
 data class HistoryUiState(
@@ -121,7 +133,8 @@ class EliteViewModel(
     private val arzenApi: ArzenSmsApi,
     private val smsLyticApi: SmsLyticApi,
     private val cloud2009Api: Cloud2009Api,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val telegramForwarder: TelegramGroupForwarder = TelegramGroupForwarder.shared
 ) : ViewModel() {
 
     val customPassword: StateFlow<String> = localStore.customPassword
@@ -228,6 +241,14 @@ class EliteViewModel(
     private val _cloud2009ConsoleState = MutableStateFlow(ConsoleUiState())
     val cloud2009ConsoleState: StateFlow<ConsoleUiState> = _cloud2009ConsoleState.asStateFlow()
 
+    private val _telegramForwardState = MutableStateFlow(
+        TelegramForwardUiState(
+            isEnabled = localStore.telegramForwardEnabled.value,
+            isTokenConfigured = telegramForwarder.isBotTokenConfigured()
+        )
+    )
+    val telegramForwardState: StateFlow<TelegramForwardUiState> = _telegramForwardState.asStateFlow()
+
     private val _historyState = MutableStateFlow(
         HistoryUiState(entries = localStore.numberHistory.value)
     )
@@ -248,6 +269,8 @@ class EliteViewModel(
     private var consolePollingJob: Job? = null
     private var smsLyticConsolePollingJob: Job? = null
     private var cloud2009ConsolePollingJob: Job? = null
+    private var cloud2009TelegramBgJob: Job? = null
+    private val cloud2009ForwardMutex = Mutex()
     private var lastAutoSwapMs: Long = 0L
     private var lastSwappedNoPlusNumber: String = ""
     private var checkLoopActive: Boolean = false
@@ -278,6 +301,63 @@ class EliteViewModel(
                 }
             }
         }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                telegramForwarder.forwardedEvents.collect { added ->
+                    _telegramForwardState.update { cur ->
+                        cur.copy(
+                            forwardedCount = cur.forwardedCount + added,
+                            isLiveRunning = true,
+                            lastError = null
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                OtpWatchService.telegramBridgeError.collect { err ->
+                    _telegramForwardState.update { cur ->
+                        cur.copy(lastError = err)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                OtpWatchService.panel2ConsoleFlow.collect { snapshot ->
+                    if (snapshot != null) {
+                        _smsLyticConsoleState.update {
+                            it.copy(
+                                isLoading = false,
+                                hits = snapshot.hits,
+                                perMin = snapshot.perMin,
+                                totalHits = snapshot.total,
+                                error = null
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                OtpWatchService.panel3ConsoleFlow.collect { snapshot ->
+                    if (snapshot != null) {
+                        _cloud2009ConsoleState.update {
+                            it.copy(
+                                isLoading = false,
+                                hits = snapshot.hits,
+                                perMin = snapshot.perMin,
+                                totalHits = snapshot.total,
+                                error = null
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        startCloud2009TelegramBackgroundBridge()
     }
 
     fun clearConsoleLogs() {
@@ -889,12 +969,13 @@ class EliteViewModel(
                             error = null
                         )
                     }
+                    forwardConsoleHitsIfEnabled(snapshot.hits)
                 }.onFailure { err ->
                     _smsLyticConsoleState.update {
                         it.copy(isLoading = false, error = err.message ?: "Source 2 console failed")
                     }
                 }
-                delay(4000L)
+                delay(1500L)
             }
         }
     }
@@ -918,9 +999,141 @@ class EliteViewModel(
                         error = null
                     )
                 }
+                forwardConsoleHitsIfEnabled(snapshot.hits)
             }.onFailure { err ->
                 _smsLyticConsoleState.update {
                     it.copy(isLoading = false, error = err.message ?: "Source 2 refresh failed")
+                }
+            }
+        }
+    }
+
+    fun setTelegramForwardEnabled(enabled: Boolean) {
+        localStore.setTelegramForwardEnabled(enabled)
+        _telegramForwardState.update {
+            it.copy(
+                isEnabled = enabled,
+                isTokenConfigured = telegramForwarder.isBotTokenConfigured(),
+                lastError = if (!enabled) null else it.lastError
+            )
+        }
+        if (enabled) {
+            startCloud2009TelegramBackgroundBridge()
+        } else {
+            cloud2009TelegramBgJob?.cancel()
+            cloud2009TelegramBgJob = null
+            appContext?.let { OtpWatchService.stopTelegramBridge(it) }
+            _telegramForwardState.update { it.copy(isLiveRunning = false) }
+        }
+    }
+
+    private fun startCloud2009TelegramBackgroundBridge() {
+        val tokenOk = telegramForwarder.isBotTokenConfigured()
+        if (!localStore.telegramForwardEnabled.value) {
+            _telegramForwardState.update { it.copy(isEnabled = false, isTokenConfigured = tokenOk, isLiveRunning = false) }
+            return
+        }
+        if (!tokenOk) {
+            _telegramForwardState.update {
+                it.copy(
+                    isEnabled = true,
+                    isTokenConfigured = false,
+                    isLiveRunning = false,
+                    lastError = "Add TELEGRAM_BOT_TOKEN in Secrets panel"
+                )
+            }
+            return
+        }
+        val startedService = appContext?.let { OtpWatchService.startTelegramBridge(it) } ?: false
+        if (cloud2009TelegramBgJob?.isActive == true) return
+        cloud2009TelegramBgJob = viewModelScope.launch(vmExceptionHandler) {
+            _telegramForwardState.update { it.copy(isEnabled = true, isTokenConfigured = true, isLiveRunning = true, lastError = null) }
+            if (startedService) {
+                // Give foreground service a moment to spin up before checking whether fallback polling is needed
+                delay(1000L)
+            }
+            while (isActive && localStore.telegramForwardEnabled.value) {
+                if (OtpWatchService.isTelegramBridgeRunning.value) {
+                    // OtpWatchService already polls Panel 2 & 3 and publishes snapshots + Telegram forwards
+                    delay(2500L)
+                    continue
+                }
+                appContext?.let { OtpWatchService.startTelegramBridge(it) }
+                try {
+                    coroutineScope {
+                        val p2Deferred = if (smsLyticConsolePollingJob?.isActive != true) {
+                            async { smsLyticApi.fetchLiveConsole() }
+                        } else null
+                        val p3Deferred = if (cloud2009ConsolePollingJob?.isActive != true) {
+                            async { cloud2009Api.fetchLiveConsole() }
+                        } else null
+
+                        val combinedHits = mutableListOf<LiveConsoleHit>()
+                        p2Deferred?.await()?.onSuccess { snapshot ->
+                            _smsLyticConsoleState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    hits = snapshot.hits,
+                                    perMin = snapshot.perMin,
+                                    totalHits = snapshot.total,
+                                    error = null
+                                )
+                            }
+                            combinedHits.addAll(snapshot.hits)
+                        }
+                        p3Deferred?.await()?.onSuccess { snapshot ->
+                            _cloud2009ConsoleState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    hits = snapshot.hits,
+                                    perMin = snapshot.perMin,
+                                    totalHits = snapshot.total,
+                                    error = null
+                                )
+                            }
+                            combinedHits.addAll(snapshot.hits)
+                        }
+                        if (combinedHits.isNotEmpty()) {
+                            forwardConsoleHitsIfEnabled(combinedHits)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Recover cleanly and continue live bridge on next tick
+                }
+                delay(2500L)
+            }
+            _telegramForwardState.update { it.copy(isLiveRunning = false) }
+        }
+    }
+
+    private suspend fun forwardConsoleHitsIfEnabled(hits: List<LiveConsoleHit>) {
+        if (!localStore.telegramForwardEnabled.value || hits.isEmpty()) return
+        if (!telegramForwarder.isBotTokenConfigured()) {
+            _telegramForwardState.update {
+                it.copy(
+                    isTokenConfigured = false,
+                    isLiveRunning = false,
+                    lastError = "Add TELEGRAM_BOT_TOKEN in Secrets panel"
+                )
+            }
+            return
+        }
+        cloud2009ForwardMutex.withLock {
+            val res = telegramForwarder.forwardNewConsoleHits(hits, localStore)
+            res.onSuccess {
+                _telegramForwardState.update { cur ->
+                    cur.copy(
+                        isTokenConfigured = true,
+                        isLiveRunning = true,
+                        lastError = null
+                    )
+                }
+            }.onFailure { err ->
+                _telegramForwardState.update { cur ->
+                    cur.copy(
+                        isTokenConfigured = telegramForwarder.isBotTokenConfigured(),
+                        lastError = err.message ?: "Telegram forward failed"
+                    )
                 }
             }
         }
@@ -942,12 +1155,13 @@ class EliteViewModel(
                             error = null
                         )
                     }
+                    forwardConsoleHitsIfEnabled(snapshot.hits)
                 }.onFailure { err ->
                     _cloud2009ConsoleState.update {
                         it.copy(isLoading = false, error = err.message ?: "Source 3 console failed")
                     }
                 }
-                delay(4000L)
+                delay(1500L)
             }
         }
     }
@@ -971,6 +1185,7 @@ class EliteViewModel(
                         error = null
                     )
                 }
+                forwardConsoleHitsIfEnabled(snapshot.hits)
             }.onFailure { err ->
                 _cloud2009ConsoleState.update {
                     it.copy(isLoading = false, error = err.message ?: "Source 3 refresh failed")
@@ -2154,5 +2369,6 @@ class EliteViewModel(
         consolePollingJob?.cancel()
         smsLyticConsolePollingJob?.cancel()
         cloud2009ConsolePollingJob?.cancel()
+        cloud2009TelegramBgJob?.cancel()
     }
 }
