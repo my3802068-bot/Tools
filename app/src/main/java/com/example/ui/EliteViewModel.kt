@@ -211,6 +211,7 @@ class EliteViewModel(
                 timestampSec = nowSec,
                 expiresAtSec = expSec,
                 numberId = num.id,
+                rentalId = num.rentalId,
                 sourcePanel = slot.sourcePanel,
                 isExpired = false
             )
@@ -319,6 +320,23 @@ class EliteViewModel(
                 OtpWatchService.telegramBridgeError.collect { err ->
                     _telegramForwardState.update { cur ->
                         cur.copy(lastError = err)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                OtpWatchService.panel1ConsoleFlow.collect { snapshot ->
+                    if (snapshot != null) {
+                        _consoleState.update {
+                            it.copy(
+                                isLoading = false,
+                                hits = snapshot.hits,
+                                perMin = snapshot.perMin,
+                                totalHits = snapshot.total,
+                                error = null
+                            )
+                        }
                     }
                 }
             }
@@ -817,7 +835,7 @@ class EliteViewModel(
                     it.copy(
                         isLoading = false,
                         isApiKeyMissing = true,
-                        error = "ARZEN_SMS_API_KEY not set in Secrets panel"
+                        error = "SL_VIRTUAL_NUMBER_API_KEY not set in Secrets panel"
                     )
                 }
                 return@launch
@@ -899,14 +917,14 @@ class EliteViewModel(
                         it.copy(
                             isLoading = false,
                             isLivePolling = false,
-                            error = "ARZEN_SMS_API_KEY not set in Secrets panel"
+                            error = "SL_VIRTUAL_NUMBER_API_KEY not set in Secrets panel"
                         )
                     }
                     break
                 }
                 _consoleState.update { it.copy(isLoading = it.hits.isEmpty()) }
-                val res = arzenApi.fetchFacebookConsole(afterId = 0L)
-                res.onSuccess { snapshot ->
+                val res = arzenApi.fetchConsoleAndMonitor()
+                res.onSuccess { (snapshot, monitorHits) ->
                     _consoleState.update {
                         it.copy(
                             isLoading = false,
@@ -916,12 +934,15 @@ class EliteViewModel(
                             error = null
                         )
                     }
+                    if (monitorHits.isNotEmpty()) {
+                        forwardConsoleHitsIfEnabled(monitorHits)
+                    }
                 }.onFailure { err ->
                     _consoleState.update {
                         it.copy(isLoading = false, error = err.message ?: "Console fetch failed")
                     }
                 }
-                delay(4500L)
+                delay(3500L)
             }
         }
     }
@@ -935,7 +956,7 @@ class EliteViewModel(
     fun refreshConsoleOnce() {
         viewModelScope.launch(vmExceptionHandler) {
             _consoleState.update { it.copy(isLoading = true, error = null) }
-            arzenApi.fetchFacebookConsole(afterId = 0L).onSuccess { snapshot ->
+            arzenApi.fetchConsoleAndMonitor().onSuccess { (snapshot, monitorHits) ->
                 _consoleState.update {
                     it.copy(
                         isLoading = false,
@@ -944,6 +965,9 @@ class EliteViewModel(
                         totalHits = snapshot.total,
                         error = null
                     )
+                }
+                if (monitorHits.isNotEmpty()) {
+                    forwardConsoleHitsIfEnabled(monitorHits)
                 }
             }.onFailure { err ->
                 _consoleState.update {
@@ -1061,6 +1085,9 @@ class EliteViewModel(
                 appContext?.let { OtpWatchService.startTelegramBridge(it) }
                 try {
                     coroutineScope {
+                        val p1Deferred = if (arzenApi.isApiKeyConfigured() && consolePollingJob?.isActive != true) {
+                            async { arzenApi.fetchConsoleAndMonitor() }
+                        } else null
                         val p2Deferred = if (smsLyticConsolePollingJob?.isActive != true) {
                             async { smsLyticApi.fetchLiveConsole() }
                         } else null
@@ -1069,6 +1096,18 @@ class EliteViewModel(
                         } else null
 
                         val combinedHits = mutableListOf<LiveConsoleHit>()
+                        p1Deferred?.await()?.onSuccess { (snapshot, monitorHits) ->
+                            _consoleState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    hits = snapshot.hits,
+                                    perMin = snapshot.perMin,
+                                    totalHits = snapshot.total,
+                                    error = null
+                                )
+                            }
+                            combinedHits.addAll(monitorHits)
+                        }
                         p2Deferred?.await()?.onSuccess { snapshot ->
                             _smsLyticConsoleState.update {
                                 it.copy(
@@ -1571,7 +1610,7 @@ class EliteViewModel(
             2 -> startCloud2009AutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
             else -> {
                 if (!arzenApi.isApiKeyConfigured()) {
-                    onFallbackError("ARZEN_SMS_API_KEY missing in Secrets panel")
+                    onFallbackError("SL_VIRTUAL_NUMBER_API_KEY missing in Secrets panel")
                     return
                 }
                 startAutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
@@ -1985,7 +2024,7 @@ class EliteViewModel(
                     )
                 }
                 else -> {
-                    val res = arzenApi.requestFacebookNumber(rangeItem.range)
+                    val res = arzenApi.requestFacebookNumber(rangeItem)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
                         delay(250L)
@@ -1995,13 +2034,13 @@ class EliteViewModel(
                     val cleanNoPlus = cand.noPlusNumber.filter { it.isDigit() }
                     if (cleanNoPlus in excludedNumbers && retryIdx < 5) {
                         onAttemptStatus("Retrying distinct number...")
-                        arzenApi.cancelNumber(cand.id)
+                        arzenApi.cancelNumber(cand.rentalId, cand.id)
                         delay(200L)
                         continue
                     }
                     if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 4) {
                         onAttemptStatus("Skipping used ${cand.fullNumber}...")
-                        arzenApi.cancelNumber(cand.id)
+                        arzenApi.cancelNumber(cand.rentalId, cand.id)
                         delay(200L)
                         continue
                     }
@@ -2025,6 +2064,7 @@ class EliteViewModel(
             OtpWatchService.startWatching(
                 context = ctx,
                 numberId = allocated.id,
+                rentalId = allocated.rentalId,
                 fullNumber = allocated.fullNumber,
                 noPlusNumber = allocated.noPlusNumber,
                 sourcePanel = sourcePanel,
@@ -2171,7 +2211,7 @@ class EliteViewModel(
         viewModelScope.launch(vmExceptionHandler) {
             try {
                 if (panel == 0 && previousNumber != null && previousNumber.status == "pending") {
-                    arzenApi.cancelNumber(previousNumber.id)
+                    arzenApi.cancelNumber(previousNumber.rentalId, previousNumber.id)
                 }
             val excluded = _accountSlots.value
                 .filter { it.slotIndex != slotIndex }
@@ -2291,7 +2331,12 @@ class EliteViewModel(
             System.currentTimeMillis() < expMs
         ) {
             if (sourcePanel == 0) {
-                val updated = arzenApi.pollNumberOtp(numberId = allocated.id, waitSeconds = 12).getOrNull()
+                val updated = arzenApi.pollNumberOtp(
+                    rentalId = allocated.rentalId,
+                    numberId = allocated.id,
+                    noPlusNumber = allocated.noPlusNumber,
+                    waitSeconds = 12
+                ).getOrNull()
                 if (updated != null) {
                     val extractedOtp = updated.otp.ifBlank {
                         Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
@@ -2300,12 +2345,12 @@ class EliteViewModel(
                         if (System.currentTimeMillis() >= expMs) break
                         handleIncomingOtpEvent(allocated.noPlusNumber, extractedOtp, updated.message, updated.status)
                         return
-                    } else if (updated.status != "pending" && updated.status != "success") {
+                    } else if (updated.status != "pending" && updated.status != "waiting" && updated.status != "success") {
                         handleIncomingOtpEvent(allocated.noPlusNumber, "", updated.message, updated.status)
                         return
                     }
                 }
-                delay(150L)
+                delay(1200L)
             } else {
                 val updatedSl = if (sourcePanel == 1) {
                     smsLyticApi.pollNumberOtp(

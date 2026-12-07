@@ -313,10 +313,11 @@ class TelegramGroupForwarder {
         val stdFlag = CountryFlagHelper.flagFor(country, dial.ifBlank { seed })
 
         val cornerLeftToken = renderCustomEmoji(HEADER_CORNER_EMOJI_ID, "🎙", usePremiumEmoji)
-        val panelRightToken = if (hit.sourcePanel == 1) {
-            renderCustomEmoji(PANEL_2_EMOJI_ID, "2️⃣", usePremiumEmoji)
-        } else {
-            renderCustomEmoji(PANEL_3_EMOJI_ID, "3️⃣", usePremiumEmoji)
+        val centerTitleToken = renderSnMethodBanner(usePremiumEmoji)
+        val panelRightToken = when (hit.sourcePanel) {
+            0 -> "1️⃣"
+            1 -> renderCustomEmoji(PANEL_2_EMOJI_ID, "2️⃣", usePremiumEmoji)
+            else -> renderCustomEmoji(PANEL_3_EMOJI_ID, "3️⃣", usePremiumEmoji)
         }
         val flagToken = renderFlagEmoji(iso, stdFlag, usePremiumEmoji)
         val fbToken = renderCustomEmoji(FB_EMOJI_ID, "📱", usePremiumEmoji)
@@ -332,24 +333,29 @@ class TelegramGroupForwarder {
             }
         }
 
-        val otpCode = extractOtpCode(hit.message)
+        val otpCode = hit.otpCode.trim().ifBlank { extractOtpCode(hit.message) }
         val displayCode = otpCode.ifBlank { hit.message.trim() }.ifBlank { "—" }
 
         return buildString {
-            // Top bar: Left corner mic emoji + em-spaces + Right corner Panel 2 / Panel 3 badge
+            // Top header line: Left corner mic emoji + spacing + Right corner Panel 1 / 2 / 3 badge
             append(cornerLeftToken)
-            append("\u2003".repeat(10))
+            append("\u2003".repeat(11))
             append(panelRightToken)
             append("\n")
 
-            // Box 1: Country Flag + Country Name + (ISO)
+            // Box 1: SN METHOD letter emojis banner
+            append("<blockquote>")
+            append(centerTitleToken)
+            append("</blockquote>\n\n")
+
+            // Box 2: Country Flag + Country Name + (ISO)
             append("<blockquote>")
             append(flagToken)
             append(" <b>").append(escapeHtml(country)).append("</b>")
             append(" (<code>").append(escapeHtml(iso)).append("</code>)")
             append("</blockquote>\n\n")
 
-            // Box 2: Facebook Number + OTP Code
+            // Box 3: Facebook Number + OTP Code
             append("<blockquote>")
             append(fbToken)
             append(" <b>Fb</b> : <code>").append(escapeHtml(displayNumber)).append("</code>\n")
@@ -357,7 +363,7 @@ class TelegramGroupForwarder {
             append(" <b>Code</b> : <code>").append(escapeHtml(displayCode)).append("</code>")
             append("</blockquote>\n\n")
 
-            // Box 3: E lite Tools footer badge
+            // Box 4: E lite Tools footer badge
             append("<blockquote>")
             append(toolsToken)
             append(" <b>E lite Tools</b>")
@@ -388,6 +394,17 @@ class TelegramGroupForwarder {
         } else {
             fallbackEmoji
         }
+    }
+
+    private fun renderSnMethodBanner(usePremiumEmoji: Boolean): String {
+        if (!usePremiumEmoji) return "<b>SN METHOD</b>"
+        val snPart = SN_LETTER_EMOJI_IDS.joinToString("") { id ->
+            """<tg-emoji emoji-id="$id">🔤</tg-emoji>"""
+        }
+        val methodPart = METHOD_LETTER_EMOJI_IDS.joinToString("") { id ->
+            """<tg-emoji emoji-id="$id">🔤</tg-emoji>"""
+        }
+        return "$snPart $methodPart"
     }
 
     private fun extractOtpCode(text: String): String {
@@ -422,6 +439,20 @@ class TelegramGroupForwarder {
         private const val TOOLS_EMOJI_ID = "5267456597436699660"
         private const val BOT_BUTTON_EMOJI_ID = "5267041999948653482"
         private const val CHANNEL_BUTTON_EMOJI_ID = "5224607267797606837"
+
+        private val SN_LETTER_EMOJI_IDS = listOf(
+            "5434018732005412781", // S
+            "5429377452906398156"  // N
+        )
+
+        private val METHOD_LETTER_EMOJI_IDS = listOf(
+            "5429523155376950535", // M
+            "5386800802151025866", // E
+            "5433670878309139413", // T
+            "5422604083322176565", // H
+            "5431554494519329784", // O
+            "5386426160743729289"  // D
+        )
 
         private val COUNTRY_PREMIUM_EMOJI_IDS = mapOf(
             "BO" to "5433609855413794108",

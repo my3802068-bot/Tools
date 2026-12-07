@@ -220,6 +220,7 @@ class OtpWatchService : Service() {
         }
 
         val numberId = intent?.getLongExtra(EXTRA_NUMBER_ID, 0L) ?: 0L
+        val rentalId = intent?.getStringExtra(EXTRA_RENTAL_ID).orEmpty()
         val fullNumber = intent?.getStringExtra(EXTRA_FULL_NUMBER).orEmpty()
         val noPlusNumber = intent?.getStringExtra(EXTRA_NO_PLUS_NUMBER).orEmpty()
             .ifBlank { fullNumber.filter { it.isDigit() } }
@@ -253,6 +254,7 @@ class OtpWatchService : Service() {
 
         val record = OtpWatchTargetRecord(
             numberId = numberId,
+            rentalId = rentalId,
             fullNumber = fullNumber.ifBlank { "+$noPlusNumber" },
             noPlusNumber = noPlusNumber,
             sourcePanel = sourcePanel,
@@ -310,6 +312,7 @@ class OtpWatchService : Service() {
         val job = serviceScope.launch {
             runOtpPollLoop(
                 numberId = record.numberId,
+                rentalId = record.rentalId,
                 fullNumber = record.fullNumber,
                 noPlusNumber = cleanNoPlus,
                 sourcePanel = record.sourcePanel,
@@ -337,17 +340,27 @@ class OtpWatchService : Service() {
                             continue
                         }
                         coroutineScope {
+                            val p1Deferred = if (arzenApi.isApiKeyConfigured()) {
+                                async { arzenApi.fetchConsoleAndMonitor() }
+                            } else null
                             val p2Deferred = async { smsLyticApi.fetchLiveConsole() }
                             val p3Deferred = async { cloud2009Api.fetchLiveConsole() }
+
+                            val p1Pair = p1Deferred?.await()?.getOrNull()
                             val p2Snap = p2Deferred.await().getOrNull()
                             val p3Snap = p3Deferred.await().getOrNull()
+                            if (p1Pair != null) {
+                                _panel1ConsoleFlow.value = p1Pair.first
+                            }
                             if (p2Snap != null) {
                                 _panel2ConsoleFlow.value = p2Snap
                             }
                             if (p3Snap != null) {
                                 _panel3ConsoleFlow.value = p3Snap
                             }
-                            val combined = (p2Snap?.hits.orEmpty() + p3Snap?.hits.orEmpty()).sortedBy { it.ts }
+                            val p1TelegramHits = p1Pair?.second.orEmpty()
+                            val combined = (p1TelegramHits + p2Snap?.hits.orEmpty() + p3Snap?.hits.orEmpty())
+                                .sortedBy { it.ts }
                             if (combined.isNotEmpty()) {
                                 val res = TelegramGroupForwarder.shared.forwardNewConsoleHits(combined, localStore)
                                 res.onSuccess {
@@ -375,7 +388,7 @@ class OtpWatchService : Service() {
             count == 1 -> "E lite Running • $preview"
             count > 1 -> "E lite Running • Watching $count numbers"
             keepAliveLabel.isNotBlank() -> "E lite Running • $keepAliveLabel"
-            telegramBridgeActive -> "E lite Live • Panel 2 & 3 → TG Active"
+            telegramBridgeActive -> "E lite Live • Panel 1, 2 & 3 → TG Active"
             else -> "E lite Running • Background OTP Active"
         }
         val notification = buildWatchingNotification(title)
@@ -395,6 +408,7 @@ class OtpWatchService : Service() {
 
     private suspend fun runOtpPollLoop(
         numberId: Long,
+        rentalId: String,
         fullNumber: String,
         noPlusNumber: String,
         sourcePanel: Int,
@@ -408,8 +422,13 @@ class OtpWatchService : Service() {
         val effectiveDeadlineMs = if (expiresAtMs > System.currentTimeMillis()) expiresAtMs else System.currentTimeMillis() + 1_200_000L
         while (serviceScope.isActive && System.currentTimeMillis() < effectiveDeadlineMs) {
             try {
-                if (sourcePanel == 0 && numberId > 0L) {
-                    val updated = arzenApi.pollNumberOtp(numberId = numberId, waitSeconds = 12).getOrNull()
+                if (sourcePanel == 0 && (rentalId.isNotBlank() || numberId > 0L || noPlusNumber.isNotBlank())) {
+                    val updated = arzenApi.pollNumberOtp(
+                        rentalId = rentalId,
+                        numberId = numberId,
+                        noPlusNumber = noPlusNumber,
+                        waitSeconds = 12
+                    ).getOrNull()
                     if (updated != null) {
                         val extractedOtp = updated.otp.ifBlank {
                             Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
@@ -432,7 +451,7 @@ class OtpWatchService : Service() {
                             )
                             return
                         }
-                        if (updated.status != "pending" && updated.status != "success") {
+                        if (updated.status != "pending" && updated.status != "waiting" && updated.status != "success") {
                             localStore.markCreatedAccountExpired(noPlusNumber, updated.status.replaceFirstChar { it.uppercase() })
                             _liveOtpEvents.tryEmit(
                                 OtpWatchEvent(
@@ -446,7 +465,7 @@ class OtpWatchService : Service() {
                             break
                         }
                     }
-                    delay(150L)
+                    delay(1200L)
                 } else {
                     val updatedSl = if (sourcePanel == 1) {
                         smsLyticApi.pollNumberOtp(
@@ -701,6 +720,7 @@ class OtpWatchService : Service() {
         const val ACTION_START_TELEGRAM_BRIDGE = "com.example.action.START_TELEGRAM_BRIDGE"
         const val ACTION_STOP_TELEGRAM_BRIDGE = "com.example.action.STOP_TELEGRAM_BRIDGE"
         const val EXTRA_NUMBER_ID = "extra_number_id"
+        const val EXTRA_RENTAL_ID = "extra_rental_id"
         const val EXTRA_FULL_NUMBER = "extra_full_number"
         const val EXTRA_NO_PLUS_NUMBER = "extra_no_plus_number"
         const val EXTRA_SOURCE_PANEL = "extra_source_panel"
@@ -732,6 +752,9 @@ class OtpWatchService : Service() {
         private val _isTelegramBridgeRunning = MutableStateFlow(false)
         val isTelegramBridgeRunning: StateFlow<Boolean> = _isTelegramBridgeRunning.asStateFlow()
 
+        private val _panel1ConsoleFlow = MutableStateFlow<LiveConsoleSnapshot?>(null)
+        val panel1ConsoleFlow: StateFlow<LiveConsoleSnapshot?> = _panel1ConsoleFlow.asStateFlow()
+
         private val _panel2ConsoleFlow = MutableStateFlow<LiveConsoleSnapshot?>(null)
         val panel2ConsoleFlow: StateFlow<LiveConsoleSnapshot?> = _panel2ConsoleFlow.asStateFlow()
 
@@ -752,6 +775,7 @@ class OtpWatchService : Service() {
         fun startWatching(
             context: Context,
             numberId: Long,
+            rentalId: String = "",
             fullNumber: String,
             noPlusNumber: String,
             sourcePanel: Int,
@@ -768,6 +792,7 @@ class OtpWatchService : Service() {
                 val intent = Intent(context.applicationContext, OtpWatchService::class.java).apply {
                     action = if (keepExisting) ACTION_ADD_WATCH else ACTION_START
                     putExtra(EXTRA_NUMBER_ID, numberId)
+                    putExtra(EXTRA_RENTAL_ID, rentalId)
                     putExtra(EXTRA_FULL_NUMBER, fullNumber)
                     putExtra(EXTRA_NO_PLUS_NUMBER, noPlusNumber)
                     putExtra(EXTRA_SOURCE_PANEL, sourcePanel)

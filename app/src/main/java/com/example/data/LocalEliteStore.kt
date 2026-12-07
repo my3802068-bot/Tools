@@ -44,12 +44,14 @@ data class CreatedAccountRecord(
     val timestampSec: Long,
     val expiresAtSec: Long = 0L,
     val numberId: Long = 0L,
+    val rentalId: String = "",
     val sourcePanel: Int = 0,
     val isExpired: Boolean = false
 )
 
 data class OtpWatchTargetRecord(
     val numberId: Long,
+    val rentalId: String = "",
     val fullNumber: String,
     val noPlusNumber: String,
     val sourcePanel: Int,
@@ -269,6 +271,7 @@ class LocalEliteStore(context: Context) {
                     timestampSec = maxOf(record.timestampSec, prev.timestampSec),
                     expiresAtSec = maxOf(record.expiresAtSec, prev.expiresAtSec),
                     numberId = if (record.numberId > 0L) record.numberId else prev.numberId,
+                    rentalId = record.rentalId.ifBlank { prev.rentalId },
                     sourcePanel = record.sourcePanel,
                     isExpired = record.isExpired
                 )
@@ -411,6 +414,7 @@ class LocalEliteStore(context: Context) {
                         timestampSec = tsSec,
                         expiresAtSec = expSec,
                         numberId = obj.optLong("numberId", 0L),
+                        rentalId = obj.optString("rentalId", ""),
                         sourcePanel = obj.optInt("sourcePanel", 0),
                         isExpired = expiredFlag
                     )
@@ -443,6 +447,7 @@ class LocalEliteStore(context: Context) {
                     put("timestampSec", r.timestampSec)
                     put("expiresAtSec", r.expiresAtSec)
                     put("numberId", r.numberId)
+                    put("rentalId", r.rentalId)
                     put("sourcePanel", r.sourcePanel)
                     put("isExpired", r.isExpired)
                 }
@@ -490,6 +495,7 @@ class LocalEliteStore(context: Context) {
                 list.add(
                     OtpWatchTargetRecord(
                         numberId = obj.optLong("numberId", 0L),
+                        rentalId = obj.optString("rentalId", ""),
                         fullNumber = obj.optString("fullNumber", "+$noPlus"),
                         noPlusNumber = noPlus,
                         sourcePanel = obj.optInt("sourcePanel", 0),
@@ -513,6 +519,7 @@ class LocalEliteStore(context: Context) {
             arr.put(
                 JSONObject().apply {
                     put("numberId", t.numberId)
+                    put("rentalId", t.rentalId)
                     put("fullNumber", t.fullNumber)
                     put("noPlusNumber", t.noPlusNumber)
                     put("sourcePanel", t.sourcePanel)

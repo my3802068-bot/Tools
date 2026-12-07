@@ -286,8 +286,8 @@ fun LiveConsoleSheet(
                 }
             }
 
-            // Source 2 & Source 3 Live Telegram Group Sync Card
-            if (activePanel == 1 || activePanel == 2) {
+            // Live Telegram Group Sync Card (Panel 1, 2 & 3)
+            run {
                 Spacer(modifier = Modifier.height(10.dp))
                 val tgReady = telegramForwardState.isEnabled && telegramForwardState.isTokenConfigured
                 val hasTgError = !telegramForwardState.lastError.isNullOrBlank()
@@ -340,8 +340,8 @@ fun LiveConsoleSheet(
                                     text = when {
                                         !telegramForwardState.isEnabled -> "Telegram sync paused"
                                         hasTgError -> telegramForwardState.lastError.orEmpty()
-                                        telegramForwardState.forwardedCount > 0 -> "Panel 2 & 3 live (${telegramForwardState.forwardedCount} sent)"
-                                        else -> "Streaming Panel 2 & 3 FB codes live"
+                                        telegramForwardState.forwardedCount > 0 -> "Panel 1, 2 & 3 live (${telegramForwardState.forwardedCount} sent)"
+                                        else -> "Streaming Panel 1, 2 & 3 FB codes live"
                                     },
                                     color = when {
                                         hasTgError -> RoseSoft

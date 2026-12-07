@@ -510,6 +510,8 @@ fun FacebookRangesSheet(
                         item.country.lowercase().contains(q) ||
                         item.dial.lowercase().contains(q) ||
                         item.range.lowercase().contains(q) ||
+                        item.tag.lowercase().contains(q) ||
+                        item.countryCode.lowercase().contains(q) ||
                         item.prefix.contains(q)
                     matchHot && matchQuery
                 }
@@ -536,8 +538,9 @@ fun FacebookRangesSheet(
                             .heightIn(max = 350.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(filtered, key = { idx, item -> "${activePanel}_${idx}_${item.range}" }) { _, item ->
-                            val isSelected = currentState.selectedRange?.range == item.range
+                        itemsIndexed(filtered, key = { idx, item -> "${activePanel}_${idx}_${item.range}_${item.tag}" }) { _, item ->
+                            val isSelected = currentState.selectedRange?.range == item.range &&
+                                currentState.selectedRange?.tag == item.tag
                             val dialSeed = item.dial.ifBlank { item.prefix }
                             val resolvedCountry = CountryFlagHelper.countryNameFor(item.country, dialSeed)
                             val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, dialSeed)
@@ -645,12 +648,18 @@ fun FacebookRangesSheet(
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Spacer(modifier = Modifier.width(8.dp))
+                                                val metaLabel = buildString {
+                                                    append("• ${item.count} hits")
+                                                    if (item.tag.isNotBlank()) append(" • ${item.tag}")
+                                                }
                                                 Text(
-                                                    text = "• ${item.count} hits",
+                                                    text = metaLabel,
                                                     color = EmeraldBright,
                                                     fontFamily = BodyFontFamily,
                                                     fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
