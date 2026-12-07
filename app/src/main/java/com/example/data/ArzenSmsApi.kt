@@ -79,7 +79,8 @@ data class ArzenNumberData(
     val expiresAt: Long,
     val latestSmsKey: String = "",
     val rentalId: String = "",
-    val tag: String = ""
+    val tag: String = "",
+    val countryCode: String = ""
 )
 
 class ArzenApiException(
@@ -231,7 +232,10 @@ class ArzenSmsApi {
     }
 
     private fun normalizePrefix(rawRange: String): String {
-        return rawRange.trim().replace("X", "", ignoreCase = true).filter { it.isDigit() }
+        val trimmed = rawRange.trim()
+        val cutX = trimmed.indexOfFirst { it == 'X' || it == 'x' || it == '*' }
+        val head = if (cutX >= 0) trimmed.substring(0, cutX) else trimmed
+        return head.filter { it.isDigit() }
     }
 
     suspend fun fetchFacebookRanges(): Result<List<FacebookRangeItem>> = coroutineScope {
@@ -307,13 +311,10 @@ class ArzenSmsApi {
                 val digits = m.safeStr("phoneNumber").filter { it.isDigit() }
                 val tag = m.safeStr("tag")
                 val ts = parseIsoOrEpochSec(m.safeStr("receivedAt"))
-                val shortPrefix = digits.take(4)
-                if (shortPrefix.isNotEmpty()) {
-                    prefixCounts[shortPrefix] = (prefixCounts[shortPrefix] ?: 0) + 1
-                    prefixLastAt[shortPrefix] = maxOf(prefixLastAt[shortPrefix] ?: 0L, ts)
-                    if (tag.isNotEmpty()) {
-                        prefixTagHint.putIfAbsent(shortPrefix, tag)
-                    }
+                val dialDigits = CountryFlagHelper.dialCodeFor("", digits).filter { it.isDigit() }
+                if (dialDigits.isNotEmpty()) {
+                    prefixCounts[dialDigits] = (prefixCounts[dialDigits] ?: 0) + 1
+                    prefixLastAt[dialDigits] = maxOf(prefixLastAt[dialDigits] ?: 0L, ts)
                 }
                 if (tag.isNotEmpty()) {
                     tagCounts[tag] = (tagCounts[tag] ?: 0) + 1
@@ -533,6 +534,9 @@ class ArzenSmsApi {
             return numDigits.startsWith(expectedDialDigits)
         }
         if (expectedIso.isNotBlank()) {
+            if (parsed.countryCode.isNotBlank()) {
+                return parsed.countryCode.equals(expectedIso, ignoreCase = true)
+            }
             val actualIso = CountryFlagHelper.isoCodeFor(parsed.country, numDigits)
             return actualIso.equals(expectedIso, ignoreCase = true)
         }
@@ -540,12 +544,9 @@ class ArzenSmsApi {
     }
 
     suspend fun requestFacebookNumber(rangeItem: FacebookRangeItem): Result<ArzenNumberData> {
-        val cleanPrefix = rangeItem.prefix
-            .ifBlank { rangeItem.range }
-            .replace("X", "", ignoreCase = true)
-            .filter { it.isDigit() }
+        val cleanPrefix = normalizePrefix(rangeItem.prefix.ifBlank { rangeItem.range })
         val expectedDialDigits = rangeItem.dial.filter { it.isDigit() }
-            .ifBlank { CountryFlagHelper.dialCodeFor(rangeItem.country, cleanPrefix).filter { it.isDigit() } }
+            .ifBlank { CountryFlagHelper.dialCodeFor(rangeItem.country, cleanPrefix.ifBlank { rangeItem.countryCode }).filter { it.isDigit() } }
         val resolvedIso = rangeItem.countryCode
             .ifBlank {
                 if (cleanPrefix.isNotBlank() || expectedDialDigits.isNotBlank() || rangeItem.country.isNotBlank()) {
@@ -554,54 +555,87 @@ class ArzenSmsApi {
             }
             .uppercase()
 
-        var tag = rangeItem.tag.trim()
-        // If tag wasn't provided (e.g. launched from Live Console "Use"), resolve a matching tag for this country if available
-        if (tag.isBlank() && resolvedIso.isNotBlank()) {
+        val candidateTags = mutableListOf<String>()
+        val primaryTag = rangeItem.tag.trim()
+        if (primaryTag.isNotBlank()) {
+            candidateTags.add(primaryTag)
+        }
+        if (resolvedIso.isNotBlank()) {
             val tagsRes = executeCall(
                 "GET",
                 "/api/v1/developer/available-tags?countryCode=$resolvedIso&service=any",
                 maxRetries = 0
             )
             val tagsArr = tagsRes.getOrNull()?.optJSONArray("data")
-            if (tagsArr != null && tagsArr.length() > 0) {
-                tag = tagsArr.optJSONObject(0)?.safeStr("tag").orEmpty()
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    val t = tagsArr.optJSONObject(i)?.safeStr("tag").orEmpty()
+                    if (t.isNotBlank() && t !in candidateTags) {
+                        candidateTags.add(t)
+                    }
+                }
             }
         }
 
+        val isSpecificSubPrefix = cleanPrefix.isNotBlank() &&
+            expectedDialDigits.isNotBlank() &&
+            cleanPrefix.length > expectedDialDigits.length
+
+        val firstTag = candidateTags.firstOrNull().orEmpty()
         val attempts = buildList {
-            // Attempt 1: Exact service=ANY + countryCode + tag + rangePrefix
+            // 1. Primary Postman spec: service="ANY (All Services)", countryCode, tag, rangePrefix
             add(
                 JSONObject().apply {
                     put("service", "ANY (All Services)")
                     if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                    if (tag.isNotBlank()) put("tag", tag)
+                    if (firstTag.isNotBlank()) put("tag", firstTag)
                     if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
                 }
             )
-            // Attempt 2: Exact rangePrefix without tag (in case tag constrained a broader sub-prefix)
-            if (tag.isNotBlank() && cleanPrefix.isNotBlank()) {
+            // 2. For country-level selection (dial == rangePrefix), try without rangePrefix
+            if (!isSpecificSubPrefix && cleanPrefix.isNotBlank()) {
                 add(
                     JSONObject().apply {
                         put("service", "ANY (All Services)")
                         if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                        put("rangePrefix", cleanPrefix)
+                        if (firstTag.isNotBlank()) put("tag", firstTag)
                     }
                 )
             }
-            // Attempt 3: Facebook service name + countryCode + rangePrefix
-            if (cleanPrefix.isNotBlank()) {
+            // 3. Try lowercase service="any" (matching available-countries/available-services code="any")
+            add(
+                JSONObject().apply {
+                    put("service", "any")
+                    if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
+                    if (firstTag.isNotBlank()) put("tag", firstTag)
+                    if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
+                }
+            )
+            // 4. Try Facebook service explicitly
+            add(
+                JSONObject().apply {
+                    put("service", "Facebook")
+                    if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
+                    if (firstTag.isNotBlank()) put("tag", firstTag)
+                    if (isSpecificSubPrefix && cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
+                }
+            )
+            // 5. Try second batch tag for this country if available
+            val secondTag = candidateTags.getOrNull(1).orEmpty()
+            if (secondTag.isNotBlank()) {
                 add(
                     JSONObject().apply {
-                        put("service", "Facebook")
+                        put("service", "ANY (All Services)")
                         if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                        if (tag.isNotBlank()) put("tag", tag)
-                        put("rangePrefix", cleanPrefix)
+                        put("tag", secondTag)
+                        if (isSpecificSubPrefix && cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
                     }
                 )
             }
         }
 
         var lastError: Throwable? = null
+        var wrongRangeCount = 0
         for ((idx, body) in attempts.withIndex()) {
             val res = executeCall(
                 "POST",
@@ -611,10 +645,14 @@ class ArzenSmsApi {
             )
             if (res.isFailure) {
                 lastError = res.exceptionOrNull()
+                val errCode = (lastError as? ArzenApiException)?.code.orEmpty()
+                if (errCode in listOf("missing_api_key", "http_401", "http_403", "unauthorized", "insufficient_balance")) {
+                    break
+                }
                 continue
             }
             val root = res.getOrNull() ?: continue
-            val dataObj = root.optJSONObject("data") ?: root
+            val dataObj = root.optJSONObject("data") ?: root.optJSONObject("rental") ?: root
             val parsed = parseRentalData(dataObj, fallbackRange = rangeItem.range)
             if (parsed.noPlusNumber.isBlank()) {
                 lastError = ArzenApiException("no_number", "No free number returned for ${rangeItem.range}")
@@ -626,11 +664,17 @@ class ArzenSmsApi {
                 if (parsed.rentalId.isNotBlank()) {
                     cancelNumber(parsed.rentalId, parsed.id)
                 }
-                val gotPrefix = "+${parsed.noPlusNumber.take(4)}"
+                val gotDial = CountryFlagHelper.dialCodeFor(parsed.country, parsed.noPlusNumber)
+                    .ifBlank { "+${parsed.noPlusNumber.take(3)}" }
+                val gotCountry = CountryFlagHelper.countryNameFor(parsed.country, parsed.noPlusNumber)
                 lastError = ArzenApiException(
                     code = "wrong_range",
-                    message = "Range ${rangeItem.range} unavailable right now (API returned $gotPrefix)"
+                    message = "No ${rangeItem.range} stock on Source 1 (server gave $gotCountry $gotDial). Try $gotDial or a 🔥 HIGH range."
                 )
+                wrongRangeCount += 1
+                if (wrongRangeCount >= 3) {
+                    break
+                }
                 continue
             }
 
@@ -1002,7 +1046,8 @@ class ArzenSmsApi {
             expiresAt = expiresSec,
             latestSmsKey = smsKey,
             rentalId = rentalId,
-            tag = tag
+            tag = tag,
+            countryCode = rawIso.uppercase()
         )
     }
 

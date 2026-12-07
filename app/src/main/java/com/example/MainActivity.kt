@@ -993,7 +993,14 @@ fun EliteWorkspace(
                 text.contains("limit", ignoreCase = true) ||
                 text.contains("fail", ignoreCase = true) ||
                 text.contains("expired", ignoreCase = true) ||
-                text.contains("cannot", ignoreCase = true)
+                text.contains("cannot", ignoreCase = true) ||
+                text.contains("unavailable", ignoreCase = true) ||
+                text.contains("no stock", ignoreCase = true) ||
+                text.contains("no number", ignoreCase = true) ||
+                text.contains("no matching", ignoreCase = true) ||
+                text.contains("no account", ignoreCase = true) ||
+                text.contains("missing", ignoreCase = true) ||
+                text.contains("insufficient", ignoreCase = true)
             val isOk = !isErr && (
                 text.contains("otp", ignoreCase = true) ||
                     text.contains("fresh", ignoreCase = true) ||
@@ -1165,7 +1172,11 @@ fun EliteWorkspace(
                 onRefreshCloud2009Now = { eliteViewModel.refreshCloud2009ConsoleOnce() },
                 onUseRangeFromHit = { hit ->
                     showConsoleSheet = false
-                    val cleanPrefix = hit.range.replace("X", "", ignoreCase = true).filter { it.isDigit() }
+                    val cleanPrefix = hit.range
+                        .substringBefore('X')
+                        .substringBefore('x')
+                        .substringBefore('*')
+                        .filter { it.isDigit() }
                     val resolvedIso = hit.countryCode.ifBlank {
                         CountryFlagHelper.isoCodeFor(hit.country, hit.dialCode.ifBlank { cleanPrefix })
                     }

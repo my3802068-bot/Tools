@@ -1560,21 +1560,22 @@ class EliteViewModel(
         lastSwappedNoPlusNumber = ""
         appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
 
+        val firstSlotError = _accountSlots.value.firstNotNullOfOrNull { it.error?.takeIf { e -> e.isNotBlank() } }
         val summary = if (createdCount > 0) {
             "$createdCount Account(s) Created • Stopped (Waiting OTPs)"
         } else {
-            "Stopped • No account created"
+            firstSlotError ?: "Stopped • No account created"
         }
         appendConsoleLog(
             slotIndex = 0,
-            flagEmoji = if (createdCount > 0) "✅" else "⏹️",
-            title = summary,
+            flagEmoji = if (createdCount > 0) "✅" else "⚠️",
+            title = if (createdCount > 0) summary else "Creation Stopped • No Account",
             detail = if (createdCount > 0) {
                 "OTP monitoring stays active for created accounts even after Stop or app exit"
             } else {
-                "Check range or connection and try again"
+                firstSlotError ?: "Check range or connection and try again"
             },
-            level = if (createdCount > 0) ConsoleLogLevel.SUCCESS else ConsoleLogLevel.WARNING
+            level = if (createdCount > 0) ConsoleLogLevel.SUCCESS else ConsoleLogLevel.ERROR
         )
 
         _accountSlots.value = emptyList()
@@ -1586,7 +1587,8 @@ class EliteViewModel(
                 isSwapping = false,
                 isCheckingFresh = false,
                 isPollingOtp = false,
-                statusText = summary
+                statusText = summary,
+                error = if (createdCount == 0) firstSlotError else null
             )
         }
         onAutoStoppedAfterCreation?.invoke(createdCount, summary)
@@ -1691,17 +1693,23 @@ class EliteViewModel(
     ) {
         val cleanRange = rangeCode.trim()
         val resolvedCountry = CountryFlagHelper.countryNameFor(country, cleanRange)
+        val cleanPrefix = cleanRange
+            .substringBefore('X')
+            .substringBefore('x')
+            .substringBefore('*')
+            .filter { it.isDigit() }
         val item = _rangesState.value.ranges.firstOrNull { it.range == cleanRange }
             ?: FacebookRangeItem(
                 range = cleanRange,
-                prefix = cleanRange.replace("X", "", ignoreCase = true),
+                prefix = cleanPrefix,
                 country = resolvedCountry,
                 dial = CountryFlagHelper.dialCodeFor(resolvedCountry, cleanRange),
                 count = 1,
                 lastAt = System.currentTimeMillis() / 1000L,
                 bulk = false,
                 isHot = true,
-                flagEmoji = CountryFlagHelper.flagFor(resolvedCountry, cleanRange)
+                flagEmoji = CountryFlagHelper.flagFor(resolvedCountry, cleanRange),
+                countryCode = CountryFlagHelper.isoCodeFor(resolvedCountry, cleanRange)
             )
         startAutoCreateWithRange(item, runAutomation, onSlotSessionReady, onSlotOtpReceived)
     }
@@ -1960,8 +1968,9 @@ class EliteViewModel(
         var lastError: Throwable? = null
 
         val effectiveRangeItem = if (sourcePanel == 0 && (rangeItem.tag.isBlank() || rangeItem.countryCode.isBlank())) {
-            val targetPrefix = rangeItem.prefix.ifBlank { rangeItem.range.replace("X", "", ignoreCase = true) }
-                .filter { it.isDigit() }
+            val targetPrefix = rangeItem.prefix.ifBlank {
+                rangeItem.range.substringBefore('X').substringBefore('x').substringBefore('*')
+            }.filter { it.isDigit() }
             val targetIso = CountryFlagHelper.isoCodeFor(rangeItem.country, rangeItem.dial.ifBlank { targetPrefix })
             val match = _rangesState.value.ranges.firstOrNull { cand ->
                 (cand.range.equals(rangeItem.range, ignoreCase = true) && cand.tag.isNotBlank()) ||
