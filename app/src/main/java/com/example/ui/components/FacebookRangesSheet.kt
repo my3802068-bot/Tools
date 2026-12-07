@@ -443,7 +443,7 @@ fun FacebookRangesSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Source 1 API key is missing. Please add it in Secrets and rebuild.",
+                        text = "Source 1 API key (SL_VIRTUAL_NUMBER_API_KEY) is missing. Please add it in AI Studio Secrets panel and rebuild.",
                         color = AmberSoft,
                         fontFamily = BodyFontFamily,
                         fontSize = 12.5.sp,

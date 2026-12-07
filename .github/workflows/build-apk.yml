@@ -89,11 +89,23 @@ jobs:
 
       - name: Configure API secret if provided
         env:
-          ARZEN_SMS_API_KEY_SECRET: ${{ secrets.ARZEN_SMS_API_KEY }}
+          SL_VIRTUAL_NUMBER_API_KEY_SECRET: ${{ secrets.SL_VIRTUAL_NUMBER_API_KEY }}
+          TELEGRAM_BOT_TOKEN_SECRET: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          BOT_TOKEN_SECRET: ${{ secrets.BOT_TOKEN }}
         run: |
-          if [ -n "$ARZEN_SMS_API_KEY_SECRET" ] && [ ! -f "./.env" ]; then
-            printf 'ARZEN_SMS_API_KEY=%s\n' "$ARZEN_SMS_API_KEY_SECRET" > ./.env
-            echo "Configured .env from GitHub repository secret."
+          if [ ! -f "./.env" ]; then
+            CLEAN_SL="$(printf '%s' "$SL_VIRTUAL_NUMBER_API_KEY_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ -n "$CLEAN_SL" ]; then
+              printf 'SL_VIRTUAL_NUMBER_API_KEY=%s\n' "$CLEAN_SL" >> ./.env
+            fi
+            RAW_TG="${TELEGRAM_BOT_TOKEN_SECRET:-$BOT_TOKEN_SECRET}"
+            CLEAN_TG="$(printf '%s' "$RAW_TG" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ -n "$CLEAN_TG" ]; then
+              printf 'TELEGRAM_BOT_TOKEN=%s\n' "$CLEAN_TG" >> ./.env
+            fi
+          fi
+          if [ -f "./.env" ]; then
+            echo "Configured .env from GitHub repository secrets."
           else
             echo "Using existing .env or .env.example fallback."
           fi
