@@ -47,7 +47,9 @@ data class LiveConsoleHit(
     val bulk: Boolean,
     val flagEmoji: String,
     val number: String = "",
-    val otpCode: String = ""
+    val otpCode: String = "",
+    val countryCode: String = "",
+    val tag: String = ""
 )
 
 data class LiveConsoleSnapshot(
@@ -99,6 +101,16 @@ class ArzenSmsApi {
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun JSONObject.safeStr(key: String): String {
+        if (!has(key) || isNull(key)) return ""
+        val v = optString(key, "").trim()
+        return if (v.equals("null", ignoreCase = true) || v.equals("undefined", ignoreCase = true)) {
+            ""
+        } else {
+            v
+        }
+    }
 
     private fun getApiKeyOrNull(): String? {
         val raw = try {
@@ -174,7 +186,7 @@ class ArzenSmsApi {
                         )
                     }
 
-                    val statusVal = json.optString("status", "").lowercase()
+                    val statusVal = json.safeStr("status").lowercase()
                     val isOk = response.isSuccessful && (
                         statusVal == "success" ||
                             statusVal == "ok" ||
@@ -187,14 +199,14 @@ class ArzenSmsApi {
                     }
 
                     val errObj = json.optJSONObject("error")
-                    val code = errObj?.optString("code")
+                    val code = errObj?.safeStr("code")
                         .orEmpty()
-                        .ifBlank { json.optString("code", "").trim() }
+                        .ifBlank { json.safeStr("code") }
                         .ifBlank { "http_${response.code}" }
-                    val msg = errObj?.optString("message")
+                    val msg = errObj?.safeStr("message")
                         .orEmpty()
-                        .ifBlank { json.optString("message", "").trim() }
-                        .ifBlank { json.optString("error", "").takeIf { !it.startsWith("{") }.orEmpty() }
+                        .ifBlank { json.safeStr("message") }
+                        .ifBlank { json.safeStr("error").takeIf { !it.startsWith("{") }.orEmpty() }
                         .ifBlank { "Source 1 request failed (${response.code})" }
                     val retryAfter = errObj?.optInt("retry_after", 0) ?: json.optInt("retry_after", 0)
 
@@ -255,23 +267,27 @@ class ArzenSmsApi {
         val prefixLastAt = mutableMapOf<String, Long>()
         val tagLastAt = mutableMapOf<String, Long>()
         val prefixCountryHint = mutableMapOf<String, Pair<String, String>>() // prefix -> (country, iso)
+        val prefixTagHint = mutableMapOf<String, String>()
 
         consoleRes.getOrNull()?.optJSONArray("data")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val h = arr.optJSONObject(i) ?: continue
-                val svc = h.optString("service", "")
-                val snippet = h.optString("rawSnippet", "")
+                val svc = h.safeStr("service")
+                val snippet = h.safeStr("rawSnippet")
                 if (!isFacebookEntry(svc, "", snippet)) continue
-                val rangePrefix = normalizePrefix(h.optString("rangePrefix", h.optString("maskedNumber", "")))
-                val tag = h.optString("tag", "").trim()
-                val countryRaw = h.optString("country", "").trim()
-                val isoRaw = h.optString("countryCode", "").trim()
-                val ts = parseIsoOrEpochSec(h.optString("receivedAt", ""))
+                val rangePrefix = normalizePrefix(h.safeStr("rangePrefix").ifBlank { h.safeStr("maskedNumber") })
+                val tag = h.safeStr("tag")
+                val countryRaw = h.safeStr("country")
+                val isoRaw = h.safeStr("countryCode").uppercase()
+                val ts = parseIsoOrEpochSec(h.safeStr("receivedAt"))
                 if (rangePrefix.isNotEmpty()) {
                     prefixCounts[rangePrefix] = (prefixCounts[rangePrefix] ?: 0) + 1
                     prefixLastAt[rangePrefix] = maxOf(prefixLastAt[rangePrefix] ?: 0L, ts)
                     if (countryRaw.isNotEmpty() || isoRaw.isNotEmpty()) {
                         prefixCountryHint.putIfAbsent(rangePrefix, countryRaw to isoRaw)
+                    }
+                    if (tag.isNotEmpty()) {
+                        prefixTagHint.putIfAbsent(rangePrefix, tag)
                     }
                 }
                 if (tag.isNotEmpty()) {
@@ -284,17 +300,20 @@ class ArzenSmsApi {
         monitorRes.getOrNull()?.optJSONArray("data")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val m = arr.optJSONObject(i) ?: continue
-                val svc = m.optString("service", "")
-                val cli = m.optString("senderCli", "")
-                val fullSms = m.optString("fullSms", "")
+                val svc = m.safeStr("service")
+                val cli = m.safeStr("senderCli")
+                val fullSms = m.safeStr("fullSms")
                 if (!isFacebookEntry(svc, cli, fullSms)) continue
-                val digits = m.optString("phoneNumber", "").filter { it.isDigit() }
-                val tag = m.optString("tag", "").trim()
-                val ts = parseIsoOrEpochSec(m.optString("receivedAt", ""))
+                val digits = m.safeStr("phoneNumber").filter { it.isDigit() }
+                val tag = m.safeStr("tag")
+                val ts = parseIsoOrEpochSec(m.safeStr("receivedAt"))
                 val shortPrefix = digits.take(4)
                 if (shortPrefix.isNotEmpty()) {
                     prefixCounts[shortPrefix] = (prefixCounts[shortPrefix] ?: 0) + 1
                     prefixLastAt[shortPrefix] = maxOf(prefixLastAt[shortPrefix] ?: 0L, ts)
+                    if (tag.isNotEmpty()) {
+                        prefixTagHint.putIfAbsent(shortPrefix, tag)
+                    }
                 }
                 if (tag.isNotEmpty()) {
                     tagCounts[tag] = (tagCounts[tag] ?: 0) + 1
@@ -306,21 +325,23 @@ class ArzenSmsApi {
         val merged = linkedMapOf<String, FacebookRangeItem>()
 
         fun addCatalogCountryEntry(obj: JSONObject) {
-            val rawCountry = obj.optString("country", "").trim()
-            val rawIso = obj.optString("countryCode", "").trim().uppercase()
-            val rawPrefix = obj.optString("prefix", "").filter { it.isDigit() }
-            val rateUsd = obj.optString("rateUsd", "").trim()
-            val rawFlag = obj.optString("flag", "").trim()
+            val rawCountry = obj.safeStr("country")
+            val rawIso = obj.safeStr("countryCode").uppercase()
+            val rawPrefix = obj.safeStr("prefix").filter { it.isDigit() }
+            val rateUsd = obj.safeStr("rateUsd")
+            val rawFlag = obj.safeStr("flag")
 
             val tagList = mutableListOf<String>()
             val tagsArr = obj.optJSONArray("tags")
             if (tagsArr != null) {
                 for (t in 0 until tagsArr.length()) {
-                    val v = tagsArr.optString(t).trim()
-                    if (v.isNotEmpty() && v !in tagList) tagList.add(v)
+                    val v = tagsArr.optString(t, "").trim()
+                    if (v.isNotEmpty() && !v.equals("null", true) && v !in tagList) {
+                        tagList.add(v)
+                    }
                 }
             }
-            val singleTag = obj.optString("tag", "").trim()
+            val singleTag = obj.safeStr("tag")
             if (singleTag.isNotEmpty() && singleTag !in tagList) {
                 tagList.add(0, singleTag)
             }
@@ -340,7 +361,9 @@ class ArzenSmsApi {
                 val key = "${cleanPrefix}|${tag}|${resolvedIso}"
                 val liveHits = maxOf(
                     tagCounts[tag] ?: 0,
-                    prefixCounts.entries.filter { it.key.startsWith(cleanPrefix) }.sumOf { it.value }
+                    if (cleanPrefix.isNotBlank()) {
+                        prefixCounts.entries.filter { it.key.startsWith(cleanPrefix) }.sumOf { it.value }
+                    } else 0
                 )
                 val lastAt = maxOf(tagLastAt[tag] ?: 0L, prefixLastAt[cleanPrefix] ?: 0L)
                 val item = FacebookRangeItem(
@@ -386,16 +409,18 @@ class ArzenSmsApi {
             }
         }
 
-        // 3. Also add any live-console Facebook prefixes not yet represented as a direct prefix
+        // 3. Also add any live-console Facebook sub-prefixes matching active stock
         prefixCounts.forEach { (prefix, count) ->
             if (merged.values.none { it.prefix == prefix }) {
                 val (cHint, isoHint) = prefixCountryHint[prefix] ?: ("" to "")
                 val resolvedCountry = CountryFlagHelper.countryNameFor(cHint.ifBlank { isoHint }, prefix)
                 val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, prefix)
                 val resolvedIso = isoHint.ifBlank { CountryFlagHelper.isoCodeFor(resolvedCountry, prefix) }
-                val matchingTag = merged.values.firstOrNull {
-                    it.countryCode == resolvedIso || prefix.startsWith(it.prefix.takeIf { p -> p.isNotBlank() } ?: "___")
-                }?.tag.orEmpty()
+                val matchingTag = prefixTagHint[prefix].orEmpty().ifBlank {
+                    merged.values.firstOrNull {
+                        it.countryCode == resolvedIso || (it.prefix.isNotBlank() && prefix.startsWith(it.prefix))
+                    }?.tag.orEmpty()
+                }
                 val key = "${prefix}|${matchingTag}|${resolvedIso}"
                 merged.putIfAbsent(
                     key,
@@ -426,10 +451,6 @@ class ArzenSmsApi {
         Result.success(sorted)
     }
 
-    /**
-     * Fetches ONLY unmasked Facebook OTP hits from /api/v1/developer/otp-monitor
-     * for Telegram group forwarding (never masked live-console items).
-     */
     suspend fun fetchTelegramOtpMonitorHits(limit: Int = 100): Result<List<LiveConsoleHit>> {
         val res = executeCall("GET", "/api/v1/developer/otp-monitor?limit=${limit.coerceIn(10, 100)}&service=ANY")
         res.onFailure { return Result.failure(it) }
@@ -437,10 +458,6 @@ class ArzenSmsApi {
         return Result.success(parseOtpMonitorHits(root))
     }
 
-    /**
-     * Fetches BOTH UI Live Console snapshot (merging unmasked otp-monitor + global live-console)
-     * AND clean unmasked otp-monitor hits for Telegram forwarding in a single concurrent pass.
-     */
     suspend fun fetchConsoleAndMonitor(): Result<Pair<LiveConsoleSnapshot, List<LiveConsoleHit>>> = coroutineScope {
         val consoleDeferred = async { executeCall("GET", "/api/v1/developer/live-console?limit=50") }
         val monitorDeferred = async { executeCall("GET", "/api/v1/developer/otp-monitor?limit=100&service=ANY") }
@@ -501,43 +518,128 @@ class ArzenSmsApi {
         return fetchConsoleAndMonitor().map { it.first }
     }
 
+    private fun doesRentalMatchRequestedRange(
+        parsed: ArzenNumberData,
+        expectedPrefix: String,
+        expectedDialDigits: String,
+        expectedIso: String
+    ): Boolean {
+        val numDigits = parsed.noPlusNumber.filter { it.isDigit() }
+        if (numDigits.length < 7) return false
+        if (expectedPrefix.isNotBlank()) {
+            return numDigits.startsWith(expectedPrefix)
+        }
+        if (expectedDialDigits.isNotBlank()) {
+            return numDigits.startsWith(expectedDialDigits)
+        }
+        if (expectedIso.isNotBlank()) {
+            val actualIso = CountryFlagHelper.isoCodeFor(parsed.country, numDigits)
+            return actualIso.equals(expectedIso, ignoreCase = true)
+        }
+        return true
+    }
+
     suspend fun requestFacebookNumber(rangeItem: FacebookRangeItem): Result<ArzenNumberData> {
         val cleanPrefix = rangeItem.prefix
             .ifBlank { rangeItem.range }
             .replace("X", "", ignoreCase = true)
             .filter { it.isDigit() }
+        val expectedDialDigits = rangeItem.dial.filter { it.isDigit() }
+            .ifBlank { CountryFlagHelper.dialCodeFor(rangeItem.country, cleanPrefix).filter { it.isDigit() } }
         val resolvedIso = rangeItem.countryCode
-            .ifBlank { CountryFlagHelper.isoCodeFor(rangeItem.country, rangeItem.dial.ifBlank { cleanPrefix }) }
-            .uppercase()
-        val tag = rangeItem.tag.trim()
-
-        val primaryBody = JSONObject().apply {
-            put("service", "ANY (All Services)")
-            if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-            if (tag.isNotBlank()) put("tag", tag)
-            if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
-        }
-
-        var res = executeCall("POST", "/api/v1/developer/rent", primaryBody, maxRetries = 1)
-        if (res.isFailure && cleanPrefix.length > 3) {
-            // Fallback to country + tag if specific carrier sub-prefix is temporarily out of stock
-            val fallbackBody = JSONObject().apply {
-                put("service", "ANY (All Services)")
-                if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                if (tag.isNotBlank()) put("tag", tag)
+            .ifBlank {
+                if (cleanPrefix.isNotBlank() || expectedDialDigits.isNotBlank() || rangeItem.country.isNotBlank()) {
+                    CountryFlagHelper.isoCodeFor(rangeItem.country, expectedDialDigits.ifBlank { cleanPrefix })
+                } else ""
             }
-            val retryRes = executeCall("POST", "/api/v1/developer/rent", fallbackBody, maxRetries = 0)
-            if (retryRes.isSuccess) res = retryRes
+            .uppercase()
+
+        var tag = rangeItem.tag.trim()
+        // If tag wasn't provided (e.g. launched from Live Console "Use"), resolve a matching tag for this country if available
+        if (tag.isBlank() && resolvedIso.isNotBlank()) {
+            val tagsRes = executeCall(
+                "GET",
+                "/api/v1/developer/available-tags?countryCode=$resolvedIso&service=any",
+                maxRetries = 0
+            )
+            val tagsArr = tagsRes.getOrNull()?.optJSONArray("data")
+            if (tagsArr != null && tagsArr.length() > 0) {
+                tag = tagsArr.optJSONObject(0)?.safeStr("tag").orEmpty()
+            }
         }
 
-        val root = res.getOrNull()
-            ?: return Result.failure(res.exceptionOrNull() ?: Exception("Unable to allocate Source 1 number"))
-        val dataObj = root.optJSONObject("data") ?: root
-        val parsed = parseRentalData(dataObj, fallbackRange = rangeItem.range)
-        if (parsed.noPlusNumber.isBlank()) {
-            return Result.failure(Exception("No free number returned for ${rangeItem.range}"))
+        val attempts = buildList {
+            // Attempt 1: Exact service=ANY + countryCode + tag + rangePrefix
+            add(
+                JSONObject().apply {
+                    put("service", "ANY (All Services)")
+                    if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
+                    if (tag.isNotBlank()) put("tag", tag)
+                    if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
+                }
+            )
+            // Attempt 2: Exact rangePrefix without tag (in case tag constrained a broader sub-prefix)
+            if (tag.isNotBlank() && cleanPrefix.isNotBlank()) {
+                add(
+                    JSONObject().apply {
+                        put("service", "ANY (All Services)")
+                        if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
+                        put("rangePrefix", cleanPrefix)
+                    }
+                )
+            }
+            // Attempt 3: Facebook service name + countryCode + rangePrefix
+            if (cleanPrefix.isNotBlank()) {
+                add(
+                    JSONObject().apply {
+                        put("service", "Facebook")
+                        if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
+                        if (tag.isNotBlank()) put("tag", tag)
+                        put("rangePrefix", cleanPrefix)
+                    }
+                )
+            }
         }
-        return Result.success(parsed)
+
+        var lastError: Throwable? = null
+        for ((idx, body) in attempts.withIndex()) {
+            val res = executeCall(
+                "POST",
+                "/api/v1/developer/rent",
+                body,
+                maxRetries = if (idx == 0) 1 else 0
+            )
+            if (res.isFailure) {
+                lastError = res.exceptionOrNull()
+                continue
+            }
+            val root = res.getOrNull() ?: continue
+            val dataObj = root.optJSONObject("data") ?: root
+            val parsed = parseRentalData(dataObj, fallbackRange = rangeItem.range)
+            if (parsed.noPlusNumber.isBlank()) {
+                lastError = ArzenApiException("no_number", "No free number returned for ${rangeItem.range}")
+                continue
+            }
+
+            // Strictly reject and cancel numbers from a DIFFERENT country / range prefix!
+            if (!doesRentalMatchRequestedRange(parsed, cleanPrefix, expectedDialDigits, resolvedIso)) {
+                if (parsed.rentalId.isNotBlank()) {
+                    cancelNumber(parsed.rentalId, parsed.id)
+                }
+                val gotPrefix = "+${parsed.noPlusNumber.take(4)}"
+                lastError = ArzenApiException(
+                    code = "wrong_range",
+                    message = "Range ${rangeItem.range} unavailable right now (API returned $gotPrefix)"
+                )
+                continue
+            }
+
+            return Result.success(parsed)
+        }
+
+        return Result.failure(
+            lastError ?: ArzenApiException("no_stock", "No number in stock for range ${rangeItem.range}")
+        )
     }
 
     suspend fun requestFacebookNumber(range: String): Result<ArzenNumberData> {
@@ -587,8 +689,8 @@ class ArzenSmsApi {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
-                    val mRental = m.optString("rentalId", "").trim()
-                    val mDigits = m.optString("phoneNumber", "").filter { it.isDigit() }
+                    val mRental = m.safeStr("rentalId")
+                    val mDigits = m.safeStr("phoneNumber").filter { it.isDigit() }
                     val matchesRental = cleanRental.isNotBlank() && mRental == cleanRental
                     val matchesNum = cleanTarget.length >= 7 && (
                         mDigits == cleanTarget ||
@@ -654,7 +756,7 @@ class ArzenSmsApi {
                 service = "Facebook",
                 status = "cancelled",
                 otp = "",
-                message = res.getOrNull()?.optString("message", "Cancelled").orEmpty(),
+                message = res.getOrNull()?.safeStr("message").orEmpty(),
                 range = "",
                 createdAt = nowSec,
                 expiresAt = nowSec,
@@ -674,9 +776,9 @@ class ArzenSmsApi {
         val list = mutableListOf<ArzenNumberData>()
         for (i in 0 until items.length()) {
             val item = items.optJSONObject(i) ?: continue
-            val svc = item.optString("service", "")
-            val cli = item.optString("senderCli", "")
-            val sms = item.optString("fullSms", "")
+            val svc = item.safeStr("service")
+            val cli = item.safeStr("senderCli")
+            val sms = item.safeStr("fullSms")
             if (!isFacebookEntry(svc, cli, sms)) continue
             val parsed = parseMonitorRecordAsNumber(item)
             if (parsed.noPlusNumber.length >= 7) {
@@ -694,12 +796,11 @@ class ArzenSmsApi {
 
         for (i in 0 until arr.length()) {
             val m = arr.optJSONObject(i) ?: continue
-            val svc = m.optString("service", "").trim()
-            val cli = m.optString("senderCli", "").trim()
-            val fullSms = m.optString("fullSms", "").trim()
-            val otp = m.optString("otpCode", "").trim().ifBlank { extractOtpCode(fullSms) }
-            val phone = m.optString("phoneNumber", "").trim()
-            val digits = phone.filter { it.isDigit() }
+            val svc = m.safeStr("service")
+            val cli = m.safeStr("senderCli")
+            val fullSms = m.safeStr("fullSms")
+            val otp = m.safeStr("otpCode").ifBlank { extractOtpCode(fullSms) }
+            val digits = m.safeStr("phoneNumber").filter { it.isDigit() }
             if (digits.length < 7 || (otp.isBlank() && fullSms.isBlank())) continue
             if (!isFacebookEntry(svc, cli, fullSms)) continue
 
@@ -709,12 +810,14 @@ class ArzenSmsApi {
         }
 
         parsedRaw.forEachIndexed { idx, (m, digits, range) ->
-            val rentalId = m.optString("rentalId", "").trim()
-            val fullSms = m.optString("fullSms", "").trim()
-            val otp = m.optString("otpCode", "").trim().ifBlank { extractOtpCode(fullSms) }
-            val tsSec = parseIsoOrEpochSec(m.optString("receivedAt", ""))
+            val rentalId = m.safeStr("rentalId")
+            val fullSms = m.safeStr("fullSms")
+            val otp = m.safeStr("otpCode").ifBlank { extractOtpCode(fullSms) }
+            val tag = m.safeStr("tag")
+            val tsSec = parseIsoOrEpochSec(m.safeStr("receivedAt"))
             val country = CountryFlagHelper.countryNameFor("", digits)
             val dialCode = CountryFlagHelper.dialCodeFor(country, digits)
+            val iso = CountryFlagHelper.isoCodeFor(country, dialCode.ifBlank { digits })
             val fullPhone = "+$digits"
             val stableId = (rentalId.ifBlank { "${digits}_${otp}_${tsSec}_$idx" }.hashCode().toLong() and 0x7FFFFFFFL)
                 .coerceAtLeast(1L)
@@ -735,7 +838,9 @@ class ArzenSmsApi {
                     bulk = false,
                     flagEmoji = CountryFlagHelper.flagFor(country, dialCode.ifBlank { digits }),
                     number = fullPhone,
-                    otpCode = otp
+                    otpCode = otp,
+                    countryCode = iso,
+                    tag = tag
                 )
             )
         }
@@ -750,25 +855,28 @@ class ArzenSmsApi {
 
         for (i in 0 until arr.length()) {
             val h = arr.optJSONObject(i) ?: continue
-            val svc = h.optString("service", "").trim()
-            val snippet = h.optString("rawSnippet", "").trim()
+            val svc = h.safeStr("service")
+            val snippet = h.safeStr("rawSnippet")
             if (!isFacebookEntry(svc, "", snippet)) continue
-            val prefix = normalizePrefix(h.optString("rangePrefix", h.optString("maskedNumber", "")))
-            val displayRange = if (prefix.isNotBlank()) "${prefix}XXX" else h.optString("tag", "FB").trim()
+            val prefix = normalizePrefix(h.safeStr("rangePrefix").ifBlank { h.safeStr("maskedNumber") })
+            val displayRange = if (prefix.isNotBlank()) "${prefix}XXX" else h.safeStr("tag").ifBlank { "FB" }
             rangeCounts[displayRange] = (rangeCounts[displayRange] ?: 0) + 1
             items.add(h to displayRange)
         }
 
         items.forEachIndexed { idx, (h, displayRange) ->
-            val rawId = h.optString("id", "").trim()
-            val maskedNum = h.optString("maskedNumber", "").trim()
-            val snippet = h.optString("rawSnippet", "").trim()
-            val rawCountry = h.optString("country", "").trim()
-            val rawFlag = h.optString("flag", "").trim()
-            val rangePrefix = normalizePrefix(h.optString("rangePrefix", maskedNum))
-            val country = CountryFlagHelper.countryNameFor(rawCountry, rangePrefix)
+            val rawId = h.safeStr("id")
+            val maskedNum = h.safeStr("maskedNumber")
+            val snippet = h.safeStr("rawSnippet")
+            val rawCountry = h.safeStr("country")
+            val rawIso = h.safeStr("countryCode").uppercase()
+            val rawFlag = h.safeStr("flag")
+            val tag = h.safeStr("tag")
+            val rangePrefix = normalizePrefix(h.safeStr("rangePrefix").ifBlank { maskedNum })
+            val country = CountryFlagHelper.countryNameFor(rawCountry.ifBlank { rawIso }, rangePrefix)
             val dialCode = CountryFlagHelper.dialCodeFor(country, rangePrefix)
-            val tsSec = parseIsoOrEpochSec(h.optString("receivedAt", ""))
+            val resolvedIso = rawIso.ifBlank { CountryFlagHelper.isoCodeFor(country, dialCode.ifBlank { rangePrefix }) }
+            val tsSec = parseIsoOrEpochSec(h.safeStr("receivedAt"))
             val stableId = (rawId.ifBlank { "${displayRange}_${tsSec}_$idx" }.hashCode().toLong() and 0x7FFFFFFFL)
                 .coerceAtLeast(1L)
             val displayMsg = if (maskedNum.isNotBlank() && snippet.isNotBlank()) {
@@ -792,8 +900,10 @@ class ArzenSmsApi {
                     hitCount = rangeCounts[displayRange] ?: 1,
                     bulk = false,
                     flagEmoji = rawFlag.ifBlank { CountryFlagHelper.flagFor(country, dialCode.ifBlank { rangePrefix }) },
-                    number = "", // Masked live-console entries are UI-only, never forwarded to Telegram
-                    otpCode = ""
+                    number = "",
+                    otpCode = "",
+                    countryCode = resolvedIso,
+                    tag = tag
                 )
             )
         }
@@ -801,16 +911,15 @@ class ArzenSmsApi {
     }
 
     private fun parseRentalData(obj: JSONObject, fallbackRange: String = ""): ArzenNumberData {
-        val rentalId = obj.optString("rentalId", "").trim()
-        val rawPhone = obj.optString("phoneNumber", "")
-            .ifBlank { obj.optString("full_number", "") }
-            .ifBlank { obj.optString("number", "") }
-            .trim()
+        val rentalId = obj.safeStr("rentalId")
+        val rawPhone = obj.safeStr("phoneNumber")
+            .ifBlank { obj.safeStr("full_number") }
+            .ifBlank { obj.safeStr("number") }
         val cleanDigits = rawPhone.filter { it.isDigit() }
         val fullNumber = if (cleanDigits.isNotBlank()) "+$cleanDigits" else ""
-        val tag = obj.optString("tag", "").trim()
-        val rawIso = obj.optString("countryCode", "").trim()
-        val rawCountry = obj.optString("country", "").trim()
+        val tag = obj.safeStr("tag")
+        val rawIso = obj.safeStr("countryCode")
+        val rawCountry = obj.safeStr("country")
         val hint = cleanDigits.ifBlank { fallbackRange }.ifBlank { rawIso }
         val resolvedCountry = CountryFlagHelper.countryNameFor(rawCountry.ifBlank { rawIso }, hint)
         val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, hint)
@@ -826,12 +935,12 @@ class ArzenSmsApi {
             var bestScore = Long.MIN_VALUE
             for (i in 0 until messagesArr.length()) {
                 val m = messagesArr.optJSONObject(i) ?: continue
-                val cText = m.optString("fullSms", m.optString("message", "")).trim()
-                val cOtp = m.optString("otpCode", m.optString("otp", "")).trim()
+                val cText = m.safeStr("fullSms").ifBlank { m.safeStr("message") }
+                val cOtp = m.safeStr("otpCode").ifBlank { m.safeStr("otp") }
                     .ifBlank { extractOtpCode(cText) }
                 if (cOtp.isBlank() && cText.isBlank()) continue
-                val ts = parseIsoOrEpochSec(m.optString("receivedAt", ""))
-                val msgId = m.optString("id", i.toString())
+                val ts = parseIsoOrEpochSec(m.safeStr("receivedAt"))
+                val msgId = m.safeStr("id").ifBlank { i.toString() }
                 val score = if (ts > 0L) ts * 1000L + i else i.toLong()
                 if (score >= bestScore) {
                     bestScore = score
@@ -842,13 +951,15 @@ class ArzenSmsApi {
             }
         }
 
-        val parsedMessage = obj.optString("fullSms", obj.optString("message", "")).trim()
+        val parsedMessage = obj.safeStr("fullSms")
+            .ifBlank { obj.safeStr("message") }
             .ifBlank { bestMsgText }
-        val parsedOtp = obj.optString("otpCode", obj.optString("otp", "")).trim()
+        val parsedOtp = obj.safeStr("otpCode")
+            .ifBlank { obj.safeStr("otp") }
             .ifBlank { bestMsgOtp }
             .ifBlank { extractOtpCode(parsedMessage) }
 
-        val rawStatus = obj.optString("status", "").trim().lowercase()
+        val rawStatus = obj.safeStr("status").lowercase()
         val normalizedStatus = when {
             parsedOtp.isNotBlank() -> "success"
             rawStatus in listOf("received", "success", "completed") -> "success"
@@ -858,9 +969,9 @@ class ArzenSmsApi {
         }
 
         val nowSec = System.currentTimeMillis() / 1000L
-        val receivedSec = parseIsoOrEpochSec(obj.optString("receivedAt", ""))
+        val receivedSec = parseIsoOrEpochSec(obj.safeStr("receivedAt"))
         val createdSec = if (receivedSec > 0L) receivedSec else nowSec
-        val expiresSec = parseIsoOrEpochSec(obj.optString("expiresAt", ""))
+        val expiresSec = parseIsoOrEpochSec(obj.safeStr("expiresAt"))
             .takeIf { it > 0L } ?: (nowSec + 1200L)
 
         val numericId = if (rentalId.isNotBlank()) {
@@ -882,7 +993,7 @@ class ArzenSmsApi {
             dial = resolvedDial,
             country = resolvedCountry,
             operator = tag.ifBlank { "SLVN" },
-            service = obj.optString("service", "Facebook"),
+            service = obj.safeStr("service").ifBlank { "Facebook" },
             status = normalizedStatus,
             otp = parsedOtp,
             message = parsedMessage,
@@ -896,15 +1007,15 @@ class ArzenSmsApi {
     }
 
     private fun parseMonitorRecordAsNumber(obj: JSONObject): ArzenNumberData {
-        val rentalId = obj.optString("rentalId", "").trim()
-        val digits = obj.optString("phoneNumber", "").filter { it.isDigit() }
+        val rentalId = obj.safeStr("rentalId")
+        val digits = obj.safeStr("phoneNumber").filter { it.isDigit() }
         val full = if (digits.isNotBlank()) "+$digits" else ""
-        val sms = obj.optString("fullSms", "").trim()
-        val otp = obj.optString("otpCode", "").trim().ifBlank { extractOtpCode(sms) }
-        val tag = obj.optString("tag", "").trim()
+        val sms = obj.safeStr("fullSms")
+        val otp = obj.safeStr("otpCode").ifBlank { extractOtpCode(sms) }
+        val tag = obj.safeStr("tag")
         val country = CountryFlagHelper.countryNameFor("", digits)
         val dial = CountryFlagHelper.dialCodeFor(country, digits)
-        val tsSec = parseIsoOrEpochSec(obj.optString("receivedAt", ""))
+        val tsSec = parseIsoOrEpochSec(obj.safeStr("receivedAt"))
             .takeIf { it > 0L } ?: (System.currentTimeMillis() / 1000L)
         val numericId = (rentalId.ifBlank { "${digits}_${otp}_$tsSec" }.hashCode().toLong() and 0x7FFFFFFFL)
             .coerceAtLeast(1L)
@@ -917,8 +1028,8 @@ class ArzenSmsApi {
             noPlusNumber = digits,
             dial = dial,
             country = country,
-            operator = tag.ifBlank { obj.optString("senderCli", "Facebook") },
-            service = obj.optString("service", "Facebook"),
+            operator = tag.ifBlank { obj.safeStr("senderCli").ifBlank { "Facebook" } },
+            service = obj.safeStr("service").ifBlank { "Facebook" },
             status = if (otp.isNotBlank()) "success" else "pending",
             otp = otp,
             message = sms,
@@ -978,7 +1089,7 @@ class ArzenSmsApi {
 
     private fun parseIsoOrEpochSec(raw: String): Long {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed == "null") return 0L
+        if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) return 0L
         val num = trimmed.toLongOrNull()
         if (num != null && num > 0L) {
             return if (num > 10_000_000_000L) num / 1000L else num

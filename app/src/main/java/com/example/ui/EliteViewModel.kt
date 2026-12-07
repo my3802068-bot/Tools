@@ -3,6 +3,7 @@ package com.example.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ArzenApiException
 import com.example.data.ArzenNumberData
 import com.example.data.ArzenSmsApi
 import com.example.data.Cloud2009Api
@@ -460,12 +461,21 @@ class EliteViewModel(
     ) {
         val cleanNoPlus = noPlusNumber.filter { it.isDigit() }
         if (cleanNoPlus.isBlank()) return
+        val cleanOtp = otp.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
+        val cleanMessage = message.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
+        val cleanStatus = status.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
         val slots = _accountSlots.value
         val matchedSlots = slots.filter {
             it.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus
         }
 
-        if (otp.isNotBlank()) {
+        if (cleanOtp.isNotBlank()) {
             val savedRec = localStore.createdAccounts.value.firstOrNull {
                 it.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus
             }
@@ -476,12 +486,12 @@ class EliteViewModel(
             var accepted = false
             if (readySlots.isNotEmpty()) {
                 readySlots.forEach { slot ->
-                    if (saveCompletedSlotToIdVault(slot, otpOverride = otp, statusOverride = "Created • OTP Ready")) {
+                    if (saveCompletedSlotToIdVault(slot, otpOverride = cleanOtp, statusOverride = "Created • OTP Ready")) {
                         accepted = true
                     }
                 }
             } else if (savedRec != null) {
-                accepted = localStore.updateCreatedAccountOtp(cleanNoPlus, otp, "Created • OTP Ready")
+                accepted = localStore.updateCreatedAccountOtp(cleanNoPlus, cleanOtp, "Created • OTP Ready")
             }
             if (!accepted) {
                 appendConsoleLog(
@@ -500,7 +510,7 @@ class EliteViewModel(
                 slotIndex = firstMatched?.slotIndex ?: 0,
                 number = firstMatched?.number?.fullNumber ?: "+$cleanNoPlus",
                 flagEmoji = firstMatched?.flagEmoji ?: "📩",
-                title = "OTP Received & Auto-Copied: $otp",
+                title = "OTP Received & Auto-Copied: $cleanOtp",
                 detail = "Account verified on ${firstMatched?.number?.fullNumber ?: "+$cleanNoPlus"}",
                 level = ConsoleLogLevel.SUCCESS
             )
@@ -509,54 +519,54 @@ class EliteViewModel(
                     currentList.map { slot ->
                         if (slot.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus) {
                             val updatedNum = slot.number.copy(
-                                status = status.ifBlank { "success" },
-                                otp = otp,
-                                message = message
+                                status = cleanStatus.ifBlank { "success" },
+                                otp = cleanOtp,
+                                message = cleanMessage
                             )
-                            recordToHistory(updatedNum, sourcePanel = slot.sourcePanel, otp = otp, message = message)
+                            recordToHistory(updatedNum, sourcePanel = slot.sourcePanel, otp = cleanOtp, message = cleanMessage)
                             slot.copy(
                                 number = updatedNum,
-                                otpCode = otp,
-                                fullSmsMessage = message,
+                                otpCode = cleanOtp,
+                                fullSmsMessage = cleanMessage,
                                 isPollingOtp = false,
                                 isCheckingFresh = false,
                                 otpScreenReached = true,
-                                statusText = "OTP Ready & Copied: $otp"
+                                statusText = "OTP Ready & Copied: $cleanOtp"
                             )
                         } else slot
                     }
                 }
                 matchedSlots.forEach { slot ->
                     val updatedNum = slot.number?.copy(
-                        status = status.ifBlank { "success" },
-                        otp = otp,
-                        message = message
+                        status = cleanStatus.ifBlank { "success" },
+                        otp = cleanOtp,
+                        message = cleanMessage
                     ) ?: return@forEach
-                    activeSlotOtpCallback?.invoke(slot.slotIndex, otp, message, updatedNum)
+                    activeSlotOtpCallback?.invoke(slot.slotIndex, cleanOtp, cleanMessage, updatedNum)
                 }
             }
 
             val curNum = _autoCreateState.value.currentNumber
             if (curNum != null && curNum.noPlusNumber.filter { c -> c.isDigit() } == cleanNoPlus) {
                 val updated = curNum.copy(
-                    status = status.ifBlank { "success" },
-                    otp = otp,
-                    message = message
+                    status = cleanStatus.ifBlank { "success" },
+                    otp = cleanOtp,
+                    message = cleanMessage
                 )
-                recordToHistory(updated, sourcePanel = _autoCreateState.value.sourcePanel, otp = otp, message = message)
+                recordToHistory(updated, sourcePanel = _autoCreateState.value.sourcePanel, otp = cleanOtp, message = cleanMessage)
                 _autoCreateState.update {
                     it.copy(
                         currentNumber = updated,
-                        otpCode = otp,
-                        fullSmsMessage = message,
+                        otpCode = cleanOtp,
+                        fullSmsMessage = cleanMessage,
                         isPollingOtp = false,
                         isCheckingFresh = false,
                         isAutoLoopActive = false,
-                        statusText = "OTP Ready & Copied: $otp"
+                        statusText = "OTP Ready & Copied: $cleanOtp"
                     )
                 }
                 if (matchedSlots.isEmpty()) {
-                    activeSlotOtpCallback?.invoke(0, otp, message, updated)
+                    activeSlotOtpCallback?.invoke(0, cleanOtp, cleanMessage, updated)
                 }
             } else if (matchedSlots.isEmpty() && savedRec != null) {
                 val nowSec = System.currentTimeMillis() / 1000L
@@ -570,32 +580,32 @@ class EliteViewModel(
                     country = savedRec.country,
                     operator = "",
                     service = "Facebook",
-                    status = status.ifBlank { "success" },
-                    otp = otp,
-                    message = message,
+                    status = cleanStatus.ifBlank { "success" },
+                    otp = cleanOtp,
+                    message = cleanMessage,
                     range = activeSelectedRange()?.range.orEmpty(),
                     createdAt = savedRec.timestampSec,
                     expiresAt = savedRec.expiresAtSec.takeIf { it > 0L } ?: (nowSec + 1200L)
                 )
-                recordToHistory(fallbackNum, sourcePanel = savedRec.sourcePanel, otp = otp, message = message)
-                activeSlotOtpCallback?.invoke(((savedRec.slotNumber) - 1).coerceIn(0, 4), otp, message, fallbackNum)
+                recordToHistory(fallbackNum, sourcePanel = savedRec.sourcePanel, otp = cleanOtp, message = cleanMessage)
+                activeSlotOtpCallback?.invoke(((savedRec.slotNumber) - 1).coerceIn(0, 4), cleanOtp, cleanMessage, fallbackNum)
             }
             checkBatchAutoStopCondition()
-        } else if (status.isNotBlank()) {
-            localStore.markCreatedAccountExpired(cleanNoPlus, status.replaceFirstChar { it.uppercase() })
+        } else if (cleanStatus.isNotBlank()) {
+            localStore.markCreatedAccountExpired(cleanNoPlus, cleanStatus.replaceFirstChar { it.uppercase() })
             val firstMatched = matchedSlots.firstOrNull()
             appendConsoleLog(
                 slotIndex = firstMatched?.slotIndex ?: 0,
                 number = firstMatched?.number?.fullNumber ?: "+$cleanNoPlus",
                 flagEmoji = firstMatched?.flagEmoji ?: "⚠️",
-                title = "Number Status: $status",
-                detail = message.ifBlank { "Number stopped or expired ($status)" },
+                title = "Number Status: $cleanStatus",
+                detail = cleanMessage.ifBlank { "Number stopped or expired ($cleanStatus)" },
                 level = ConsoleLogLevel.ERROR
             )
             _accountSlots.update { currentList ->
                 currentList.map { slot ->
                     if (slot.number?.noPlusNumber?.filter { c -> c.isDigit() } == cleanNoPlus) {
-                        slot.copy(isPollingOtp = false, isCheckingFresh = false, statusText = "Number $status", error = "Expired ($status)")
+                        slot.copy(isPollingOtp = false, isCheckingFresh = false, statusText = "Number $cleanStatus", error = "Expired ($cleanStatus)")
                     } else slot
                 }
             }
@@ -684,6 +694,12 @@ class EliteViewModel(
         otp: String = number.otp,
         message: String = number.message
     ) {
+        val cleanOtp = otp.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
+        val cleanMsg = message.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
         val cleanCountry = CountryFlagHelper.countryNameFor(number.country, number.noPlusNumber.ifBlank { number.range })
         val dial = number.dial.takeIf { it.isNotBlank() }?.let {
             if (it.startsWith("+")) it else "+$it"
@@ -696,8 +712,8 @@ class EliteViewModel(
                 country = cleanCountry,
                 dialCode = dial,
                 flagEmoji = flag,
-                otp = otp.trim(),
-                message = message.trim(),
+                otp = cleanOtp,
+                message = cleanMsg,
                 range = number.range,
                 sourceLabel = "Source ${sourcePanel + 1}",
                 timestampSec = (System.currentTimeMillis() / 1000L).coerceAtLeast(number.createdAt)
@@ -1943,10 +1959,31 @@ class EliteViewModel(
         val freshCheckEnabled = localStore.freshNumberCheckEnabled.value
         var lastError: Throwable? = null
 
+        val effectiveRangeItem = if (sourcePanel == 0 && (rangeItem.tag.isBlank() || rangeItem.countryCode.isBlank())) {
+            val targetPrefix = rangeItem.prefix.ifBlank { rangeItem.range.replace("X", "", ignoreCase = true) }
+                .filter { it.isDigit() }
+            val targetIso = CountryFlagHelper.isoCodeFor(rangeItem.country, rangeItem.dial.ifBlank { targetPrefix })
+            val match = _rangesState.value.ranges.firstOrNull { cand ->
+                (cand.range.equals(rangeItem.range, ignoreCase = true) && cand.tag.isNotBlank()) ||
+                    (targetPrefix.isNotBlank() && cand.prefix == targetPrefix && cand.tag.isNotBlank()) ||
+                    (targetIso.isNotBlank() && cand.countryCode.equals(targetIso, ignoreCase = true) && cand.tag.isNotBlank())
+            }
+            if (match != null) {
+                rangeItem.copy(
+                    countryCode = rangeItem.countryCode.ifBlank { match.countryCode },
+                    tag = rangeItem.tag.ifBlank { match.tag }
+                )
+            } else {
+                rangeItem
+            }
+        } else {
+            rangeItem
+        }
+
         for (retryIdx in 0 until 6) {
             when (sourcePanel) {
                 1 -> {
-                    val res = smsLyticApi.requestNumber(rangeItem.range)
+                    val res = smsLyticApi.requestNumber(effectiveRangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
                         delay(250L)
@@ -1985,7 +2022,7 @@ class EliteViewModel(
                     )
                 }
                 2 -> {
-                    val res = cloud2009Api.requestNumber(rangeItem.range)
+                    val res = cloud2009Api.requestNumber(effectiveRangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
                         delay(250L)
@@ -2024,9 +2061,13 @@ class EliteViewModel(
                     )
                 }
                 else -> {
-                    val res = arzenApi.requestFacebookNumber(rangeItem)
+                    val res = arzenApi.requestFacebookNumber(effectiveRangeItem)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
+                        val apiCode = (lastError as? ArzenApiException)?.code.orEmpty()
+                        if (apiCode in listOf("wrong_range", "no_stock", "missing_api_key")) {
+                            break
+                        }
                         delay(250L)
                         continue
                     }
@@ -2338,15 +2379,21 @@ class EliteViewModel(
                     waitSeconds = 12
                 ).getOrNull()
                 if (updated != null) {
-                    val extractedOtp = updated.otp.ifBlank {
-                        Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
+                    val cleanOtp = updated.otp.trim()
+                        .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                        .orEmpty()
+                    val cleanMsg = updated.message.trim()
+                        .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                        .orEmpty()
+                    val extractedOtp = cleanOtp.ifBlank {
+                        Regex("""\b(\d{4,8})\b""").find(cleanMsg)?.groupValues?.getOrNull(1).orEmpty()
                     }
                     if (extractedOtp.isNotBlank()) {
                         if (System.currentTimeMillis() >= expMs) break
-                        handleIncomingOtpEvent(allocated.noPlusNumber, extractedOtp, updated.message, updated.status)
+                        handleIncomingOtpEvent(allocated.noPlusNumber, extractedOtp, cleanMsg, updated.status)
                         return
                     } else if (updated.status != "pending" && updated.status != "waiting" && updated.status != "success") {
-                        handleIncomingOtpEvent(allocated.noPlusNumber, "", updated.message, updated.status)
+                        handleIncomingOtpEvent(allocated.noPlusNumber, "", cleanMsg, updated.status)
                         return
                     }
                 }
@@ -2367,9 +2414,15 @@ class EliteViewModel(
                         minTimestampSec = resendRequestedAtSec
                     ).getOrNull()
                 }
-                if (updatedSl != null && updatedSl.otp.isNotBlank()) {
+                val cleanSlOtp = updatedSl?.otp?.trim()
+                    ?.takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                    .orEmpty()
+                val cleanSlMsg = updatedSl?.message?.trim()
+                    ?.takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                    .orEmpty()
+                if (updatedSl != null && cleanSlOtp.isNotBlank()) {
                     if (System.currentTimeMillis() >= expMs) break
-                    handleIncomingOtpEvent(allocated.noPlusNumber, updatedSl.otp, updatedSl.message, updatedSl.status)
+                    handleIncomingOtpEvent(allocated.noPlusNumber, cleanSlOtp, cleanSlMsg, updatedSl.status)
                     return
                 }
                 delay(150L)

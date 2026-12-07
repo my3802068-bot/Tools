@@ -100,6 +100,24 @@ class LocalEliteStore(context: Context) {
     private val knownUsedLock = Any()
     private val knownUsedSet: MutableSet<String> = loadKnownUsedNumbers()
 
+    private fun sanitizeNullableText(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isBlank() ||
+            trimmed.equals("null", ignoreCase = true) ||
+            trimmed.equals("undefined", ignoreCase = true)
+        ) {
+            ""
+        } else {
+            trimmed
+        }
+    }
+
+    private fun JSONObject.safeStr(key: String, fallback: String = ""): String {
+        if (!has(key) || isNull(key)) return fallback
+        val cleaned = sanitizeNullableText(optString(key, ""))
+        return cleaned.ifBlank { fallback }
+    }
+
     private fun loadCustomPassword(): String {
         val saved = prefs.getString(KEY_CUSTOM_PASSWORD, null).orEmpty().trim()
         return saved.ifBlank { DEFAULT_CUSTOM_PASSWORD }
@@ -255,6 +273,13 @@ class LocalEliteStore(context: Context) {
     fun recordCreatedAccount(record: CreatedAccountRecord) {
         val cleanDigits = record.noPlusNumber.ifBlank { record.number }.filter { it.isDigit() }
         if (cleanDigits.isBlank()) return
+        val cleanRecord = record.copy(
+            otp = sanitizeNullableText(record.otp),
+            status = sanitizeNullableText(record.status).ifBlank { "Created" },
+            rentalId = sanitizeNullableText(record.rentalId),
+            country = sanitizeNullableText(record.country),
+            dialCode = sanitizeNullableText(record.dialCode)
+        )
         synchronized(this) {
             val current = _createdAccounts.value.toMutableList()
             val existingIdx = current.indexOfFirst {
@@ -262,21 +287,21 @@ class LocalEliteStore(context: Context) {
             }
             val merged = if (existingIdx >= 0) {
                 val prev = current.removeAt(existingIdx)
-                record.copy(
-                    otp = record.otp.ifBlank { prev.otp },
-                    status = record.status.ifBlank { prev.status },
-                    name = record.name.ifBlank { prev.name },
-                    dob = record.dob.ifBlank { prev.dob },
-                    password = record.password.ifBlank { prev.password },
-                    timestampSec = maxOf(record.timestampSec, prev.timestampSec),
-                    expiresAtSec = maxOf(record.expiresAtSec, prev.expiresAtSec),
-                    numberId = if (record.numberId > 0L) record.numberId else prev.numberId,
-                    rentalId = record.rentalId.ifBlank { prev.rentalId },
-                    sourcePanel = record.sourcePanel,
-                    isExpired = record.isExpired
+                cleanRecord.copy(
+                    otp = cleanRecord.otp.ifBlank { sanitizeNullableText(prev.otp) },
+                    status = cleanRecord.status.ifBlank { prev.status },
+                    name = cleanRecord.name.ifBlank { prev.name },
+                    dob = cleanRecord.dob.ifBlank { prev.dob },
+                    password = cleanRecord.password.ifBlank { prev.password },
+                    timestampSec = maxOf(cleanRecord.timestampSec, prev.timestampSec),
+                    expiresAtSec = maxOf(cleanRecord.expiresAtSec, prev.expiresAtSec),
+                    numberId = if (cleanRecord.numberId > 0L) cleanRecord.numberId else prev.numberId,
+                    rentalId = cleanRecord.rentalId.ifBlank { sanitizeNullableText(prev.rentalId) },
+                    sourcePanel = cleanRecord.sourcePanel,
+                    isExpired = cleanRecord.isExpired
                 )
             } else {
-                record
+                cleanRecord
             }
             current.add(0, merged)
             val trimmed = current.take(120)
@@ -287,7 +312,8 @@ class LocalEliteStore(context: Context) {
 
     fun updateCreatedAccountOtp(noPlusNumber: String, otp: String, status: String = "OTP Ready"): Boolean {
         val cleanDigits = noPlusNumber.filter { it.isDigit() }
-        if (cleanDigits.isBlank() || otp.isBlank()) return false
+        val cleanOtp = sanitizeNullableText(otp)
+        if (cleanDigits.isBlank() || cleanOtp.isBlank()) return false
         val nowSec = System.currentTimeMillis() / 1000L
         synchronized(this) {
             val current = _createdAccounts.value.toMutableList()
@@ -390,7 +416,7 @@ class LocalEliteStore(context: Context) {
             val list = mutableListOf<CreatedAccountRecord>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val num = obj.optString("number", "").trim()
+                val num = obj.safeStr("number")
                 if (num.isEmpty()) continue
                 val tsSec = obj.optLong("timestampSec", 0L)
                 val expSec = obj.optLong("expiresAtSec", if (tsSec > 0L) tsSec + 1200L else 0L)
@@ -398,23 +424,23 @@ class LocalEliteStore(context: Context) {
                 val expiredFlag = obj.optBoolean("isExpired", false) || (expSec > 0L && nowSec > expSec)
                 list.add(
                     CreatedAccountRecord(
-                        id = obj.optString("id", num),
+                        id = obj.safeStr("id", num),
                         slotNumber = obj.optInt("slotNumber", 1),
-                        name = obj.optString("name", "Facebook User"),
-                        dob = obj.optString("dob", ""),
-                        gender = obj.optString("gender", ""),
+                        name = obj.safeStr("name", "Facebook User"),
+                        dob = obj.safeStr("dob"),
+                        gender = obj.safeStr("gender"),
                         number = num,
-                        noPlusNumber = obj.optString("noPlusNumber", num.filter { it.isDigit() }),
-                        country = obj.optString("country", ""),
-                        dialCode = obj.optString("dialCode", ""),
-                        flagEmoji = obj.optString("flagEmoji", "🌍"),
-                        password = obj.optString("password", ""),
-                        otp = obj.optString("otp", ""),
-                        status = obj.optString("status", "Created"),
+                        noPlusNumber = obj.safeStr("noPlusNumber", num.filter { it.isDigit() }),
+                        country = obj.safeStr("country"),
+                        dialCode = obj.safeStr("dialCode"),
+                        flagEmoji = obj.safeStr("flagEmoji", "🌍"),
+                        password = obj.safeStr("password"),
+                        otp = obj.safeStr("otp"),
+                        status = obj.safeStr("status", "Created"),
                         timestampSec = tsSec,
                         expiresAtSec = expSec,
                         numberId = obj.optLong("numberId", 0L),
-                        rentalId = obj.optString("rentalId", ""),
+                        rentalId = obj.safeStr("rentalId"),
                         sourcePanel = obj.optInt("sourcePanel", 0),
                         isExpired = expiredFlag
                     )
@@ -535,8 +561,16 @@ class LocalEliteStore(context: Context) {
     }
 
     fun recordNumberHistory(entry: NumberHistoryEntry) {
-        val normalizedNum = entry.number.trim()
+        val normalizedNum = sanitizeNullableText(entry.number)
         if (normalizedNum.isBlank()) return
+        val cleanEntry = entry.copy(
+            number = normalizedNum,
+            otp = sanitizeNullableText(entry.otp),
+            message = sanitizeNullableText(entry.message),
+            country = sanitizeNullableText(entry.country),
+            dialCode = sanitizeNullableText(entry.dialCode),
+            range = sanitizeNullableText(entry.range)
+        )
         synchronized(this) {
             val current = _numberHistory.value.toMutableList()
             val existingIdx = current.indexOfFirst {
@@ -544,25 +578,27 @@ class LocalEliteStore(context: Context) {
             }
             val merged = if (existingIdx >= 0) {
                 val prev = current.removeAt(existingIdx)
-                entry.copy(
-                    otp = entry.otp.ifBlank { prev.otp },
-                    message = entry.message.ifBlank { prev.message },
+                val prevOtp = sanitizeNullableText(prev.otp)
+                val prevMsg = sanitizeNullableText(prev.message)
+                cleanEntry.copy(
+                    otp = cleanEntry.otp.ifBlank { prevOtp },
+                    message = cleanEntry.message.ifBlank { prevMsg },
                     country = CountryFlagHelper.countryNameFor(
-                        entry.country.ifBlank { prev.country },
-                        entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                        cleanEntry.country.ifBlank { prev.country },
+                        cleanEntry.dialCode.ifBlank { cleanEntry.number.ifBlank { cleanEntry.range } }
                     ),
-                    dialCode = entry.dialCode.ifBlank { prev.dialCode }.ifBlank {
-                        CountryFlagHelper.dialCodeFor(entry.country, entry.number.ifBlank { entry.range })
+                    dialCode = cleanEntry.dialCode.ifBlank { prev.dialCode }.ifBlank {
+                        CountryFlagHelper.dialCodeFor(cleanEntry.country, cleanEntry.number.ifBlank { cleanEntry.range })
                     },
                     flagEmoji = CountryFlagHelper.flagFor(
-                        entry.country.ifBlank { prev.country },
-                        entry.dialCode.ifBlank { entry.number.ifBlank { entry.range } }
+                        cleanEntry.country.ifBlank { prev.country },
+                        cleanEntry.dialCode.ifBlank { cleanEntry.number.ifBlank { cleanEntry.range } }
                     ),
-                    range = entry.range.ifBlank { prev.range },
-                    timestampSec = maxOf(entry.timestampSec, prev.timestampSec)
+                    range = cleanEntry.range.ifBlank { prev.range },
+                    timestampSec = maxOf(cleanEntry.timestampSec, prev.timestampSec)
                 )
             } else {
-                entry
+                cleanEntry
             }
             current.add(0, merged)
             val trimmed = current.take(120)
@@ -584,33 +620,45 @@ class LocalEliteStore(context: Context) {
         return try {
             val arr = JSONArray(raw)
             val list = mutableListOf<NumberHistoryEntry>()
+            var hadDirtyNull = false
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val num = obj.optString("number", "").trim()
+                val num = obj.safeStr("number")
                 if (num.isEmpty()) continue
-                val rawCountry = obj.optString("country", "")
-                val rawDial = obj.optString("dialCode", "")
-                val rawRange = obj.optString("range", "")
+                val rawCountry = obj.safeStr("country")
+                val rawDial = obj.safeStr("dialCode")
+                val rawRange = obj.safeStr("range")
+                val rawOtp = obj.optString("otp", "").trim()
+                val rawMsg = obj.optString("message", "").trim()
+                val cleanOtp = sanitizeNullableText(rawOtp)
+                val cleanMsg = sanitizeNullableText(rawMsg)
+                if (rawOtp != cleanOtp || rawMsg != cleanMsg) {
+                    hadDirtyNull = true
+                }
                 val hint = rawDial.ifBlank { num.ifBlank { rawRange } }
                 val resolvedCountry = CountryFlagHelper.countryNameFor(rawCountry, hint)
                 val resolvedDial = rawDial.ifBlank { CountryFlagHelper.dialCodeFor(resolvedCountry, hint) }
                 val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, hint)
                 list.add(
                     NumberHistoryEntry(
-                        id = obj.optString("id", num),
+                        id = obj.safeStr("id", num),
                         number = num,
                         country = resolvedCountry,
                         dialCode = resolvedDial,
                         flagEmoji = resolvedFlag,
-                        otp = obj.optString("otp", ""),
-                        message = obj.optString("message", ""),
+                        otp = cleanOtp,
+                        message = cleanMsg,
                         range = rawRange,
-                        sourceLabel = obj.optString("sourceLabel", "Source 1"),
+                        sourceLabel = obj.safeStr("sourceLabel", "Source 1"),
                         timestampSec = obj.optLong("timestampSec", 0L)
                     )
                 )
             }
-            list.sortedByDescending { it.timestampSec }
+            val sorted = list.sortedByDescending { it.timestampSec }
+            if (hadDirtyNull) {
+                saveNumberHistory(sorted)
+            }
+            sorted
         } catch (_: Throwable) {
             emptyList()
         }

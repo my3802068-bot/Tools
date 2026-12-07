@@ -1165,16 +1165,22 @@ fun EliteWorkspace(
                 onRefreshCloud2009Now = { eliteViewModel.refreshCloud2009ConsoleOnce() },
                 onUseRangeFromHit = { hit ->
                     showConsoleSheet = false
+                    val cleanPrefix = hit.range.replace("X", "", ignoreCase = true).filter { it.isDigit() }
+                    val resolvedIso = hit.countryCode.ifBlank {
+                        CountryFlagHelper.isoCodeFor(hit.country, hit.dialCode.ifBlank { cleanPrefix })
+                    }
                     val rangeObj = com.example.data.FacebookRangeItem(
                         range = hit.range,
-                        prefix = hit.range.replace("X", "", ignoreCase = true),
+                        prefix = cleanPrefix,
                         country = hit.country,
                         dial = hit.dialCode,
                         count = maxOf(hit.hitCount, 1),
                         lastAt = hit.ts,
                         bulk = false,
                         isHot = true,
-                        flagEmoji = hit.flagEmoji
+                        flagEmoji = hit.flagEmoji,
+                        countryCode = resolvedIso,
+                        tag = hit.tag
                     )
                     eliteViewModel.selectFacebookRange(hit.sourcePanel, rangeObj)
                     val iso = CountryFlagHelper.isoCodeFor(rangeObj.country, rangeObj.dial.ifBlank { rangeObj.prefix })

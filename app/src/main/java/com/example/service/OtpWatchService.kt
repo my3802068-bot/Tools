@@ -430,8 +430,14 @@ class OtpWatchService : Service() {
                         waitSeconds = 12
                     ).getOrNull()
                     if (updated != null) {
-                        val extractedOtp = updated.otp.ifBlank {
-                            Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
+                        val cleanOtp = updated.otp.trim()
+                            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                            .orEmpty()
+                        val cleanMsg = updated.message.trim()
+                            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                            .orEmpty()
+                        val extractedOtp = cleanOtp.ifBlank {
+                            Regex("""\b(\d{4,8})\b""").find(cleanMsg)?.groupValues?.getOrNull(1).orEmpty()
                         }
                         if (extractedOtp.isNotBlank()) {
                             if (System.currentTimeMillis() >= effectiveDeadlineMs) {
@@ -446,7 +452,7 @@ class OtpWatchService : Service() {
                                 country = country.ifBlank { updated.country },
                                 dial = dial.ifBlank { updated.dial },
                                 otp = extractedOtp,
-                                message = updated.message,
+                                message = cleanMsg,
                                 status = updated.status
                             )
                             return
@@ -482,7 +488,13 @@ class OtpWatchService : Service() {
                             minTimestampSec = minOtpTsSec
                         ).getOrNull()
                     }
-                    if (updatedSl != null && updatedSl.otp.isNotBlank()) {
+                    val cleanSlOtp = updatedSl?.otp?.trim()
+                        ?.takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                        .orEmpty()
+                    val cleanSlMsg = updatedSl?.message?.trim()
+                        ?.takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                        .orEmpty()
+                    if (updatedSl != null && cleanSlOtp.isNotBlank()) {
                         if (System.currentTimeMillis() >= effectiveDeadlineMs) {
                             localStore.markCreatedAccountExpired(noPlusNumber)
                             break
@@ -494,8 +506,8 @@ class OtpWatchService : Service() {
                             range = range.ifBlank { updatedSl.range },
                             country = country.ifBlank { updatedSl.country },
                             dial = dial.ifBlank { updatedSl.dialCode },
-                            otp = updatedSl.otp,
-                            message = updatedSl.message,
+                            otp = cleanSlOtp,
+                            message = cleanSlMsg,
                             status = updatedSl.status
                         )
                         return
@@ -523,9 +535,17 @@ class OtpWatchService : Service() {
         message: String,
         status: String
     ) {
+        val cleanOtp = otp.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
+        if (cleanOtp.isBlank()) return
+        val cleanMessage = message.trim()
+            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+            .orEmpty()
+
         // 1. Save pending auto-copy OTP so even if Android 10+ limits background clipboard, ON_RESUME copies immediately
-        localStore.savePendingAutoCopyOtp(otp = otp, fullNumber = fullNumber, alreadyCopied = false)
-        localStore.updateCreatedAccountOtp(noPlusNumber = noPlusNumber, otp = otp, status = "OTP Ready")
+        localStore.savePendingAutoCopyOtp(otp = cleanOtp, fullNumber = fullNumber, alreadyCopied = false)
+        localStore.updateCreatedAccountOtp(noPlusNumber = noPlusNumber, otp = cleanOtp, status = "OTP Ready")
 
         // 2. Persist directly into history so OTP stays saved even if MainActivity was exited
         val cleanCountry = CountryFlagHelper.countryNameFor(country, noPlusNumber.ifBlank { range })
@@ -540,8 +560,8 @@ class OtpWatchService : Service() {
                 country = cleanCountry,
                 dialCode = cleanDial,
                 flagEmoji = flag,
-                otp = otp,
-                message = message,
+                otp = cleanOtp,
+                message = cleanMessage,
                 range = range,
                 sourceLabel = "Source ${sourcePanel + 1}",
                 timestampSec = System.currentTimeMillis() / 1000L
@@ -552,7 +572,7 @@ class OtpWatchService : Service() {
         mainHandler.post {
             runCatching {
                 val clipboard = applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Facebook OTP", otp))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Facebook OTP", cleanOtp))
             }
         }
 
@@ -561,14 +581,14 @@ class OtpWatchService : Service() {
             OtpWatchEvent(
                 noPlusNumber = noPlusNumber,
                 fullNumber = fullNumber,
-                otp = otp,
-                message = message,
+                otp = cleanOtp,
+                message = cleanMessage,
                 status = status
             )
         )
 
         // 5. Show high-priority OTP ready notification with tap-to-copy action
-        showOtpReadyNotification(otp = otp, fullNumber = fullNumber, noPlusNumber = noPlusNumber)
+        showOtpReadyNotification(otp = cleanOtp, fullNumber = fullNumber, noPlusNumber = noPlusNumber)
 
         finishSingleWatch(noPlusNumber)
     }
