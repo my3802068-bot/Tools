@@ -78,6 +78,11 @@ class LocalEliteStore(context: Context) {
     )
     val freshNumberCheckEnabled: StateFlow<Boolean> = _freshNumberCheckEnabled.asStateFlow()
 
+    private val _autoForgetEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_AUTO_FORGET_ENABLED, true)
+    )
+    val autoForgetEnabled: StateFlow<Boolean> = _autoForgetEnabled.asStateFlow()
+
     private val _batchAccountCount = MutableStateFlow(
         prefs.getInt(KEY_BATCH_ACCOUNT_COUNT, 1).coerceIn(1, 5)
     )
@@ -137,6 +142,11 @@ class LocalEliteStore(context: Context) {
     fun setFreshNumberCheckEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FRESH_NUMBER_CHECK, enabled).apply()
         _freshNumberCheckEnabled.value = enabled
+    }
+
+    fun setAutoForgetEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_FORGET_ENABLED, enabled).apply()
+        _autoForgetEnabled.value = enabled
     }
 
     fun setBatchAccountCount(count: Int) {
@@ -690,6 +700,7 @@ class LocalEliteStore(context: Context) {
         private const val KEY_CUSTOM_PASSWORD = "custom_password"
         private const val KEY_AUTO_VIRTUAL_NAME = "auto_virtual_name_enabled"
         private const val KEY_FRESH_NUMBER_CHECK = "fresh_number_check_enabled"
+        private const val KEY_AUTO_FORGET_ENABLED = "auto_forget_after_create_v1"
         private const val KEY_BATCH_ACCOUNT_COUNT = "batch_account_count_v1"
         private const val KEY_KNOWN_USED_NUMBERS = "known_used_facebook_numbers_v1"
         private const val KEY_NUMBER_HISTORY = "number_otp_history_no_pass_v1"

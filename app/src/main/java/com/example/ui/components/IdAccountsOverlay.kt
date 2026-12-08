@@ -78,9 +78,12 @@ import kotlinx.coroutines.delay
 fun IdAccountsOverlay(
     createdAccounts: List<CreatedAccountRecord>,
     watchedNumbers: Set<String>,
+    isForgetRunning: Boolean = false,
     onBackToHome: () -> Unit,
     onClearAllIds: () -> Unit,
     onOpenBlankLogin: () -> Unit,
+    onStartBatchForget: () -> Unit = {},
+    onStartForgetFromAccount: (CreatedAccountRecord) -> Unit = {},
     onLoginAccount: (CreatedAccountRecord) -> Unit,
     onCopyText: (label: String, value: String) -> Unit,
     modifier: Modifier = Modifier
@@ -285,11 +288,88 @@ fun IdAccountsOverlay(
                 }
             }
         } else {
+            val activeCount = createdAccounts.count { rec ->
+                !rec.isExpired && (rec.expiresAtSec <= 0L || nowSec < rec.expiresAtSec)
+            }
+            Surface(
+                onClick = onStartBatchForget,
+                shape = RoundedCornerShape(14.dp),
+                color = SlateCard,
+                border = BorderStroke(
+                    1.2.dp,
+                    if (isForgetRunning) EmeraldBright.copy(alpha = 0.8f) else AmberGold.copy(alpha = 0.7f)
+                ),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("id_auto_forget_all_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = if (isForgetRunning) {
+                                    listOf(Color(0xFF065F46), EmeraldSuccess)
+                                } else {
+                                    listOf(Color(0xFF7C2D12), Color(0xFFD97706))
+                                }
+                            )
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (isForgetRunning) "⚡" else "🔄",
+                        fontSize = 18.sp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isForgetRunning) {
+                                "Open Active Forget Session"
+                            } else {
+                                "Auto Forget All (SMS Only)"
+                            },
+                            color = PureWhite,
+                            fontFamily = DisplayFontFamily,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$activeCount active ID(s) • CAPTCHA pause + auto-next • No Call/WhatsApp",
+                            color = PureWhite.copy(alpha = 0.88f),
+                            fontFamily = BodyFontFamily,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MidnightBg.copy(alpha = 0.35f),
+                        border = BorderStroke(0.8.dp, PureWhite.copy(alpha = 0.3f))
+                    ) {
+                        Text(
+                            text = if (isForgetRunning) "LIVE" else "START",
+                            color = AmberSoft,
+                            fontFamily = MonoFontFamily,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 itemsIndexed(
@@ -302,6 +382,7 @@ fun IdAccountsOverlay(
                         nowSec = nowSec,
                         isWatched = watchedNumbers.contains(rec.noPlusNumber.filter { it.isDigit() }),
                         onLoginAccount = { onLoginAccount(rec) },
+                        onForgetAccount = { onStartForgetFromAccount(rec) },
                         onCopyText = onCopyText
                     )
                 }
@@ -317,6 +398,7 @@ private fun IdAccountCard(
     nowSec: Long,
     isWatched: Boolean,
     onLoginAccount: () -> Unit,
+    onForgetAccount: () -> Unit,
     onCopyText: (label: String, value: String) -> Unit
 ) {
     val hasExpiry = rec.expiresAtSec > 0L
@@ -561,37 +643,37 @@ private fun IdAccountCard(
                 }
             }
 
-            // Bottom Row: Num Copy, Pass Copy, Login (opens FB Login with UID Copy & Cookies Copy)
+            // Bottom Row: Num Copy, Pass Copy, Login, Forget (SMS Only)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TelegramStyleButton(
-                    text = "Num Copy",
+                    text = "Num",
                     onClick = { onCopyText("Number", rec.number) },
                     emojiOrIcon = "📱",
                     gradientColors = listOf(ElectricBlue, RoyalIndigo),
                     borderColor = ElectricBlueSoft.copy(alpha = 0.55f),
                     cornerRadius = 11.dp,
                     height = 40.dp,
-                    textSize = 11.5.sp,
-                    horizontalPadding = 7.dp,
+                    textSize = 11.sp,
+                    horizontalPadding = 5.dp,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("id_copy_num_${rec.noPlusNumber}")
                 )
 
                 TelegramStyleButton(
-                    text = "Pass Copy",
+                    text = "Pass",
                     onClick = { onCopyText("Password", rec.password) },
                     emojiOrIcon = "🔑",
                     gradientColors = listOf(Color(0xFFD97706), AmberGold),
                     borderColor = AmberSoft.copy(alpha = 0.55f),
                     cornerRadius = 11.dp,
                     height = 40.dp,
-                    textSize = 11.5.sp,
-                    horizontalPadding = 7.dp,
+                    textSize = 11.sp,
+                    horizontalPadding = 5.dp,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("id_copy_pass_${rec.noPlusNumber}")
@@ -605,11 +687,30 @@ private fun IdAccountCard(
                     borderColor = EmeraldBright.copy(alpha = 0.6f),
                     cornerRadius = 11.dp,
                     height = 40.dp,
-                    textSize = 11.5.sp,
-                    horizontalPadding = 7.dp,
+                    textSize = 11.sp,
+                    horizontalPadding = 5.dp,
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(1f)
                         .testTag("id_login_${rec.noPlusNumber}")
+                )
+
+                TelegramStyleButton(
+                    text = "Forget",
+                    onClick = onForgetAccount,
+                    emojiOrIcon = "🔄",
+                    gradientColors = if (isExpired) {
+                        listOf(Color(0xFF334155), Color(0xFF475569))
+                    } else {
+                        listOf(Color(0xFF7C3AED), Color(0xFFDB2777))
+                    },
+                    borderColor = if (isExpired) HairlineBorder else SoftVioletBright.copy(alpha = 0.65f),
+                    cornerRadius = 11.dp,
+                    height = 40.dp,
+                    textSize = 11.sp,
+                    horizontalPadding = 5.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("id_forget_${rec.noPlusNumber}")
                 )
             }
         }

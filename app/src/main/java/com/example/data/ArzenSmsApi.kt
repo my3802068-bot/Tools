@@ -592,46 +592,49 @@ class ArzenSmsApi {
                     if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
                 }
             )
-            // 2. For country-level selection (dial == rangePrefix), try without rangePrefix
-            if (!isSpecificSubPrefix && cleanPrefix.isNotBlank()) {
+            // 2. Try without tag (countryCode + rangePrefix) in case tag pool overrides or has mixed countries
+            if (cleanPrefix.isNotBlank() && firstTag.isNotBlank()) {
                 add(
                     JSONObject().apply {
                         put("service", "ANY (All Services)")
                         if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
+                        put("rangePrefix", cleanPrefix)
+                    }
+                )
+            }
+            // 3. Try prefix-only with service (without countryCode or tag)
+            if (cleanPrefix.isNotBlank()) {
+                add(
+                    JSONObject().apply {
+                        put("service", "ANY (All Services)")
+                        put("rangePrefix", cleanPrefix)
+                    }
+                )
+                // 4. Bare rangePrefix without service/tag/countryCode
+                add(
+                    JSONObject().apply {
+                        put("rangePrefix", cleanPrefix)
+                    }
+                )
+            }
+            // 5. For country-level selection (dial == rangePrefix), try countryCode + tag without rangePrefix
+            if (!isSpecificSubPrefix && resolvedIso.isNotBlank()) {
+                add(
+                    JSONObject().apply {
+                        put("service", "ANY (All Services)")
+                        put("countryCode", resolvedIso)
                         if (firstTag.isNotBlank()) put("tag", firstTag)
                     }
                 )
             }
-            // 3. Try lowercase service="any" (matching available-countries/available-services code="any")
-            add(
-                JSONObject().apply {
-                    put("service", "any")
-                    if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                    if (firstTag.isNotBlank()) put("tag", firstTag)
-                    if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
-                }
-            )
-            // 4. Try Facebook service explicitly
+            // 6. Try Facebook service explicitly without tag override
             add(
                 JSONObject().apply {
                     put("service", "Facebook")
                     if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                    if (firstTag.isNotBlank()) put("tag", firstTag)
-                    if (isSpecificSubPrefix && cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
+                    if (cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
                 }
             )
-            // 5. Try second batch tag for this country if available
-            val secondTag = candidateTags.getOrNull(1).orEmpty()
-            if (secondTag.isNotBlank()) {
-                add(
-                    JSONObject().apply {
-                        put("service", "ANY (All Services)")
-                        if (resolvedIso.isNotBlank()) put("countryCode", resolvedIso)
-                        put("tag", secondTag)
-                        if (isSpecificSubPrefix && cleanPrefix.isNotBlank()) put("rangePrefix", cleanPrefix)
-                    }
-                )
-            }
         }
 
         var lastError: Throwable? = null
@@ -669,10 +672,10 @@ class ArzenSmsApi {
                 val gotCountry = CountryFlagHelper.countryNameFor(parsed.country, parsed.noPlusNumber)
                 lastError = ArzenApiException(
                     code = "wrong_range",
-                    message = "No ${rangeItem.range} stock on Source 1 (server gave $gotCountry $gotDial). Try $gotDial or a 🔥 HIGH range."
+                    message = "No ${rangeItem.range} in Source 1 API (server only returned $gotCountry $gotDial). Try $gotDial or Source 2/3."
                 )
                 wrongRangeCount += 1
-                if (wrongRangeCount >= 3) {
+                if (wrongRangeCount >= attempts.size) {
                     break
                 }
                 continue
@@ -704,11 +707,71 @@ class ArzenSmsApi {
         return requestFacebookNumber(item)
     }
 
+    suspend fun snapshotExistingSmsKeys(
+        rentalId: String = "",
+        noPlusNumber: String = ""
+    ): Set<String> {
+        val keys = mutableSetOf<String>()
+        val cleanRental = rentalId.trim()
+        val cleanTarget = noPlusNumber.filter { it.isDigit() }
+        if (cleanRental.isNotBlank()) {
+            val res = executeCall("GET", "/api/v1/developer/check-otp/$cleanRental", maxRetries = 0)
+            val dataObj = res.getOrNull()?.let { it.optJSONObject("data") ?: it }
+            if (dataObj != null) {
+                val arr = dataObj.optJSONArray("messages")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val m = arr.optJSONObject(i) ?: continue
+                        val cText = m.safeStr("fullSms").ifBlank { m.safeStr("message") }
+                        val cOtp = m.safeStr("otpCode").ifBlank { m.safeStr("otp") }
+                            .ifBlank { extractOtpCode(cText) }
+                        if (cOtp.isBlank() && cText.isBlank()) continue
+                        val ts = parseIsoOrEpochSec(m.safeStr("receivedAt"))
+                        val msgId = m.safeStr("id").ifBlank { i.toString() }
+                        keys.add("${cOtp}_${msgId}_${ts}_${i}_${cText.take(24)}")
+                        keys.add("${cOtp}_${ts}_${cText.take(24)}")
+                        keys.add("${cOtp}_${cText.take(24)}")
+                    }
+                }
+                val parsed = parseRentalData(dataObj)
+                if (parsed.latestSmsKey.isNotBlank()) keys.add(parsed.latestSmsKey)
+                if (parsed.otp.isNotBlank()) {
+                    keys.add("${parsed.otp}_${parsed.message.take(24)}")
+                }
+            }
+        }
+        if (cleanRental.isNotBlank() || cleanTarget.isNotBlank()) {
+            val monRes = executeCall("GET", "/api/v1/developer/otp-monitor?limit=50&service=ANY", maxRetries = 0)
+            val arr = monRes.getOrNull()?.optJSONArray("data")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val mRental = m.safeStr("rentalId")
+                    val mDigits = m.safeStr("phoneNumber").filter { it.isDigit() }
+                    val matchesRental = cleanRental.isNotBlank() && mRental == cleanRental
+                    val matchesNum = cleanTarget.length >= 7 && (
+                        mDigits == cleanTarget ||
+                            (mDigits.length >= 7 && (cleanTarget.endsWith(mDigits) || mDigits.endsWith(cleanTarget)))
+                        )
+                    if (matchesRental || matchesNum) {
+                        val parsed = parseMonitorRecordAsNumber(m)
+                        if (parsed.otp.isNotBlank()) {
+                            keys.add(parsed.latestSmsKey)
+                            keys.add("${parsed.otp}_${parsed.message.take(24)}")
+                        }
+                    }
+                }
+            }
+        }
+        return keys
+    }
+
     suspend fun pollNumberOtp(
         rentalId: String = "",
         numberId: Long = 0L,
         noPlusNumber: String = "",
-        waitSeconds: Int = 25
+        waitSeconds: Int = 25,
+        ignoreKeys: Set<String> = emptySet()
     ): Result<ArzenNumberData> {
         val cleanRental = rentalId.trim()
         if (cleanRental.isNotBlank()) {
@@ -716,7 +779,7 @@ class ArzenSmsApi {
             val root = res.getOrNull()
             if (root != null) {
                 val dataObj = root.optJSONObject("data") ?: root
-                val parsed = parseRentalData(dataObj)
+                val parsed = parseRentalData(dataObj, ignoreKeys = ignoreKeys)
                 if (parsed.otp.isNotBlank() || parsed.status !in listOf("pending", "waiting", "active")) {
                     return Result.success(parsed)
                 }
@@ -742,7 +805,11 @@ class ArzenSmsApi {
                         )
                     if (matchesRental || matchesNum) {
                         val parsed = parseMonitorRecordAsNumber(m)
-                        if (parsed.otp.isNotBlank()) {
+                        val shortKey = "${parsed.otp}_${parsed.message.take(24)}"
+                        val isIgnored = parsed.latestSmsKey in ignoreKeys ||
+                            shortKey in ignoreKeys ||
+                            (parsed.otp.isNotBlank() && "otp:${parsed.otp}" in ignoreKeys)
+                        if (parsed.otp.isNotBlank() && !isIgnored) {
                             return Result.success(parsed)
                         }
                     }
@@ -954,7 +1021,11 @@ class ArzenSmsApi {
         return list
     }
 
-    private fun parseRentalData(obj: JSONObject, fallbackRange: String = ""): ArzenNumberData {
+    private fun parseRentalData(
+        obj: JSONObject,
+        fallbackRange: String = "",
+        ignoreKeys: Set<String> = emptySet()
+    ): ArzenNumberData {
         val rentalId = obj.safeStr("rentalId")
         val rawPhone = obj.safeStr("phoneNumber")
             .ifBlank { obj.safeStr("full_number") }
@@ -985,6 +1056,13 @@ class ArzenSmsApi {
                 if (cOtp.isBlank() && cText.isBlank()) continue
                 val ts = parseIsoOrEpochSec(m.safeStr("receivedAt"))
                 val msgId = m.safeStr("id").ifBlank { i.toString() }
+                val candKey = "${cOtp}_${msgId}_${ts}_${i}_${cText.take(24)}"
+                val tsShortKey = "${cOtp}_${ts}_${cText.take(24)}"
+                val shortKey = "${cOtp}_${cText.take(24)}"
+                val compositeKey = "${cOtp}_${msgId}_${ts}_${i}_${cText.take(24)}"
+                if (candKey in ignoreKeys || tsShortKey in ignoreKeys || shortKey in ignoreKeys || compositeKey in ignoreKeys) {
+                    continue
+                }
                 val score = if (ts > 0L) ts * 1000L + i else i.toLong()
                 if (score >= bestScore) {
                     bestScore = score
@@ -995,20 +1073,24 @@ class ArzenSmsApi {
             }
         }
 
-        val parsedMessage = obj.safeStr("fullSms")
-            .ifBlank { obj.safeStr("message") }
-            .ifBlank { bestMsgText }
-        val parsedOtp = obj.safeStr("otpCode")
-            .ifBlank { obj.safeStr("otp") }
-            .ifBlank { bestMsgOtp }
-            .ifBlank { extractOtpCode(parsedMessage) }
+        val topMsg = obj.safeStr("fullSms").ifBlank { obj.safeStr("message") }
+        val topOtp = obj.safeStr("otpCode").ifBlank { obj.safeStr("otp") }.ifBlank { extractOtpCode(topMsg) }
+        val topShortKey = "${topOtp}_${topMsg.take(24)}"
+        val topBlockedByIgnore = ignoreKeys.isNotEmpty() && (
+            (messagesArr != null && messagesArr.length() > 0 && bestMsgOtp.isBlank()) ||
+                topShortKey in ignoreKeys ||
+                (topOtp.isNotBlank() && "otp:$topOtp" in ignoreKeys)
+            )
+
+        val parsedMessage = if (bestMsgText.isNotBlank()) bestMsgText else if (!topBlockedByIgnore) topMsg else ""
+        val parsedOtp = if (bestMsgOtp.isNotBlank()) bestMsgOtp else if (!topBlockedByIgnore) topOtp else ""
 
         val rawStatus = obj.safeStr("status").lowercase()
         val normalizedStatus = when {
             parsedOtp.isNotBlank() -> "success"
-            rawStatus in listOf("received", "success", "completed") -> "success"
             rawStatus in listOf("cancelled", "canceled") -> "cancelled"
             rawStatus in listOf("expired", "failed", "refunded") -> rawStatus
+            rawStatus in listOf("received", "success", "completed") && ignoreKeys.isEmpty() -> "success"
             else -> "pending"
         }
 

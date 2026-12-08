@@ -111,6 +111,24 @@ data class AutoCreateSessionState(
     val error: String? = null
 )
 
+data class ForgetSessionState(
+    val isActive: Boolean = false,
+    val queue: List<CreatedAccountRecord> = emptyList(),
+    val currentIndex: Int = 0,
+    val phaseStatus: String = "",
+    val isPausedForCaptcha: Boolean = false,
+    val captchaHint: String = "",
+    val isWaitingOtp: Boolean = false,
+    val lastOtp: String = "",
+    val lastOtpNumber: String = "",
+    val completedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val error: String? = null
+) {
+    val currentAccount: CreatedAccountRecord?
+        get() = queue.getOrNull(currentIndex)
+}
+
 enum class ConsoleLogLevel {
     INFO,
     SUCCESS,
@@ -141,6 +159,7 @@ class EliteViewModel(
     val customPassword: StateFlow<String> = localStore.customPassword
     val autoVirtualNameEnabled: StateFlow<Boolean> = localStore.autoVirtualNameEnabled
     val freshNumberCheckEnabled: StateFlow<Boolean> = localStore.freshNumberCheckEnabled
+    val autoForgetEnabled: StateFlow<Boolean> = localStore.autoForgetEnabled
     val batchAccountCount: StateFlow<Int> = localStore.batchAccountCount
     val createdAccounts: StateFlow<List<CreatedAccountRecord>> = localStore.createdAccounts
 
@@ -262,11 +281,19 @@ class EliteViewModel(
     private val _accountSlots = MutableStateFlow<List<AccountSlotState>>(emptyList())
     val accountSlots: StateFlow<List<AccountSlotState>> = _accountSlots.asStateFlow()
 
+    private val _forgetState = MutableStateFlow(ForgetSessionState())
+    val forgetState: StateFlow<ForgetSessionState> = _forgetState.asStateFlow()
+
     private val _consoleLogs = MutableStateFlow<List<ConsoleLogEntry>>(emptyList())
     val consoleLogs: StateFlow<List<ConsoleLogEntry>> = _consoleLogs.asStateFlow()
 
     private var consoleLogSeq = 0L
     private var otpPollingJob: Job? = null
+    private var forgetOtpJob: Job? = null
+    private var forgetAdvanceJob: Job? = null
+    private var autoForgetAfterCreateJob: Job? = null
+    @Volatile
+    private var forgetSmsRequestedAtSec: Long = 0L
     private val slotOtpJobs = mutableMapOf<Int, Job>()
     private var consolePollingJob: Job? = null
     private var smsLyticConsolePollingJob: Job? = null
@@ -283,6 +310,10 @@ class EliteViewModel(
 
     private var activeSlotOtpCallback: ((slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit)? = null
     var onAutoStoppedAfterCreation: ((createdCount: Int, reason: String) -> Unit)? = null
+    var onAutoForgetLaunched: (() -> Unit)? = null
+    var onLaunchForgetForAccount: ((CreatedAccountRecord) -> Unit)? = null
+    var onForgetOtpArrived: ((CreatedAccountRecord, String) -> Unit)? = null
+    var onForgetQueueCompleted: ((completedCount: Int, skippedCount: Int) -> Unit)? = null
 
     private val vmExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
@@ -636,6 +667,13 @@ class EliteViewModel(
 
     fun setFreshNumberCheckEnabled(enabled: Boolean) {
         localStore.setFreshNumberCheckEnabled(enabled)
+    }
+
+    fun setAutoForgetEnabled(enabled: Boolean) {
+        localStore.setAutoForgetEnabled(enabled)
+        if (!enabled) {
+            autoForgetAfterCreateJob?.cancel()
+        }
     }
 
     fun setManualVirtualName(firstName: String, lastName: String) {
@@ -1560,9 +1598,22 @@ class EliteViewModel(
         lastSwappedNoPlusNumber = ""
         appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
 
+        val createdBatchNoPlus = _accountSlots.value
+            .filter {
+                it.number != null && !it.isAllocating && !it.isSwapping && !it.isCheckingFresh &&
+                    (it.otpScreenReached || it.otpCode.isNotBlank())
+            }
+            .mapNotNull { it.number?.noPlusNumber?.filter { ch -> ch.isDigit() }?.takeIf { d -> d.isNotBlank() } }
+            .toSet()
+
         val firstSlotError = _accountSlots.value.firstNotNullOfOrNull { it.error?.takeIf { e -> e.isNotBlank() } }
+        val shouldAutoForget = createdCount > 0 && localStore.autoForgetEnabled.value
         val summary = if (createdCount > 0) {
-            "$createdCount Account(s) Created • Stopped (Waiting OTPs)"
+            if (shouldAutoForget) {
+                "$createdCount Account(s) Created • Auto Forget Starting..."
+            } else {
+                "$createdCount Account(s) Created • Stopped (Waiting OTPs)"
+            }
         } else {
             firstSlotError ?: "Stopped • No account created"
         }
@@ -1570,7 +1621,9 @@ class EliteViewModel(
             slotIndex = 0,
             flagEmoji = if (createdCount > 0) "✅" else "⚠️",
             title = if (createdCount > 0) summary else "Creation Stopped • No Account",
-            detail = if (createdCount > 0) {
+            detail = if (shouldAutoForget) {
+                "Auto Forget (SMS only) launching automatically for created accounts"
+            } else if (createdCount > 0) {
                 "OTP monitoring stays active for created accounts even after Stop or app exit"
             } else {
                 firstSlotError ?: "Check range or connection and try again"
@@ -1592,6 +1645,29 @@ class EliteViewModel(
             )
         }
         onAutoStoppedAfterCreation?.invoke(createdCount, summary)
+
+        if (shouldAutoForget && !_forgetState.value.isActive) {
+            autoForgetAfterCreateJob?.cancel()
+            autoForgetAfterCreateJob = viewModelScope.launch(vmExceptionHandler) {
+                delay(1200L)
+                val nowSec = System.currentTimeMillis() / 1000L
+                val activeList = localStore.createdAccounts.value.filter { rec ->
+                    !rec.isExpired && (rec.expiresAtSec <= 0L || nowSec < rec.expiresAtSec)
+                }
+                val batchTargets = if (createdBatchNoPlus.isNotEmpty()) {
+                    activeList.filter { it.noPlusNumber.filter { ch -> ch.isDigit() } in createdBatchNoPlus }
+                } else {
+                    emptyList()
+                }
+                val queueToRun = batchTargets.ifEmpty { activeList }
+                if (queueToRun.isNotEmpty() && !_autoCreateState.value.isActive && !_forgetState.value.isActive) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        startForgetQueue(customQueue = queueToRun)
+                        onAutoForgetLaunched?.invoke()
+                    }
+                }
+            }
+        }
     }
 
     fun startOneTapAutoCreate(
@@ -1722,6 +1798,7 @@ class EliteViewModel(
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         otpPollingJob?.cancel()
+        autoForgetAfterCreateJob?.cancel()
         batchAllocationComplete = false
         seenOtpKeys.clear()
         resendRequestedAtSec = 0L
@@ -2445,6 +2522,7 @@ class EliteViewModel(
     fun cancelActiveNumber() {
         otpPollingJob?.cancel()
         otpPollingJob = null
+        autoForgetAfterCreateJob?.cancel()
         batchAllocationComplete = false
         // Keep OtpWatchService & fallback OTP pollers alive for accounts already created so arriving OTPs still show in ID
         appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
@@ -2469,9 +2547,440 @@ class EliteViewModel(
         )
     }
 
+    fun startForgetQueue(
+        startFromRecord: CreatedAccountRecord? = null,
+        customQueue: List<CreatedAccountRecord>? = null,
+        onError: (String) -> Unit = {}
+    ) {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val all = localStore.createdAccounts.value
+        val activeAccounts = all.filter { rec ->
+            !rec.isExpired && (rec.expiresAtSec <= 0L || nowSec < rec.expiresAtSec)
+        }
+        if (all.isEmpty() && customQueue.isNullOrEmpty()) {
+            onError("No created accounts in ID Vault yet")
+            return
+        }
+        if (activeAccounts.isEmpty() && customQueue.isNullOrEmpty()) {
+            onError("All created numbers expired — cannot receive new Forget OTP")
+            return
+        }
+
+        val queue = if (!customQueue.isNullOrEmpty()) {
+            customQueue.filter { rec ->
+                !rec.isExpired && (rec.expiresAtSec <= 0L || nowSec < rec.expiresAtSec)
+            }
+        } else if (startFromRecord != null) {
+            val targetExpired = startFromRecord.isExpired ||
+                (startFromRecord.expiresAtSec > 0L && nowSec >= startFromRecord.expiresAtSec)
+            if (targetExpired) {
+                onError("This number (${startFromRecord.number}) already expired")
+                return
+            }
+            val startIdx = activeAccounts.indexOfFirst {
+                it.noPlusNumber == startFromRecord.noPlusNumber
+            }.coerceAtLeast(0)
+            activeAccounts.drop(startIdx)
+        } else {
+            activeAccounts
+        }
+        if (queue.isEmpty()) {
+            onError("No active accounts available for Forget")
+            return
+        }
+
+        autoForgetAfterCreateJob?.cancel()
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
+        _forgetState.value = ForgetSessionState(
+            isActive = true,
+            queue = queue,
+            currentIndex = 0,
+            phaseStatus = "Starting Auto Forget #1/${queue.size}...",
+            isPausedForCaptcha = false,
+            isWaitingOtp = false
+        )
+        runCurrentForgetAccount()
+    }
+
+    private fun runCurrentForgetAccount() {
+        val state = _forgetState.value
+        if (!state.isActive) return
+        val rec = state.currentAccount
+        if (rec == null) {
+            finishForgetQueue()
+            return
+        }
+
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
+        forgetSmsRequestedAtSec = 0L
+        val cleanNoPlus = rec.noPlusNumber.filter { it.isDigit() }
+        appContext?.let { OtpWatchService.stopWatchingNumber(it, cleanNoPlus) }
+
+        _forgetState.update {
+            it.copy(
+                phaseStatus = "Preparing ${rec.number}...",
+                isPausedForCaptcha = false,
+                captchaHint = "",
+                isWaitingOtp = false,
+                error = null
+            )
+        }
+        appendConsoleLog(
+            slotIndex = 0,
+            number = rec.number,
+            flagEmoji = rec.flagEmoji,
+            title = "Forget Account #${state.currentIndex + 1}/${state.queue.size}",
+            detail = "Opening FB Recover (SMS-only) for ${rec.number}",
+            level = ConsoleLogLevel.INFO
+        )
+
+        forgetOtpJob = viewModelScope.launch(vmExceptionHandler) {
+            val preExistingKeys = mutableSetOf<String>()
+            val snapshotKeys = when (rec.sourcePanel) {
+                1 -> smsLyticApi.snapshotExistingSmsKeys(cleanNoPlus)
+                2 -> cloud2009Api.snapshotExistingSmsKeys(cleanNoPlus)
+                else -> arzenApi.snapshotExistingSmsKeys(rec.rentalId, cleanNoPlus)
+            }
+            preExistingKeys.addAll(snapshotKeys)
+            if (rec.otp.isNotBlank() && snapshotKeys.isEmpty() && rec.sourcePanel == 0) {
+                preExistingKeys.add("otp:${rec.otp.trim()}")
+            }
+            var forgetStartSec = System.currentTimeMillis() / 1000L
+            var didSnapshotAfterSmsClick = false
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                onLaunchForgetForAccount?.invoke(rec)
+            }
+
+            val expMs = if (rec.expiresAtSec > 0L) {
+                rec.expiresAtSec * 1000L
+            } else {
+                System.currentTimeMillis() + 1_200_000L
+            }
+
+            while (kotlinx.coroutines.currentCoroutineContext().isActive &&
+                _forgetState.value.isActive &&
+                _forgetState.value.currentAccount?.noPlusNumber == rec.noPlusNumber &&
+                System.currentTimeMillis() < expMs
+            ) {
+                if (!_forgetState.value.isWaitingOtp) {
+                    delay(350L)
+                    continue
+                }
+                if (!didSnapshotAfterSmsClick) {
+                    didSnapshotAfterSmsClick = true
+                    val latestKeys = when (rec.sourcePanel) {
+                        1 -> smsLyticApi.snapshotExistingSmsKeys(cleanNoPlus)
+                        2 -> cloud2009Api.snapshotExistingSmsKeys(cleanNoPlus)
+                        else -> arzenApi.snapshotExistingSmsKeys(rec.rentalId, cleanNoPlus)
+                    }
+                    preExistingKeys.addAll(latestKeys)
+                    val reqSec = forgetSmsRequestedAtSec
+                    if (reqSec > 0L) {
+                        forgetStartSec = reqSec - 2L
+                    }
+                }
+                if (rec.sourcePanel == 0) {
+                    val updated = arzenApi.pollNumberOtp(
+                        rentalId = rec.rentalId,
+                        numberId = rec.numberId,
+                        noPlusNumber = cleanNoPlus,
+                        waitSeconds = 10,
+                        ignoreKeys = preExistingKeys
+                    ).getOrNull()
+                    if (updated != null) {
+                        val cleanOtp = updated.otp.trim()
+                            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                            .orEmpty()
+                        val cleanMsg = updated.message.trim()
+                            .takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                            .orEmpty()
+                        val extracted = cleanOtp.ifBlank {
+                            Regex("""\b(\d{4,8})\b""").find(cleanMsg)?.groupValues?.getOrNull(1).orEmpty()
+                        }
+                        if (extracted.isNotBlank()) {
+                            onFreshForgetOtpArrived(rec, extracted, cleanMsg)
+                            return@launch
+                        } else if (updated.status in listOf("cancelled", "expired", "failed", "refunded")) {
+                            localStore.markCreatedAccountExpired(cleanNoPlus, updated.status.replaceFirstChar { it.uppercase() })
+                            onForgetAccountSkipped("Number ${updated.status} — skipping...")
+                            return@launch
+                        }
+                    }
+                    delay(1200L)
+                } else {
+                    val updatedSl = if (rec.sourcePanel == 1) {
+                        smsLyticApi.pollNumberOtp(
+                            numberWithoutPlus = cleanNoPlus,
+                            waitSeconds = 12,
+                            ignoreKeys = preExistingKeys,
+                            minTimestampSec = forgetStartSec
+                        ).getOrNull()
+                    } else {
+                        cloud2009Api.pollNumberOtp(
+                            numberWithoutPlus = cleanNoPlus,
+                            waitSeconds = 12,
+                            ignoreKeys = preExistingKeys,
+                            minTimestampSec = forgetStartSec
+                        ).getOrNull()
+                    }
+                    val cleanSlOtp = updatedSl?.otp?.trim()
+                        ?.takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                        .orEmpty()
+                    val cleanSlMsg = updatedSl?.message?.trim()
+                        ?.takeUnless { it.equals("null", true) || it.equals("undefined", true) }
+                        .orEmpty()
+                    if (updatedSl != null && cleanSlOtp.isNotBlank()) {
+                        onFreshForgetOtpArrived(rec, cleanSlOtp, cleanSlMsg)
+                        return@launch
+                    }
+                    delay(300L)
+                }
+            }
+
+            if (System.currentTimeMillis() >= expMs &&
+                _forgetState.value.isActive &&
+                _forgetState.value.currentAccount?.noPlusNumber == rec.noPlusNumber
+            ) {
+                localStore.markCreatedAccountExpired(cleanNoPlus, "Expired")
+                onForgetAccountSkipped("Number expired — moving to next...")
+            }
+        }
+    }
+
+    private fun onFreshForgetOtpArrived(
+        rec: CreatedAccountRecord,
+        otp: String,
+        message: String
+    ) {
+        val state = _forgetState.value
+        if (!state.isActive || state.currentAccount?.noPlusNumber != rec.noPlusNumber) return
+
+        val cleanNoPlus = rec.noPlusNumber.filter { it.isDigit() }
+        localStore.updateCreatedAccountOtp(cleanNoPlus, otp, "Forget OTP: $otp")
+        localStore.savePendingAutoCopyOtp(otp = otp, fullNumber = rec.number, alreadyCopied = true)
+
+        val nowSec = System.currentTimeMillis() / 1000L
+        recordToHistory(
+            number = ArzenNumberData(
+                id = rec.numberId,
+                number = rec.number,
+                fullNumber = rec.number,
+                nationalNumber = cleanNoPlus,
+                noPlusNumber = cleanNoPlus,
+                dial = rec.dialCode,
+                country = rec.country,
+                operator = "Facebook",
+                service = "Facebook Forget",
+                status = "success",
+                otp = otp,
+                message = message,
+                range = if (cleanNoPlus.length >= 4) "${cleanNoPlus.take(4)}XXX" else "",
+                createdAt = nowSec,
+                expiresAt = rec.expiresAtSec.takeIf { it > 0L } ?: (nowSec + 1200L),
+                rentalId = rec.rentalId
+            ),
+            sourcePanel = rec.sourcePanel,
+            otp = otp,
+            message = message
+        )
+        appendConsoleLog(
+            slotIndex = 0,
+            number = rec.number,
+            flagEmoji = rec.flagEmoji,
+            title = "Forget OTP Arrived: $otp",
+            detail = "SMS OTP received on ${rec.number} — Switching next...",
+            level = ConsoleLogLevel.SUCCESS
+        )
+
+        onForgetOtpArrived?.invoke(rec, otp)
+        _forgetState.update {
+            it.copy(
+                completedCount = it.completedCount + 1,
+                lastOtp = otp,
+                lastOtpNumber = rec.number,
+                isPausedForCaptcha = false,
+                isWaitingOtp = false,
+                phaseStatus = "OTP $otp arrived! Taking next number..."
+            )
+        }
+
+        forgetAdvanceJob?.cancel()
+        forgetAdvanceJob = viewModelScope.launch(vmExceptionHandler) {
+            delay(1000L)
+            advanceForgetQueue()
+        }
+    }
+
+    fun onForgetPhaseUpdate(phase: String) {
+        if (phase.isBlank()) return
+        _forgetState.update { cur ->
+            if (!cur.isActive) cur else cur.copy(phaseStatus = phase)
+        }
+    }
+
+    fun onForgetCaptchaStateUpdate(paused: Boolean, hint: String) {
+        _forgetState.update { cur ->
+            if (!cur.isActive) cur
+            else cur.copy(
+                isPausedForCaptcha = paused,
+                captchaHint = if (paused) hint.ifBlank { "Complete CAPTCHA below — auto-resumes right after" } else "",
+                phaseStatus = if (paused) "CAPTCHA — Solve below to continue" else "CAPTCHA solved — selecting SMS..."
+            )
+        }
+    }
+
+    fun onForgetSmsRequestedUpdate() {
+        if (forgetSmsRequestedAtSec == 0L) {
+            forgetSmsRequestedAtSec = System.currentTimeMillis() / 1000L
+        }
+        _forgetState.update { cur ->
+            if (!cur.isActive) cur
+            else cur.copy(
+                isPausedForCaptcha = false,
+                isWaitingOtp = true,
+                phaseStatus = "SMS OTP requested • Waiting OTP..."
+            )
+        }
+    }
+
+    fun onForgetCodeScreenUpdate() {
+        if (forgetSmsRequestedAtSec == 0L) {
+            forgetSmsRequestedAtSec = System.currentTimeMillis() / 1000L
+        }
+        _forgetState.update { cur ->
+            if (!cur.isActive) cur
+            else cur.copy(
+                isPausedForCaptcha = false,
+                isWaitingOtp = true,
+                phaseStatus = "SMS Code sent • Waiting OTP..."
+            )
+        }
+    }
+
+    fun onForgetAccountSkipped(reason: String) {
+        val state = _forgetState.value
+        if (!state.isActive) return
+        val curRec = state.currentAccount
+        appendConsoleLog(
+            slotIndex = 0,
+            number = curRec?.number.orEmpty(),
+            flagEmoji = curRec?.flagEmoji ?: "⏭️",
+            title = "Forget Skipped",
+            detail = reason,
+            level = ConsoleLogLevel.WARNING
+        )
+        _forgetState.update {
+            it.copy(
+                skippedCount = it.skippedCount + 1,
+                isPausedForCaptcha = false,
+                isWaitingOtp = false,
+                phaseStatus = reason
+            )
+        }
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
+        forgetAdvanceJob = viewModelScope.launch(vmExceptionHandler) {
+            delay(1000L)
+            advanceForgetQueue()
+        }
+    }
+
+    fun onForgetRateLimit(reason: String) {
+        val state = _forgetState.value
+        if (!state.isActive) return
+        appendConsoleLog(
+            slotIndex = 0,
+            number = state.currentAccount?.number.orEmpty(),
+            flagEmoji = "⚠️",
+            title = "Forget Rate Limited",
+            detail = reason,
+            level = ConsoleLogLevel.ERROR
+        )
+        _forgetState.update {
+            it.copy(
+                isPausedForCaptcha = false,
+                phaseStatus = reason,
+                error = reason
+            )
+        }
+    }
+
+    fun skipCurrentForgetAccount() {
+        if (!_forgetState.value.isActive) return
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
+        _forgetState.update {
+            it.copy(
+                skippedCount = it.skippedCount + 1,
+                isPausedForCaptcha = false,
+                isWaitingOtp = false,
+                error = null
+            )
+        }
+        advanceForgetQueue()
+    }
+
+    fun retryCurrentForgetAccount() {
+        if (!_forgetState.value.isActive) return
+        runCurrentForgetAccount()
+    }
+
+    private fun advanceForgetQueue() {
+        val cur = _forgetState.value
+        if (!cur.isActive) return
+        val nextIdx = cur.currentIndex + 1
+        if (nextIdx >= cur.queue.size) {
+            finishForgetQueue()
+        } else {
+            _forgetState.update {
+                it.copy(
+                    currentIndex = nextIdx,
+                    isPausedForCaptcha = false,
+                    captchaHint = "",
+                    isWaitingOtp = false,
+                    error = null
+                )
+            }
+            runCurrentForgetAccount()
+        }
+    }
+
+    private fun finishForgetQueue() {
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
+        val done = _forgetState.value.completedCount
+        val skipped = _forgetState.value.skippedCount
+        _forgetState.update {
+            it.copy(
+                isActive = false,
+                isPausedForCaptcha = false,
+                captchaHint = "",
+                isWaitingOtp = false,
+                phaseStatus = "Finished • $done OTP(s) received"
+            )
+        }
+        onForgetQueueCompleted?.invoke(done, skipped)
+    }
+
+    fun stopForgetQueue() {
+        autoForgetAfterCreateJob?.cancel()
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
+        _forgetState.value = ForgetSessionState(
+            isActive = false,
+            phaseStatus = "Forget stopped"
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
         otpPollingJob?.cancel()
+        autoForgetAfterCreateJob?.cancel()
+        forgetOtpJob?.cancel()
+        forgetAdvanceJob?.cancel()
         slotOtpJobs.values.forEach { it.cancel() }
         consolePollingJob?.cancel()
         smsLyticConsolePollingJob?.cancel()

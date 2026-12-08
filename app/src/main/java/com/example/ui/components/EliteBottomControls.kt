@@ -95,6 +95,9 @@ fun EliteBottomControls(
     isDesktopMode: Boolean,
     isTwoXSpeed: Boolean,
     isRunningSession: Boolean,
+    autoForgetEnabled: Boolean = true,
+    isForgetRunning: Boolean = false,
+    createdIdsCount: Int = 0,
     customPasswordPreview: String,
     autoVirtualNameEnabled: Boolean,
     selectedRange: FacebookRangeItem?,
@@ -107,6 +110,8 @@ fun EliteBottomControls(
     onCopyUid: () -> Unit,
     onCopyCookies: () -> Unit,
     onToggleTwoXSpeed: (Boolean) -> Unit,
+    onToggleAutoForget: (Boolean) -> Unit = {},
+    onRunForgetNow: () -> Unit = {},
     onOpenAutoSetup: () -> Unit,
     onOpenRangesSheet: () -> Unit,
     onStartAutoCreate: () -> Unit,
@@ -333,6 +338,59 @@ fun EliteBottomControls(
                                     height = 40.dp,
                                     textSize = 10.5.sp,
                                     modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            // Auto Forget Controls Row: Toggle After-Create + Quick Start
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TelegramStyleButton(
+                                    text = if (autoForgetEnabled) "Auto Forget: ON" else "Auto Forget: OFF",
+                                    onClick = { onToggleAutoForget(!autoForgetEnabled) },
+                                    emojiOrIcon = if (autoForgetEnabled) "⚡" else "⏸️",
+                                    gradientColors = if (autoForgetEnabled) {
+                                        listOf(Color(0xFF9A3412), Color(0xFFD97706))
+                                    } else {
+                                        listOf(Color(0xFF374151), Color(0xFF4B5563))
+                                    },
+                                    borderColor = if (autoForgetEnabled) AmberGold else HairlineBorder,
+                                    cornerRadius = 11.dp,
+                                    height = 42.dp,
+                                    textSize = 11.sp,
+                                    horizontalPadding = 8.dp,
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .testTag("bottom_auto_forget_toggle_button")
+                                )
+
+                                TelegramStyleButton(
+                                    text = if (isForgetRunning) {
+                                        "Forget LIVE"
+                                    } else if (createdIdsCount > 0) {
+                                        "Forget Now ($createdIdsCount)"
+                                    } else {
+                                        "Forget Now"
+                                    },
+                                    onClick = {
+                                        toolsExpanded = false
+                                        onRunForgetNow()
+                                    },
+                                    emojiOrIcon = "🔄",
+                                    gradientColors = if (isForgetRunning) {
+                                        listOf(Color(0xFF065F46), Color(0xFF10B981))
+                                    } else {
+                                        listOf(Color(0xFF7C3AED), Color(0xFFDB2777))
+                                    },
+                                    borderColor = if (isForgetRunning) EmeraldBright else SoftVioletBright,
+                                    cornerRadius = 11.dp,
+                                    height = 42.dp,
+                                    textSize = 11.sp,
+                                    horizontalPadding = 8.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("bottom_run_forget_now_button")
                                 )
                             }
                         }

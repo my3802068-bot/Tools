@@ -86,11 +86,13 @@ fun AutoCreateSetupSheet(
     customPassword: String,
     autoVirtualNameEnabled: Boolean,
     freshCheckEnabled: Boolean,
+    autoForgetEnabled: Boolean = true,
     virtualIdentity: VirtualIdentity,
     selectedRange: FacebookRangeItem?,
     onSavePassword: (String) -> Unit,
     onToggleAutoVirtualName: (Boolean) -> Unit,
     onToggleFreshCheck: (Boolean) -> Unit,
+    onToggleAutoForget: (Boolean) -> Unit = {},
     onRegenerateVirtualName: () -> Unit,
     onUpdateManualName: (firstName: String, lastName: String) -> Unit,
     onOpenRangePicker: () -> Unit,
@@ -542,6 +544,76 @@ fun AutoCreateSetupSheet(
                             uncheckedTrackColor = SlateElevated
                         ),
                         modifier = Modifier.testTag("setup_fresh_check_switch")
+                    )
+                }
+            }
+
+            // 3b. Auto Forget After Create (SMS Only)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(
+                    1.dp,
+                    if (autoForgetEnabled) AmberGold.copy(alpha = 0.6f) else HairlineBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    if (autoForgetEnabled) AmberGold.copy(alpha = 0.18f) else SlateElevated
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = "Auto Forget After Create",
+                                tint = if (autoForgetEnabled) AmberSoft else SoftGray,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Auto Forget After Create",
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (autoForgetEnabled) {
+                                    "Automatically runs SMS-only Forget for created accounts"
+                                } else {
+                                    "Off — start Forget manually from ID Vault"
+                                },
+                                color = if (autoForgetEnabled) AmberSoft else SoftGray,
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Switch(
+                        checked = autoForgetEnabled,
+                        onCheckedChange = onToggleAutoForget,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = PureWhite,
+                            checkedTrackColor = AmberGold,
+                            uncheckedThumbColor = SoftGray,
+                            uncheckedTrackColor = SlateElevated
+                        ),
+                        modifier = Modifier.testTag("setup_auto_forget_switch")
                     )
                 }
             }

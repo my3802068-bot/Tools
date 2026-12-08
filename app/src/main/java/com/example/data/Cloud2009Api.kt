@@ -325,6 +325,33 @@ class Cloud2009Api {
         )
     }
 
+    suspend fun snapshotExistingSmsKeys(numberWithoutPlus: String): Set<String> = withContext(Dispatchers.IO) {
+        val cleanTarget = numberWithoutPlus.filter { it.isDigit() }
+        if (cleanTarget.isBlank()) return@withContext emptySet()
+        val keys = mutableSetOf<String>()
+        executeGet("/success-otp").onSuccess { root ->
+            val otps = root.optJSONObject("data")?.optJSONArray("otps") ?: return@onSuccess
+            for (i in 0 until otps.length()) {
+                val item = otps.optJSONObject(i) ?: continue
+                val num = item.optString("number", "").filter { it.isDigit() }
+                val matched = num.isNotBlank() && (
+                    num == cleanTarget ||
+                        (num.length >= 7 && cleanTarget.length >= 7 &&
+                            (cleanTarget.endsWith(num) || num.endsWith(cleanTarget)))
+                    )
+                if (!matched) continue
+                val msg = item.optString("message", "").trim()
+                val code = extractOtpCode(msg)
+                if (code.isBlank()) continue
+                val tsSec = normalizeUnixSeconds(item.optLong("time", 0L))
+                val otpId = item.optString("otp_id", "").trim()
+                keys.add("${otpId}_${tsSec}_${code}_${msg.take(24)}")
+                keys.add("${code}_${msg.take(24)}")
+            }
+        }
+        keys
+    }
+
     suspend fun pollNumberOtp(
         numberWithoutPlus: String,
         waitSeconds: Int = 25,

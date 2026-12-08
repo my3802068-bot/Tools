@@ -122,6 +122,8 @@ import com.example.ui.components.EliteTopBar
 import com.example.ui.components.FacebookAppHelper
 import com.example.ui.components.FacebookPaneView
 import com.example.ui.components.FacebookRangesSheet
+import com.example.ui.components.ForgetAccountController
+import com.example.ui.components.ForgetAccountOverlay
 import com.example.ui.components.IdAccountsOverlay
 import com.example.ui.components.LiveConsoleSheet
 import com.example.ui.components.LoginModeTopBar
@@ -356,6 +358,7 @@ fun EliteWorkspace(
     var showMusicSheet by remember { mutableStateOf(false) }
     var isIdVaultOpen by rememberSaveable { mutableStateOf(false) }
     var isLoginMode by rememberSaveable { mutableStateOf(false) }
+    var isForgetOverlayOpen by rememberSaveable { mutableStateOf(false) }
     var loginPrefillAccount by remember { mutableStateOf<CreatedAccountRecord?>(null) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
 
@@ -370,10 +373,12 @@ fun EliteWorkspace(
     val selectedPanel by eliteViewModel.selectedPanel.collectAsStateWithLifecycle()
     val autoCreateOnRangeSelect by eliteViewModel.autoCreateOnRangeSelect.collectAsStateWithLifecycle()
     val freshCheckEnabled by eliteViewModel.freshNumberCheckEnabled.collectAsStateWithLifecycle()
+    val autoForgetEnabled by eliteViewModel.autoForgetEnabled.collectAsStateWithLifecycle()
     val batchAccountCount by eliteViewModel.batchAccountCount.collectAsStateWithLifecycle()
     val accountSlots by eliteViewModel.accountSlots.collectAsStateWithLifecycle()
     val createdAccounts by eliteViewModel.createdAccounts.collectAsStateWithLifecycle()
     val autoCreateSession by eliteViewModel.autoCreateState.collectAsStateWithLifecycle()
+    val forgetState by eliteViewModel.forgetState.collectAsStateWithLifecycle()
     val customPassword by eliteViewModel.customPassword.collectAsStateWithLifecycle()
     val autoVirtualNameEnabled by eliteViewModel.autoVirtualNameEnabled.collectAsStateWithLifecycle()
     val virtualIdentity by eliteViewModel.virtualIdentity.collectAsStateWithLifecycle()
@@ -420,6 +425,8 @@ fun EliteWorkspace(
         }
     }
 
+    val forgetController = remember { ForgetAccountController(context) }
+
     // Keep Home cleanly as 1 active WebView pane while 1..5 batch accounts run sequentially and save into ID
     LaunchedEffect(Unit) {
         if (manager.accountCount != 1) {
@@ -427,9 +434,9 @@ fun EliteWorkspace(
         }
     }
 
-    // Home directly shows Facebook WebView(s) whenever ID vault or Login mode is not covering it
-    LaunchedEffect(isLoginMode, isIdVaultOpen) {
-        manager.setBrowserVisibility(!isLoginMode && !isIdVaultOpen)
+    // Home directly shows Facebook WebView(s) whenever ID vault, Login, or Forget mode is not covering it
+    LaunchedEffect(isLoginMode, isIdVaultOpen, isForgetOverlayOpen) {
+        manager.setBrowserVisibility(!isLoginMode && !isIdVaultOpen && !isForgetOverlayOpen)
     }
 
     LaunchedEffect(manager.accountCount, manager.lastActivePane) {
@@ -612,6 +619,63 @@ fun EliteWorkspace(
         }
     }
 
+    DisposableEffect(forgetController, eliteViewModel, manager) {
+        forgetController.onPhaseChanged = { phase ->
+            eliteViewModel.onForgetPhaseUpdate(phase)
+        }
+        forgetController.onCaptchaStateChanged = { paused, hint ->
+            eliteViewModel.onForgetCaptchaStateUpdate(paused, hint)
+        }
+        forgetController.onSmsOtpRequested = {
+            eliteViewModel.onForgetSmsRequestedUpdate()
+        }
+        forgetController.onCodeScreenReached = {
+            eliteViewModel.onForgetCodeScreenUpdate()
+        }
+        forgetController.onSmsUnavailable = { reason ->
+            eliteViewModel.onForgetAccountSkipped(reason)
+        }
+        forgetController.onAccountNotFound = { reason ->
+            eliteViewModel.onForgetAccountSkipped(reason)
+        }
+        forgetController.onRateLimit = { reason ->
+            eliteViewModel.onForgetRateLimit(reason)
+        }
+        eliteViewModel.onAutoForgetLaunched = {
+            isForgetOverlayOpen = true
+            showBanner("Account(s) created! Auto Forget started (SMS only)")
+        }
+        eliteViewModel.onLaunchForgetForAccount = { rec ->
+            forgetController.startForgetForNumber(
+                fullNumber = rec.number,
+                noPlusNumber = rec.noPlusNumber,
+                isDarkMode = manager.isDarkMode
+            )
+        }
+        eliteViewModel.onForgetOtpArrived = { rec, otp ->
+            manager.copyPlainText("Facebook Forget OTP", otp)
+            showBanner("Forget OTP $otp (${rec.number}) → Next ID!")
+        }
+        eliteViewModel.onForgetQueueCompleted = { done, skipped ->
+            forgetController.stopAutomation()
+            isForgetOverlayOpen = false
+            showBanner("Forget finished • $done OTP(s), $skipped skipped")
+        }
+        onDispose {
+            forgetController.onPhaseChanged = null
+            forgetController.onCaptchaStateChanged = null
+            forgetController.onSmsOtpRequested = null
+            forgetController.onCodeScreenReached = null
+            forgetController.onSmsUnavailable = null
+            forgetController.onAccountNotFound = null
+            forgetController.onRateLimit = null
+            eliteViewModel.onAutoForgetLaunched = null
+            eliteViewModel.onLaunchForgetForAccount = null
+            eliteViewModel.onForgetOtpArrived = null
+            eliteViewModel.onForgetQueueCompleted = null
+        }
+    }
+
     // Preserve active WebViews across 1..5 layout changes
     val paneContents = remember(manager) {
         List(5) { index ->
@@ -638,6 +702,13 @@ fun EliteWorkspace(
             showConsoleSheet -> showConsoleSheet = false
             showAutoSetupSheet -> showAutoSetupSheet = false
             showHistorySheet -> showHistorySheet = false
+            isForgetOverlayOpen -> {
+                if (!forgetController.goBack()) {
+                    forgetController.stopAutomation()
+                    eliteViewModel.stopForgetQueue()
+                    isForgetOverlayOpen = false
+                }
+            }
             isLoginMode -> {
                 if (!manager.goBackLoginWebView()) {
                     isLoginMode = false
@@ -683,7 +754,7 @@ fun EliteWorkspace(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(if (isLoginMode || isIdVaultOpen) 0f else 1f)
+                        .zIndex(if (isLoginMode || isIdVaultOpen || isForgetOverlayOpen) 0f else 1f)
                 ) {
                     EliteTopBar(
                         accountCount = manager.accountCount,
@@ -753,6 +824,9 @@ fun EliteWorkspace(
                         isDesktopMode = manager.isDesktopMode,
                         isTwoXSpeed = manager.isTwoXSpeed,
                         isRunningSession = autoCreateSession.isActive,
+                        autoForgetEnabled = autoForgetEnabled,
+                        isForgetRunning = forgetState.isActive,
+                        createdIdsCount = createdAccounts.size,
                         customPasswordPreview = customPassword,
                         autoVirtualNameEnabled = autoVirtualNameEnabled,
                         selectedRange = eliteViewModel.activeSelectedRange(),
@@ -781,6 +855,27 @@ fun EliteWorkspace(
                         onToggleTwoXSpeed = { enabled ->
                             manager.updateTwoXSpeed(enabled)
                             showBanner(if (enabled) "2× Speed Mode ON" else "2× Speed Mode OFF")
+                        },
+                        onToggleAutoForget = { enabled ->
+                            eliteViewModel.setAutoForgetEnabled(enabled)
+                            showBanner(if (enabled) "Auto Forget After Create ON" else "Auto Forget After Create OFF")
+                        },
+                        onRunForgetNow = {
+                            if (forgetState.isActive) {
+                                isForgetOverlayOpen = true
+                            } else {
+                                var hasErr = false
+                                eliteViewModel.startForgetQueue(
+                                    startFromRecord = null,
+                                    onError = { err ->
+                                        hasErr = true
+                                        showBanner(err)
+                                    }
+                                )
+                                if (!hasErr) {
+                                    isForgetOverlayOpen = true
+                                }
+                            }
                         },
                         onOpenAutoSetup = {
                             showAutoSetupSheet = true
@@ -929,6 +1024,7 @@ fun EliteWorkspace(
                     IdAccountsOverlay(
                         createdAccounts = createdAccounts,
                         watchedNumbers = watchedNumbers,
+                        isForgetRunning = forgetState.isActive,
                         onBackToHome = { isIdVaultOpen = false },
                         onClearAllIds = {
                             eliteViewModel.clearCreatedAccountsConsole()
@@ -939,6 +1035,36 @@ fun EliteWorkspace(
                         onOpenBlankLogin = {
                             loginPrefillAccount = null
                             isLoginMode = true
+                        },
+                        onStartBatchForget = {
+                            if (forgetState.isActive) {
+                                isForgetOverlayOpen = true
+                            } else {
+                                var hasError = false
+                                eliteViewModel.startForgetQueue(
+                                    startFromRecord = null,
+                                    onError = { err ->
+                                        hasError = true
+                                        showBanner(err)
+                                    }
+                                )
+                                if (!hasError) {
+                                    isForgetOverlayOpen = true
+                                }
+                            }
+                        },
+                        onStartForgetFromAccount = { rec ->
+                            var hasError = false
+                            eliteViewModel.startForgetQueue(
+                                startFromRecord = rec,
+                                onError = { err ->
+                                    hasError = true
+                                    showBanner(err)
+                                }
+                            )
+                            if (!hasError) {
+                                isForgetOverlayOpen = true
+                            }
                         },
                         onLoginAccount = { rec ->
                             manager.clearLoginSessionData {
@@ -970,6 +1096,37 @@ fun EliteWorkspace(
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(10f)
+                    )
+                }
+
+                // ==========================================================
+                // FORGET ACCOUNT OVERLAY (SMS-Only Sequential Recovery)
+                // ==========================================================
+                if (isForgetOverlayOpen) {
+                    ForgetAccountOverlay(
+                        forgetState = forgetState,
+                        controller = forgetController,
+                        isDarkMode = manager.isDarkMode,
+                        onFileChooserRequested = manager.onFileChooserRequested,
+                        onStopForget = {
+                            forgetController.stopAutomation()
+                            eliteViewModel.stopForgetQueue()
+                            isForgetOverlayOpen = false
+                            showBanner("Forget Account stopped")
+                        },
+                        onRetryCurrent = {
+                            eliteViewModel.retryCurrentForgetAccount()
+                        },
+                        onSkipCurrent = {
+                            eliteViewModel.skipCurrentForgetAccount()
+                        },
+                        onCopyOtp = { otp ->
+                            manager.copyPlainText("Facebook Forget OTP", otp)
+                            showBanner("Copied OTP $otp!")
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(12f)
                     )
                 }
             }
@@ -1059,12 +1216,13 @@ fun EliteWorkspace(
             }
         }
 
-        // Auto Create Setup Sheet (Custom Password + Auto Virtual Name + Fresh Number Check + Range Picker)
+        // Auto Create Setup Sheet (Custom Password + Auto Virtual Name + Fresh Number Check + Auto Forget + Range Picker)
         if (showAutoSetupSheet) {
             AutoCreateSetupSheet(
                 customPassword = customPassword,
                 autoVirtualNameEnabled = autoVirtualNameEnabled,
                 freshCheckEnabled = freshCheckEnabled,
+                autoForgetEnabled = autoForgetEnabled,
                 virtualIdentity = virtualIdentity,
                 selectedRange = eliteViewModel.activeSelectedRange(),
                 onSavePassword = { pwd ->
@@ -1076,6 +1234,9 @@ fun EliteWorkspace(
                 },
                 onToggleFreshCheck = { enabled ->
                     eliteViewModel.setFreshNumberCheckEnabled(enabled)
+                },
+                onToggleAutoForget = { enabled ->
+                    eliteViewModel.setAutoForgetEnabled(enabled)
                 },
                 onRegenerateVirtualName = {
                     eliteViewModel.regenerateVirtualIdentity()
