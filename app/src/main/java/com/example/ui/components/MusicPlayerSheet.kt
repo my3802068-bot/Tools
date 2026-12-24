@@ -145,7 +145,7 @@ fun MusicPlayerSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "E lite Background Music",
+                            text = "SN Tools Background Music",
                             color = PureWhite,
                             fontFamily = DisplayFontFamily,
                             fontSize = 17.sp,

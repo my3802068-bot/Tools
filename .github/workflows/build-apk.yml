@@ -89,19 +89,12 @@ jobs:
 
       - name: Configure API secret if provided
         env:
-          SL_VIRTUAL_NUMBER_API_KEY_SECRET: ${{ secrets.SL_VIRTUAL_NUMBER_API_KEY }}
-          TELEGRAM_BOT_TOKEN_SECRET: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          BOT_TOKEN_SECRET: ${{ secrets.BOT_TOKEN }}
+          NEXOR_API_KEY_SECRET: ${{ secrets.NEXOR_API_KEY }}
         run: |
           if [ ! -f "./.env" ]; then
-            CLEAN_SL="$(printf '%s' "$SL_VIRTUAL_NUMBER_API_KEY_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            if [ -n "$CLEAN_SL" ]; then
-              printf 'SL_VIRTUAL_NUMBER_API_KEY=%s\n' "$CLEAN_SL" >> ./.env
-            fi
-            RAW_TG="${TELEGRAM_BOT_TOKEN_SECRET:-$BOT_TOKEN_SECRET}"
-            CLEAN_TG="$(printf '%s' "$RAW_TG" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            if [ -n "$CLEAN_TG" ]; then
-              printf 'TELEGRAM_BOT_TOKEN=%s\n' "$CLEAN_TG" >> ./.env
+            CLEAN_NEXOR="$(printf '%s' "$NEXOR_API_KEY_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ -n "$CLEAN_NEXOR" ]; then
+              printf 'NEXOR_API_KEY=%s\n' "$CLEAN_NEXOR" >> ./.env
             fi
           fi
           if [ -f "./.env" ]; then

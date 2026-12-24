@@ -1,6 +1,6 @@
 {
-  "name": "E lite",
-  "description": "E lite multi-account Facebook workspace with 1-3 panes, Auto Mode sync, 2x speed, UID & Cookies copy, Dark/Desktop toggles, and Facebook app force selector.",
+  "name": "SN Tools",
+  "description": "SN Tools auto account workspace with configurable account count and password, 5x auto resend code, unlimited isolated browser tabs, Proxy Override, Nexor IPRN number verification, live OTP display, History analytics, and Admin Call Number inbox.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
