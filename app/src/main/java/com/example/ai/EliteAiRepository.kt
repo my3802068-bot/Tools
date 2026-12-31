@@ -26,8 +26,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "EliteAiRepository"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 25_000L
+private const val MAX_HISTORY_MESSAGES = 14
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
@@ -45,12 +46,19 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 class EliteAiRepository(
     private val context: Context? = null
 ) {
-    private val primaryModelName = "gemini-4-hydrogen"
-    private val fallbackModelName = "gemini-3.5-flash-lite"
+    // Latency-sensitive interactive chat: ultra-fast Flash-Lite primary with Hydrogen failover.
+    private val primaryModelName = "gemini-3.5-flash-lite"
+    private val fallbackModelName = "gemini-4-hydrogen"
 
     private val conversationHistory = mutableListOf<Content>()
     @Volatile
     private var latestTopRangesContext: String = ""
+    @Volatile
+    private var cachedModelsKey: String? = null
+    @Volatile
+    private var cachedPrimaryModel: GenerativeModel? = null
+    @Volatile
+    private var cachedFallbackModel: GenerativeModel? = null
 
     fun updateTopRangesContext(topRanges: List<TopRangeInsight>) {
         if (topRanges.isEmpty()) return
@@ -69,7 +77,7 @@ class EliteAiRepository(
             text(
                 """
                 You are "E lite AI", the built-in smart assistant inside the E lite Android app (developed by Shakib, @shakib_Ahmed_007).
-                Respond clearly, concisely, and helpfully in the user's language (Bengali, Banglish, or English).
+                Respond immediately, concisely, and helpfully in the user's language (Bengali, Banglish, or English). Keep answers short and direct unless the user asks for full details.
                 
                 STRICT PRIVACY & DISPLAY RULES (MANDATORY):
                 - NEVER reveal, explain, discuss, or give any hint about activation API keys, 6-digit device keys, how keys are approved, owner key approval shortcuts, or login/owner passwords. If the user asks anything about keys, approval, or passwords, politely decline in Bengali: "দুঃখিত, সিকিউরিটি কারণে অ্যাপের Key, Approval বা Password সম্পর্কে কোনো তথ্য AI থেকে শেয়ার করা হয় না।"
@@ -99,20 +107,44 @@ class EliteAiRepository(
         }
     }
 
-    private fun createModel(modelName: String, thinkingLevel: ThinkingLevel): GenerativeModel {
-        val config = generationConfig {
-            temperature = 0.6f
-            topP = 0.95f
-            maxOutputTokens = 1024
-            thinkingConfig = thinkingConfig {
-                this.thinkingLevel = thinkingLevel
+    private fun getOrCreateModel(modelName: String, thinkingLevel: ThinkingLevel): GenerativeModel {
+        val key = latestTopRangesContext
+        if (cachedModelsKey != key) {
+            synchronized(this) {
+                if (cachedModelsKey != key) {
+                    cachedPrimaryModel = null
+                    cachedFallbackModel = null
+                    cachedModelsKey = key
+                }
             }
         }
-        return Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-            modelName = modelName,
-            generationConfig = config,
-            systemInstruction = buildSystemInstruction()
-        )
+        val cached = if (modelName == primaryModelName) cachedPrimaryModel else cachedFallbackModel
+        if (cached != null) return cached
+
+        return synchronized(this) {
+            val existing = if (modelName == primaryModelName) cachedPrimaryModel else cachedFallbackModel
+            if (existing != null) return@synchronized existing
+
+            val config = generationConfig {
+                temperature = 0.55f
+                topP = 0.9f
+                maxOutputTokens = 768
+                thinkingConfig = thinkingConfig {
+                    this.thinkingLevel = thinkingLevel
+                }
+            }
+            val created = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+                modelName = modelName,
+                generationConfig = config,
+                systemInstruction = buildSystemInstruction()
+            )
+            if (modelName == primaryModelName) {
+                cachedPrimaryModel = created
+            } else {
+                cachedFallbackModel = created
+            }
+            created
+        }
     }
 
     private fun startModelChat(model: GenerativeModel): Chat {
@@ -168,8 +200,8 @@ class EliteAiRepository(
         var lastError: Throwable? = null
 
         val attempts = listOf(
-            Triple(primaryModelName, ThinkingLevel.LOW, PRIMARY_TIMEOUT_MS),
-            Triple(fallbackModelName, ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
+            Triple(primaryModelName, ThinkingLevel.MINIMAL, PRIMARY_TIMEOUT_MS),
+            Triple(fallbackModelName, ThinkingLevel.LOW, FALLBACK_TIMEOUT_MS)
         )
 
         for ((index, attempt) in attempts.withIndex()) {
@@ -178,7 +210,7 @@ class EliteAiRepository(
             val hasNextAttempt = index < attempts.lastIndex
             assistantAccumulator.clear()
             try {
-                val model = createModel(modelName, level)
+                val model = getOrCreateModel(modelName, level)
                 val chat = startModelChat(model)
                 val responseFlow = chat.sendMessageStream(cleanPrompt)
 
@@ -226,10 +258,8 @@ class EliteAiRepository(
 
         conversationHistory.add(content(role = "user") { text(cleanPrompt) })
         conversationHistory.add(content(role = "model") { text(assistantAccumulator.toString()) })
-        if (conversationHistory.size > 24) {
-            while (conversationHistory.size > 24) {
-                conversationHistory.removeAt(0)
-            }
+        while (conversationHistory.size > MAX_HISTORY_MESSAGES) {
+            conversationHistory.removeAt(0)
         }
     }
 
