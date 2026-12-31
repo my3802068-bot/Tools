@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
@@ -16,33 +18,91 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
-fun ensureFirebaseAppInitialized(context: Context): Boolean {
+data class FirebaseInitStatus(
+    val ready: Boolean,
+    val diagnostic: String
+)
+
+private fun readFirebaseStringResource(context: Context, name: String): String {
+    val packagesToCheck = linkedSetOf(
+        context.packageName,
+        runCatching { context.resources.getResourcePackageName(R.string.app_name) }.getOrDefault(""),
+        BuildConfig.APPLICATION_ID
+    ).filter { it.isNotBlank() }
+
+    for (pkg in packagesToCheck) {
+        val resId = context.resources.getIdentifier(name, "string", pkg)
+        if (resId != 0) {
+            val value = runCatching { context.getString(resId).trim() }.getOrDefault("")
+            if (value.isNotBlank()) return value
+        }
+    }
+    return ""
+}
+
+fun ensureFirebaseAppStatus(context: Context): FirebaseInitStatus {
     val appCtx = context.applicationContext ?: context
     if (FirebaseApp.getApps(appCtx).isNotEmpty()) {
-        return true
+        return FirebaseInitStatus(ready = true, diagnostic = "already_initialized")
     }
-    val appIdRes = appCtx.resources.getIdentifier("google_app_id", "string", appCtx.packageName)
-    val apiKeyRes = appCtx.resources.getIdentifier("google_api_key", "string", appCtx.packageName)
-    val hasAppId = appIdRes != 0 && runCatching { appCtx.getString(appIdRes).isNotBlank() }.getOrDefault(false)
-    val hasApiKey = apiKeyRes != 0 && runCatching { appCtx.getString(apiKeyRes).isNotBlank() }.getOrDefault(false)
-    if (!hasAppId || !hasApiKey) {
-        Log.e(
-            TAG,
-            "Firebase resources missing (google_app_id=$hasAppId, google_api_key=$hasApiKey) for ${appCtx.packageName}. Ensure app/google-services.json is included and matches applicationId."
-        )
-        return false
+
+    val pkg = appCtx.packageName
+    val resPkg = runCatching { appCtx.resources.getResourcePackageName(R.string.app_name) }.getOrDefault("none")
+    val appId = readFirebaseStringResource(appCtx, "google_app_id")
+    val apiKey = readFirebaseStringResource(appCtx, "google_api_key")
+    val projectId = readFirebaseStringResource(appCtx, "project_id")
+    val storageBucket = readFirebaseStringResource(appCtx, "google_storage_bucket")
+    val senderId = readFirebaseStringResource(appCtx, "gcm_defaultSenderId")
+    val dbUrl = readFirebaseStringResource(appCtx, "firebase_database_url")
+
+    val resSummary = "pkg=$pkg, resPkg=$resPkg, appId=${if (appId.isNotBlank()) "ok" else "missing"}, apiKey=${if (apiKey.isNotBlank()) "ok" else "missing"}, proj=${if (projectId.isNotBlank()) projectId else "missing"}"
+
+    // 1. Try standard Firebase resource initialization first
+    val stdInitError = try {
+        val initialized = FirebaseApp.initializeApp(appCtx)
+        if (initialized != null || FirebaseApp.getApps(appCtx).isNotEmpty()) {
+            return FirebaseInitStatus(ready = true, diagnostic = "initialized_default")
+        }
+        "initializeApp_returned_null"
+    } catch (t: Throwable) {
+        Log.e(TAG, "Default FirebaseApp.initializeApp threw ($resSummary)", t)
+        t.javaClass.simpleName + ":" + t.message.orEmpty().take(80)
     }
-    val initialized = FirebaseApp.initializeApp(appCtx)
-    if (initialized == null && FirebaseApp.getApps(appCtx).isEmpty()) {
-        Log.e(TAG, "FirebaseApp.initializeApp returned null for ${appCtx.packageName}.")
-        return false
+
+    // 2. Fallback: build FirebaseOptions explicitly from generated string resources (no hardcoded keys)
+    if (appId.isNotBlank() && apiKey.isNotBlank()) {
+        return try {
+            val builder = FirebaseOptions.Builder()
+                .setApplicationId(appId)
+                .setApiKey(apiKey)
+            if (projectId.isNotBlank()) builder.setProjectId(projectId)
+            if (storageBucket.isNotBlank()) builder.setStorageBucket(storageBucket)
+            if (senderId.isNotBlank()) builder.setGcmSenderId(senderId)
+            if (dbUrl.isNotBlank()) builder.setDatabaseUrl(dbUrl)
+            FirebaseApp.initializeApp(appCtx, builder.build())
+            FirebaseInitStatus(ready = true, diagnostic = "initialized_options")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Explicit FirebaseOptions initialization failed ($resSummary)", t)
+            FirebaseInitStatus(
+                ready = false,
+                diagnostic = "$resSummary, std=$stdInitError, optErr=${t.javaClass.simpleName}:${t.message.orEmpty().take(80)}"
+            )
+        }
     }
-    return true
+
+    Log.e(TAG, "Firebase resources missing ($resSummary, std=$stdInitError)")
+    return FirebaseInitStatus(ready = false, diagnostic = "$resSummary, std=$stdInitError")
+}
+
+fun ensureFirebaseAppInitialized(context: Context): Boolean {
+    return ensureFirebaseAppStatus(context).ready
 }
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (!ensureFirebaseAppInitialized(context)) {
+        val status = ensureFirebaseAppStatus(context)
+        if (!status.ready) {
+            Log.e(TAG, "Skipping App Check setup because FirebaseApp is not ready: ${status.diagnostic}")
             return
         }
 

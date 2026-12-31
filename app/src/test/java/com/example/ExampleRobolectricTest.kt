@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.ensureFirebaseAppStatus
 import com.example.data.ALLOWED_ACCOUNT_COUNTS
 import com.example.data.CountryFlagHelper
 import com.example.data.DEFAULT_CUSTOM_PASSWORD
@@ -285,5 +286,12 @@ class ExampleRobolectricTest {
         assertEquals("🇧🇩", CountryFlagHelper.flagFor("Bangladesh", "88017XXX"))
         assertEquals("🇨🇮", CountryFlagHelper.flagFor("Ivory Coast", "22501XXX"))
         assertEquals("🇹🇬", CountryFlagHelper.flagFor("", "22890XXX"))
+    }
+
+    @Test
+    fun `firebase app initialization succeeds from google services resources`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val status = ensureFirebaseAppStatus(context)
+        assertTrue("Expected Firebase ready, got: ${status.diagnostic}", status.ready)
     }
 }

@@ -112,7 +112,9 @@ jobs:
           if [ -f "./app/google-services.json" ] && grep -q 'com.aistudio.snfacebook.wbvx' "./app/google-services.json"; then
             echo "app/google-services.json verified for com.aistudio.snfacebook.wbvx."
           else
-            echo "WARNING: app/google-services.json is missing or does not contain com.aistudio.snfacebook.wbvx."
+            echo "::warning::app/google-services.json is missing or does not contain com.aistudio.snfacebook.wbvx! E lite AI will not work without it."
+            echo "### WARNING: Missing app/google-services.json" >> "$GITHUB_STEP_SUMMARY"
+            echo "E lite AI requires \`app/google-services.json\` matching \`com.aistudio.snfacebook.wbvx\`." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build debug APK

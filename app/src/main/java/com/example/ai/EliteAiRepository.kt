@@ -137,10 +137,10 @@ class EliteAiRepository(
     private fun ensureFirebaseReady() {
         val ctx = context?.applicationContext ?: context
         if (ctx != null) {
-            val ready = ensureFirebaseAppInitialized(ctx)
-            if (!ready) {
+            val status = ensureFirebaseAppStatus(ctx)
+            if (!status.ready) {
                 throw IllegalStateException(
-                    "এই APK বিল্ডে Firebase কনফিগারেশন (google-services.json) যুক্ত নেই। দয়া করে AI Studio থেকে বিল্ড করা APK ইনস্টল করুন অথবা বিল্ড করার আগে app/google-services.json ফাইলটি ঠিক করুন।"
+                    "এই APK বিল্ডে Firebase কনফিগারেশন পাওয়া যায়নি (${status.diagnostic})। দয়া করে AI Studio থেকে বিল্ড করা APK ইনস্টল করুন অথবা বিল্ড করার আগে app/google-services.json ফাইলটি ঠিক করুন।"
                 )
             }
         } else {
