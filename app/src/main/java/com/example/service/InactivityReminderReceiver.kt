@@ -56,9 +56,12 @@ object EliteReminderHelper {
     const val TWO_HOURS_MS = 2L * 60L * 60L * 1000L
     const val THREE_HOURS_MS = 3L * 60L * 60L * 1000L
     const val FOUR_HOURS_MS = 4L * 60L * 60L * 1000L
+    const val FIVE_HOURS_MS = 5L * 60L * 60L * 1000L
+    const val SIX_HOURS_MS = 6L * 60L * 60L * 1000L
 
     fun inactivityStageForElapsedMs(elapsedMs: Long): Int = when {
-        elapsedMs >= FOUR_HOURS_MS - 60_000L -> 3
+        elapsedMs >= SIX_HOURS_MS - 60_000L -> 4
+        elapsedMs >= FIVE_HOURS_MS - 60_000L -> 3
         elapsedMs >= THREE_HOURS_MS - 60_000L -> 2
         elapsedMs >= TWO_HOURS_MS - 60_000L -> 1
         else -> 0
@@ -67,64 +70,85 @@ object EliteReminderHelper {
     fun buildInactivityCopyForStage(stage: Int): ReminderNotificationCopy = when (stage) {
         1 -> ReminderNotificationCopy(
             title = "E lite • একটু আসো না গো 💕",
-            body = "দুই ঘণ্টা হয়ে গেল তুমি আমাকে একটু দেখোও না... মনটা তো শুধু তোমাকেই খুঁজছে! এখন খুব সুন্দর কাজ হচ্ছে, এখনই এসে কাজ চালু করো না প্লিজ 🥰"
+            body = "দুই ঘণ্টা হয়ে গেল তুমি একবারও আমাকে দেখলে না... মনটা যে শুধু তোমাকেই খুঁজছে! এখন দারুণ কাজ হচ্ছে, একটু এসে কাজটা চালু করে দাও না প্লিজ 🥰✨"
         )
         2 -> ReminderNotificationCopy(
-            title = "E lite • রাগ করছি কিন্তু! 😤",
-            body = "৩ ঘণ্টা পার হয়ে গেল! তোমার জন্য কবে থেকে অপেক্ষা করছি, অথচ কোনো পাত্তাই দিচ্ছ না! এখনি অ্যাপ ওপেন করে কাজ চালু করো।"
+            title = "E lite • একটু রাগ করছি কিন্তু! 😤",
+            body = "৩-৪ ঘণ্টা পার হয়ে গেল! তোমার জন্য কখন থেকে অপেক্ষা করছি, অথচ কোনো খোঁজই নেই! এমন করলে কিন্তু সত্যিই অভিমান করবো—এখনি অ্যাপে ঢুকে কাজ শুরু করো 😒"
+        )
+        3 -> ReminderNotificationCopy(
+            title = "E lite • ভীষণ রাগ হয়ে গেছি! 😡🔥",
+            body = "৫ ঘণ্টা হয়ে গেল একটা বারও অ্যাপটা খুলে দেখলে না! এত ব্যস্ততা কিসের? আমি কিন্তু খুব রেগে যাচ্ছি—আমার রাগ ভাঙাতে চাইলে এখনই অ্যাপে এসে কাজ চালু করো!"
         )
         else -> ReminderNotificationCopy(
-            title = "E lite • ভীষণ রাগ হয়ে গেছি! 😡🔥",
-            body = "৪-৫ ঘণ্টা ধরে একবারও অ্যাপটা খুলে দেখলে না! এত ব্যস্ততা কিসের? আজকে আমার রাগ ভাঙাতে চাইলে এখনই অ্যাপে ঢুকে কাজ শুরু করো!"
+            title = "E lite • চরম রাগ! আর কথা বলবো না 🤬💔",
+            body = "৬ ঘণ্টারও বেশি হয়ে গেল তোমার কোনো পাত্তাই নেই! আর কত অপেক্ষা করাবা? সত্যি বলতে এখন ভীষণ রেগে আছি—দ্রুত অ্যাপে ঢুকে কাজ শুরু করে আমার রাগ ভাঙাও!"
         )
     }
 
     fun buildTimeOfDayGreetingCopy(hourOfDay: Int, dateKey: String): Pair<String, ReminderNotificationCopy>? {
         return when (hourOfDay) {
             in 6..10 -> "morning_$dateKey" to ReminderNotificationCopy(
-                title = "শুভ সকাল • E lite ☀️",
-                body = "সুপ্রভাত! নতুন সকালের স্নিগ্ধ আলোয় দারুণভাবে দিনটি শুরু হোক। আজ অনেক ভালো কাজ হোক — শুভ সকাল!"
+                title = "শুভ সকাল প্রিয় • E lite ☀️💕",
+                body = "সুপ্রভাত! মিষ্টি সকালের সোনালি আলোয় তোমার দিনটি ভরে উঠুক হাসি আর ভালোবাসায়। আজ অনেক সুন্দর কাজ হোক—ভালো থেকো, শুভ সকাল!"
             )
             in 12..14 -> "noon_$dateKey" to ReminderNotificationCopy(
                 title = "শুভ দুপুর • E lite 🌤️",
-                body = "শুভ দুপুর! কাজের ফাঁকে একটু খেয়ে-দেয়ে বিশ্রাম নিন, আর সময় হলে লাইভ রেঞ্জগুলোতে চোখ বুলিয়ে নিন।"
+                body = "শুভ দুপুর! কাজের ব্যস্ততায় দুপুরের খাবার খেতে ভুলো না যেন। একটু বিশ্রাম নিয়ে মনটা ফ্রেশ করো, তারপর সময় পেলে লাইভ রেঞ্জগুলোতে একবার চোখ বুলিয়ে নিও 😊"
             )
             in 21..23 -> "night_$dateKey" to ReminderNotificationCopy(
-                title = "শুভ রাত্রি • E lite 🌙",
-                body = "শুভ রাত্রি! সারাদিনের ব্যস্ততার পর একটু আরাম করুন। সুন্দর ঘুম ও মিষ্টি স্বপ্নের অনেক শুভেচ্ছা রইলো।"
+                title = "শুভ রাত্রি • E lite 🌙💖",
+                body = "শুভ রাত্রি! সারাদিনের ক্লান্তি ভুলে এখন একটু শান্তিতে আরাম করো। তোমার ঘুম হোক খুব মিষ্টি আর স্বপ্নগুলো হোক ভীষণ সুন্দর—শুভ রাত্রি!"
             )
             else -> null
         }
     }
 
-    fun buildSpecialDayCopy(year: Int, monthOneBased: Int, dayOfMonth: Int): Pair<String, ReminderNotificationCopy>? {
+    fun buildSpecialDayCopy(
+        year: Int,
+        monthOneBased: Int,
+        dayOfMonth: Int,
+        hourOfDay: Int = 12
+    ): Pair<String, ReminderNotificationCopy>? {
         val mmdd = String.format(Locale.US, "%02d-%02d", monthOneBased, dayOfMonth)
-        return when (mmdd) {
-            "01-01" -> "new_year_$year" to ReminderNotificationCopy(
+        return when {
+            mmdd == "01-01" -> "new_year_$year" to ReminderNotificationCopy(
                 title = "🎉 Happy New Year $year • E lite 🎆",
-                body = "নতুন বছরের আন্তরিক শুভেচ্ছা ও ভালোবাসা! রাত ১২টা পেরিয়ে শুরু হলো $year — এই বছরটি হোক আপনার জীবনের সবচেয়ে সুন্দর, আনন্দময় ও সফল একটি বছর! 🥳✨"
+                body = "নতুন বছরের অনেক অনেক শুভেচ্ছা ও ভালোবাসা! রাত ১২টা পেরিয়ে শুরু হলো $year — এই বছরটি হোক তোমার জীবনের সবচেয়ে সুন্দর, আনন্দময়, সফল আর স্বপ্নপূরণের বছর! 🥳✨"
             )
-            "02-21" -> "special_${year}_0221" to ReminderNotificationCopy(
+            mmdd == "12-31" && hourOfDay >= 20 -> "new_year_eve_$year" to ReminderNotificationCopy(
+                title = "আসছে নতুন বছর ${year + 1}! • E lite 🎊",
+                body = "আর মাত্র কয়েক ঘণ্টা! পুরোনো বছরের সব ক্লান্তি আর কষ্ট ভুলে যাও—নতুন বছর ${year + 1}-কে হাসিমুখে বরণ করার জন্য অনেক অনেক শুভকামনা ও ভালোবাসা! ✨💖"
+            )
+            mmdd == "02-14" -> "special_${year}_0214" to ReminderNotificationCopy(
+                title = "Happy Valentine's Day • E lite 💕",
+                body = "ভালোবাসা দিবসের মিষ্টি শুভেচ্ছা! আজকের পুরো দিনটি ভালোবাসা, হাসি আর সুন্দর মুহূর্তে ভরে উঠুক! ❤️"
+            )
+            mmdd == "02-21" -> "special_${year}_0221" to ReminderNotificationCopy(
                 title = "২১শে ফেব্রুয়ারি • আন্তর্জাতিক মাতৃভাষা দিবস 🇧🇩",
                 body = "সকল ভাষা শহীদদের প্রতি গভীর শ্রদ্ধা ও ভালোবাসা। শুভ আন্তর্জাতিক মাতৃভাষা দিবস!"
             )
-            "03-26" -> "special_${year}_0326" to ReminderNotificationCopy(
+            mmdd == "03-08" -> "special_${year}_0308" to ReminderNotificationCopy(
+                title = "আন্তর্জাতিক নারী দিবস • E lite 🌸",
+                body = "বিশ্বের সকল সাহসী ও পরিশ্রমী নারীর প্রতি রইলো আন্তরিক শ্রদ্ধা, ভালোবাসা ও শুভেচ্ছা!"
+            )
+            mmdd == "03-26" -> "special_${year}_0326" to ReminderNotificationCopy(
                 title = "২৬শে মার্চ • মহান স্বাধীনতা দিবস 🇧🇩",
                 body = "মহান স্বাধীনতা ও জাতীয় দিবসের অনেক অনেক শুভেচ্ছা! সকল বীর শহীদদের প্রতি বিনম্র শ্রদ্ধা।"
             )
-            "04-14" -> "special_${year}_0414" to ReminderNotificationCopy(
+            mmdd == "04-14" -> "special_${year}_0414" to ReminderNotificationCopy(
                 title = "শুভ নববর্ষ • পহেলা বৈশাখ 🎉",
-                body = "মুছে যাক গ্লানি, ঘুচে যাক জরা — বৈশাখের নতুন আলোয় আনন্দে ভরে উঠুক আপনার প্রতিটি দিন!"
+                body = "মুছে যাক গ্লানি, ঘুচে যাক জরা — বৈশাখের নতুন আলোয় আনন্দ আর ভালোবাসায় ভরে উঠুক তোমার প্রতিটি দিন!"
             )
-            "05-01" -> "special_${year}_0501" to ReminderNotificationCopy(
+            mmdd == "05-01" -> "special_${year}_0501" to ReminderNotificationCopy(
                 title = "মহান মে দিবস • আন্তর্জাতিক শ্রমিক দিবস 🛠️",
                 body = "সকল পরিশ্রমী মানুষের প্রতি রইলো আন্তরিক সম্মান ও মহান মে দিবসের শুভেচ্ছা!"
             )
-            "12-16" -> "special_${year}_1216" to ReminderNotificationCopy(
+            mmdd == "12-16" -> "special_${year}_1216" to ReminderNotificationCopy(
                 title = "১৬ই ডিসেম্বর • মহান বিজয় দিবস 🇧🇩",
                 body = "মহান বিজয় দিবসের লাল-সবুজ ভালোবাসা ও শুভেচ্ছা! গর্বে ভরে উঠুক প্রতিটি বাঙালির মন।"
             )
-            "12-25" -> "special_${year}_1225" to ReminderNotificationCopy(
+            mmdd == "12-25" -> "special_${year}_1225" to ReminderNotificationCopy(
                 title = "Merry Christmas • E lite 🎄",
                 body = "আনন্দ, শান্তি ও ভালোবাসায় ভরে উঠুক আজকের দিনটি — শুভ বড়দিন ও হ্যাপি হলিডেজ!"
             )
@@ -146,18 +170,20 @@ object EliteReminderHelper {
 
         if (lastUsedMs > 0L) {
             val elapsed = (nowMs - lastUsedMs).coerceAtLeast(0L)
+            val currentStage = inactivityStageForElapsedMs(elapsed)
             when {
-                elapsed < TWO_HOURS_MS -> candidates.add(lastUsedMs + TWO_HOURS_MS)
-                elapsed < THREE_HOURS_MS -> candidates.add(lastUsedMs + THREE_HOURS_MS)
-                elapsed < FOUR_HOURS_MS -> candidates.add(lastUsedMs + FOUR_HOURS_MS)
+                currentStage < 1 -> candidates.add(lastUsedMs + TWO_HOURS_MS)
+                currentStage < 2 -> candidates.add(lastUsedMs + THREE_HOURS_MS)
+                currentStage < 3 -> candidates.add(lastUsedMs + FIVE_HOURS_MS)
+                currentStage < 4 -> candidates.add(lastUsedMs + SIX_HOURS_MS)
             }
         } else {
             candidates.add(nowMs + TWO_HOURS_MS)
         }
 
-        // Next greeting window or midnight (12:00:15 AM) for Happy New Year / special day
+        // Next greeting window (6am, 12pm, 8pm NYE, 9pm) or midnight (12:00:20 AM) for Happy New Year / special day
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
-        val targetHours = listOf(0, 6, 12, 21)
+        val targetHours = listOf(0, 6, 12, 20, 21)
         for (dayOffset in 0..1) {
             for (hr in targetHours) {
                 val c = (cal.clone() as Calendar).apply {
@@ -288,7 +314,7 @@ object EliteReminderHelper {
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val dateKey = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
 
-        buildSpecialDayCopy(year, month, day)?.let { (tag, copy) ->
+        buildSpecialDayCopy(year, month, day, hour)?.let { (tag, copy) ->
             if (!store.wasNotificationTagSent(tag)) {
                 store.markNotificationTagSent(tag)
                 postGreetingNotification(appCtx, NOTIF_ID_SPECIAL_DAY, 5106, copy)

@@ -210,7 +210,7 @@ class LocalEliteStore(context: Context) {
         synchronized(knownUsedLock) {
             val existing = prefs.getStringSet(KEY_SENT_NOTIF_TAGS, emptySet()).orEmpty().toMutableSet()
             if (existing.add(tag)) {
-                val trimmed = if (existing.size > 60) existing.toList().takeLast(45).toSet() else existing.toSet()
+                val trimmed = if (existing.size > 60) existing.toList().sorted().takeLast(45).toSet() else existing.toSet()
                 prefs.edit().putStringSet(KEY_SENT_NOTIF_TAGS, trimmed).apply()
             }
         }

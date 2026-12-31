@@ -91,6 +91,7 @@ jobs:
         env:
           UNIVERSALP_API_TOKEN_SECRET: ${{ secrets.UNIVERSALP_API_TOKEN }}
           ARZEN_SMS_API_KEY_SECRET: ${{ secrets.ARZEN_SMS_API_KEY }}
+          GOOGLE_SERVICES_JSON_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           CLEAN_TOKEN="$(printf '%s' "$UNIVERSALP_API_TOKEN_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           CLEAN_ARZEN="$(printf '%s' "$ARZEN_SMS_API_KEY_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -109,12 +110,40 @@ jobs:
           else
             echo "WARNING: ARZEN_SMS_API_KEY GitHub secret is not set; Source 1 will show API key missing."
           fi
-          if [ -f "./app/google-services.json" ] && grep -q 'com.aistudio.snfacebook.wbvx' "./app/google-services.json"; then
+
+          if [ ! -s "./app/google-services.json" ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON_SECRET" ]; then
+              mkdir -p ./app
+              TRIMMED_GS="$(printf '%s' "$GOOGLE_SERVICES_JSON_SECRET" | sed 's/^[[:space:]]*//')"
+              if printf '%s' "$TRIMMED_GS" | grep -q '^{'; then
+                printf '%s\n' "$GOOGLE_SERVICES_JSON_SECRET" > ./app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON_SECRET" | tr -d '\r\n[:space:]' | base64 -d > ./app/google-services.json
+              fi
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON GitHub Secret."
+            elif [ -s "./google-services.json" ]; then
+              mkdir -p ./app
+              cp ./google-services.json ./app/google-services.json
+              echo "Copied root google-services.json to app/google-services.json."
+            fi
+          fi
+
+          if [ -s "./app/google-services.json" ] && python3 -c "
+          import json, sys
+          d = json.load(open('./app/google-services.json'))
+          pkgs = [c.get('client_info', {}).get('android_client_info', {}).get('package_name') for c in d.get('client', [])]
+          print('google-services.json packages:', pkgs)
+          sys.exit(0 if 'com.aistudio.snfacebook.wbvx' in pkgs else 1)
+          "; then
             echo "app/google-services.json verified for com.aistudio.snfacebook.wbvx."
           else
-            echo "::warning::app/google-services.json is missing or does not contain com.aistudio.snfacebook.wbvx! E lite AI will not work without it."
-            echo "### WARNING: Missing app/google-services.json" >> "$GITHUB_STEP_SUMMARY"
-            echo "E lite AI requires \`app/google-services.json\` matching \`com.aistudio.snfacebook.wbvx\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::app/google-services.json is missing or invalid for com.aistudio.snfacebook.wbvx! Add app/google-services.json to the repo or set the GOOGLE_SERVICES_JSON GitHub Secret (raw JSON or base64)."
+            {
+              echo "### ERROR: Missing app/google-services.json"
+              echo "This GitHub Actions build cannot include Firebase AI config without \`app/google-services.json\` matching \`com.aistudio.snfacebook.wbvx\`."
+              echo "Fix: Upload \`app/google-services.json\` to the repo, OR add its content to **Settings → Secrets and variables → Actions → GOOGLE_SERVICES_JSON**."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
 
       - name: Build debug APK
@@ -163,6 +192,17 @@ jobs:
             *.apk) ;;
             *) echo "ERROR: File does not have .apk extension"; exit 1 ;;
           esac
+          python3 -c "
+          import sys, zipfile
+          apk = '$EXPECTED_APK'
+          with zipfile.ZipFile(apk) as z:
+              arsc = z.read('resources.arsc')
+              missing = [k for k in (b'google_app_id', b'google_api_key', b'project_id') if k not in arsc]
+              if missing:
+                  print('ERROR: APK is missing Firebase resources:', [m.decode() for m in missing])
+                  sys.exit(1)
+              print('Firebase resources verified inside APK (google_app_id, google_api_key, project_id).')
+          "
           echo "APK verified successfully: $EXPECTED_APK"
 
       - name: Upload debug APK artifact

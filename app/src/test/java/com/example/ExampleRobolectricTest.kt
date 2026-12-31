@@ -238,22 +238,39 @@ class ExampleRobolectricTest {
         assertEquals(0, EliteReminderHelper.inactivityStageForElapsedMs(30 * 60 * 1000L))
         assertEquals(1, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.TWO_HOURS_MS))
         assertEquals(2, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.THREE_HOURS_MS))
-        assertEquals(3, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.FOUR_HOURS_MS + 3600_000L))
+        assertEquals(2, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.FOUR_HOURS_MS))
+        assertEquals(3, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.FIVE_HOURS_MS))
+        assertEquals(4, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.SIX_HOURS_MS))
+        assertEquals(4, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.SIX_HOURS_MS + 3600_000L))
 
         val stage1 = EliteReminderHelper.buildInactivityCopyForStage(1)
         val stage2 = EliteReminderHelper.buildInactivityCopyForStage(2)
         val stage3 = EliteReminderHelper.buildInactivityCopyForStage(3)
+        val stage4 = EliteReminderHelper.buildInactivityCopyForStage(4)
         assertTrue(stage1.title.contains("আসো"))
         assertTrue(stage2.title.contains("রাগ"))
+        assertTrue(stage2.body.contains("৩-৪ ঘণ্টা"))
         assertTrue(stage3.title.contains("ভীষণ রাগ"))
+        assertTrue(stage3.body.contains("৫ ঘণ্টা"))
+        assertTrue(stage4.title.contains("চরম রাগ"))
+        assertTrue(stage4.body.contains("৬ ঘণ্টা"))
 
         assertEquals("morning_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(8, "2026-12-31")?.first)
         assertEquals("noon_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(13, "2026-12-31")?.first)
         assertEquals("night_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(22, "2026-12-31")?.first)
 
-        val newYear = EliteReminderHelper.buildSpecialDayCopy(2027, 1, 1)
+        val newYearEve = EliteReminderHelper.buildSpecialDayCopy(2026, 12, 31, 20)
+        assertNotNull(newYearEve)
+        assertEquals("new_year_eve_2026", newYearEve!!.first)
+        assertTrue(newYearEve.second.title.contains("2027"))
+
+        val newYear = EliteReminderHelper.buildSpecialDayCopy(2027, 1, 1, 0)
         assertNotNull(newYear)
         assertTrue(newYear!!.second.title.contains("Happy New Year 2027"))
+
+        val valentines = EliteReminderHelper.buildSpecialDayCopy(2027, 2, 14, 9)
+        assertNotNull(valentines)
+        assertTrue(valentines!!.second.title.contains("Valentine"))
 
         // Verify Dec 31 23:30 wake time picks right after 00:00 Jan 1 midnight
         val dec31Cal = Calendar.getInstance().apply {
