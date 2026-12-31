@@ -90,17 +90,29 @@ jobs:
       - name: Configure API secret if provided
         env:
           UNIVERSALP_API_TOKEN_SECRET: ${{ secrets.UNIVERSALP_API_TOKEN }}
+          ARZEN_SMS_API_KEY_SECRET: ${{ secrets.ARZEN_SMS_API_KEY }}
         run: |
-          if [ ! -f "./.env" ]; then
-            CLEAN_TOKEN="$(printf '%s' "$UNIVERSALP_API_TOKEN_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            if [ -n "$CLEAN_TOKEN" ]; then
+          CLEAN_TOKEN="$(printf '%s' "$UNIVERSALP_API_TOKEN_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          CLEAN_ARZEN="$(printf '%s' "$ARZEN_SMS_API_KEY_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -n "$CLEAN_TOKEN" ]; then
+            touch ./.env
+            if ! grep -q '^UNIVERSALP_API_TOKEN=' ./.env; then
               printf 'UNIVERSALP_API_TOKEN=%s\n' "$CLEAN_TOKEN" >> ./.env
             fi
           fi
-          if [ -f "./.env" ]; then
-            echo "Configured .env from GitHub repository secrets."
+          if [ -n "$CLEAN_ARZEN" ]; then
+            touch ./.env
+            if ! grep -q '^ARZEN_SMS_API_KEY=' ./.env; then
+              printf 'ARZEN_SMS_API_KEY=%s\n' "$CLEAN_ARZEN" >> ./.env
+            fi
+            echo "ARZEN_SMS_API_KEY injected into .env from GitHub Secrets."
           else
-            echo "Using existing .env or .env.example fallback."
+            echo "WARNING: ARZEN_SMS_API_KEY GitHub secret is not set; Source 1 will show API key missing."
+          fi
+          if [ -f "./app/google-services.json" ] && grep -q 'com.aistudio.snfacebook.wbvx' "./app/google-services.json"; then
+            echo "app/google-services.json verified for com.aistudio.snfacebook.wbvx."
+          else
+            echo "WARNING: app/google-services.json is missing or does not contain com.aistudio.snfacebook.wbvx."
           fi
 
       - name: Build debug APK

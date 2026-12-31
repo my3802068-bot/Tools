@@ -16,10 +16,34 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+fun ensureFirebaseAppInitialized(context: Context): Boolean {
+    val appCtx = context.applicationContext ?: context
+    if (FirebaseApp.getApps(appCtx).isNotEmpty()) {
+        return true
+    }
+    val appIdRes = appCtx.resources.getIdentifier("google_app_id", "string", appCtx.packageName)
+    val apiKeyRes = appCtx.resources.getIdentifier("google_api_key", "string", appCtx.packageName)
+    val hasAppId = appIdRes != 0 && runCatching { appCtx.getString(appIdRes).isNotBlank() }.getOrDefault(false)
+    val hasApiKey = apiKeyRes != 0 && runCatching { appCtx.getString(apiKeyRes).isNotBlank() }.getOrDefault(false)
+    if (!hasAppId || !hasApiKey) {
+        Log.e(
+            TAG,
+            "Firebase resources missing (google_app_id=$hasAppId, google_api_key=$hasApiKey) for ${appCtx.packageName}. Ensure app/google-services.json is included and matches applicationId."
+        )
+        return false
+    }
+    val initialized = FirebaseApp.initializeApp(appCtx)
+    if (initialized == null && FirebaseApp.getApps(appCtx).isEmpty()) {
+        Log.e(TAG, "FirebaseApp.initializeApp returned null for ${appCtx.packageName}.")
+        return false
+    }
+    return true
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!ensureFirebaseAppInitialized(context)) {
+            return
         }
 
         if (BuildConfig.DEBUG) {

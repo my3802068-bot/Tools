@@ -179,7 +179,9 @@ fun EliteAiChatSheet(
                             text = if (isThinking) "Thinking..." else "Tools Guide & Live Hot Ranges",
                             color = if (isThinking) AmberSoft else EmeraldBright,
                             fontFamily = BodyFontFamily,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

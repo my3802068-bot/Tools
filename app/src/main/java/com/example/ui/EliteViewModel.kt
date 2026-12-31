@@ -135,7 +135,7 @@ class EliteViewModel(
     private val smsLyticApi: SmsLyticApi,
     private val cloud2009Api: Cloud2009Api,
     private val appContext: Context? = null,
-    private val aiRepository: EliteAiRepository = EliteAiRepository()
+    private val aiRepository: EliteAiRepository = EliteAiRepository(appContext)
 ) : ViewModel() {
 
     val customPassword: StateFlow<String> = localStore.customPassword

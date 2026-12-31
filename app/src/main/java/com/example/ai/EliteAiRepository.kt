@@ -1,21 +1,50 @@
 package com.example.ai
 
+import android.content.Context
+import android.util.Log
 import com.example.service.TopRangeInsight
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.Chat
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 
-class EliteAiRepository {
+private const val TAG = "EliteAiRepository"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+class EliteAiRepository(
+    private val context: Context? = null
+) {
     private val primaryModelName = "gemini-4-hydrogen"
     private val fallbackModelName = "gemini-3.5-flash-lite"
 
@@ -90,32 +119,71 @@ class EliteAiRepository {
         return model.startChat(history = conversationHistory.toList())
     }
 
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private fun ensureFirebaseReady() {
+        val ctx = context?.applicationContext ?: context
+        if (ctx != null) {
+            val ready = ensureFirebaseAppInitialized(ctx)
+            if (!ready) {
+                throw IllegalStateException(
+                    "এই APK বিল্ডে Firebase কনফিগারেশন (google-services.json) যুক্ত নেই। দয়া করে AI Studio থেকে বিল্ড করা APK ইনস্টল করুন অথবা বিল্ড করার আগে app/google-services.json ফাইলটি ঠিক করুন।"
+                )
+            }
+        } else {
+            // Best-effort check when no Context was supplied
+            FirebaseApp.getInstance()
+        }
+    }
+
     fun streamReply(userMessage: String): Flow<String> = flow {
         val cleanPrompt = userMessage.trim()
         if (cleanPrompt.isEmpty()) return@flow
+
+        try {
+            ensureFirebaseReady()
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "FirebaseApp is not initialized before AI call", e)
+            throw IllegalStateException(
+                e.message?.takeIf { it.contains("google-services.json") }
+                    ?: "এই APK বিল্ডে Firebase কনফিগারেশন (google-services.json) যুক্ত নেই। দয়া করে AI Studio থেকে বিল্ড করা APK ইনস্টল করুন অথবা বিল্ড করার আগে app/google-services.json ফাইলটি ঠিক করুন।"
+            )
+        }
 
         val assistantAccumulator = StringBuilder()
         var succeeded = false
         var lastError: Throwable? = null
 
         val attempts = listOf(
-            primaryModelName to ThinkingLevel.LOW,
-            fallbackModelName to ThinkingLevel.MINIMAL
+            Triple(primaryModelName, ThinkingLevel.LOW, PRIMARY_TIMEOUT_MS),
+            Triple(fallbackModelName, ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
         )
 
-        for ((modelName, level) in attempts) {
+        for ((index, attempt) in attempts.withIndex()) {
             if (succeeded) break
+            val (modelName, level, timeoutMs) = attempt
+            val hasNextAttempt = index < attempts.lastIndex
             assistantAccumulator.clear()
             try {
                 val model = createModel(modelName, level)
                 val chat = startModelChat(model)
-                var firstChunk = true
                 val responseFlow = chat.sendMessageStream(cleanPrompt)
 
-                val iterator = responseFlow
-                withTimeout(if (firstChunk) 25_000L else 35_000L) {
-                    iterator.collect { chunk ->
-                        firstChunk = false
+                withTimeout(timeoutMs) {
+                    responseFlow.collect { chunk ->
                         val partText = chunk.text.orEmpty()
                         if (partText.isNotEmpty()) {
                             assistantAccumulator.append(partText)
@@ -126,10 +194,28 @@ class EliteAiRepository {
                 if (assistantAccumulator.isNotEmpty()) {
                     succeeded = true
                 }
-            } catch (e: Throwable) {
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
                 lastError = e
                 if (assistantAccumulator.isNotEmpty()) {
                     succeeded = true
+                } else if (hasNextAttempt) {
+                    Log.w(TAG, "Model $modelName timed out after ${timeoutMs}ms; falling back", e)
+                } else {
+                    Log.e(TAG, "Fallback model $modelName timed out after ${timeoutMs}ms", e)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI call failed on model $modelName", e)
+                if (assistantAccumulator.isNotEmpty()) {
+                    lastError = e
+                    succeeded = true
+                } else if (hasNextAttempt && isTransientAiFailure(e)) {
+                    lastError = e
+                    Log.w(TAG, "Transient failure on $modelName; falling back", e)
+                } else {
+                    throw e
                 }
             }
         }
