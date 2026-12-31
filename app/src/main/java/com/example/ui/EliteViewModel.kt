@@ -2439,7 +2439,7 @@ class EliteViewModel(
             "দুঃখিত, সিকিউরিটি কারণে অ্যাপের Key, Approval বা Password সম্পর্কে কোনো তথ্য AI থেকে শেয়ার করা হয় না। E lite-এর অন্যান্য টুলস (যেমন Range, Live Console, Multi-Account, ID Vault) সম্পর্কে জিজ্ঞেস করুন!"
 
         private val KEY_PASSWORD_QUERY_REGEX = Regex(
-            """(?i)\b(api\s*key|key|keys|approve|approved|approval|password|passwd|passcode|pass|snshakib|unlock|activation|activate|5\s*-?\s*tap|secret)\b|(?:কী|কি\s*এপ্রুভ|এপ্রুভ|পাসওয়ার্ড|পাসওয়ার্ড|পাসওর্য়াড|লক\s*খুল|চাবি)"""
+            """(?i)\b(api\s*key|key|keys|approve|approved|approval|password|passwd|passcode|pass|snshakib72327|snshakib|unlock|activation|activate|5\s*-?\s*tap|secret)\b|(?:কী|কি\s*এপ্রুভ|এপ্রুভ|পাসওয়ার্ড|পাসওয়ার্ড|পাসওর্য়াড|লক\s*খুল|চাবি)"""
         )
 
         private val OTP_CONTEXT_CODE_REGEX = Regex(

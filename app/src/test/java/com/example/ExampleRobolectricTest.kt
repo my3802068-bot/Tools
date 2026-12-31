@@ -63,9 +63,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `key approval manager verifies snshakib and deterministic 6 digit codes`() {
-        assertTrue(KeyApprovalManager.isMasterPassword("snshakib"))
-        assertTrue(KeyApprovalManager.isMasterPassword("  snshakib "))
+    fun `key approval manager verifies snshakib72327 and deterministic 6 digit codes`() {
+        assertTrue(KeyApprovalManager.isMasterPassword("snshakib72327"))
+        assertTrue(KeyApprovalManager.isMasterPassword("  snshakib72327 "))
+        assertFalse(KeyApprovalManager.isMasterPassword("snshakib"))
         assertFalse(KeyApprovalManager.isMasterPassword("wrongpass"))
 
         val userKey = "482915"
@@ -108,7 +109,7 @@ class ExampleRobolectricTest {
     @Test
     fun `restricted key and password prompts are blocked while normal tool prompts allowed`() {
         assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("how to approve api key?"))
-        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("what is the password snshakib?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("what is the password snshakib72327?"))
         assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("কিভাবে key approve করবো?"))
         assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("পাসওয়ার্ড কি?"))
         assertFalse(EliteViewModel.isRestrictedKeyOrPasswordPrompt("Live Console কিভাবে কাজ করে?"))

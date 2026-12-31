@@ -11,7 +11,7 @@ data class ApprovedKeyEntry(
 )
 
 object KeyApprovalManager {
-    const val MASTER_PASSWORD = "snshakib"
+    const val MASTER_PASSWORD = "snshakib72327"
     private const val SALT = "ELITE_SNSHAKIB_OFFLINE_AUTH_2026_V1"
     private val random = SecureRandom()
 

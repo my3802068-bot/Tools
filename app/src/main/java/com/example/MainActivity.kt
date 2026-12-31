@@ -1373,7 +1373,7 @@ fun EliteWorkspace(
             )
         }
 
-        // Secret 5-Tap E Logo Owner Key Approval Sheet (snshakib gate, No Firebase)
+        // Secret 5-Tap E Logo Owner Key Approval Sheet (snshakib72327 gate, No Firebase)
         if (showOwnerApprovalSheet) {
             OwnerKeyApprovalSheet(
                 approvedKeys = approvedKeys,
