@@ -1,0 +1,70 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Ultra-Premium 2026 Dark Luxury Color System
+val MidnightBg = Color(0xFF060913)
+val ObsidianSurface = Color(0xFF0C1220)
+val SlateCard = Color(0xFF121A2C)
+val SlateElevated = Color(0xFF182238)
+val HairlineBorder = Color(0xFF22304D)
+val HairlineSoft = Color(0xFF19243A)
+
+// Primary & Secondary Luxury Accents (Electric Blue, Royal Indigo, Soft Violet)
+val ElectricBlue = Color(0xFF2563EB)
+val ElectricBlueBright = Color(0xFF3B82F6)
+val ElectricBlueSoft = Color(0xFF60A5FA)
+val RoyalIndigo = Color(0xFF4F46E5)
+val SoftViolet = Color(0xFF8B5CF6)
+val SoftVioletBright = Color(0xFFA78BFA)
+
+// Typography Hierarchy
+val PureWhite = Color(0xFFF8FAFC)
+val SoftGray = Color(0xFF94A3B8)
+val MutedSlate = Color(0xFF64748B)
+
+// Semantic Status Accents
+val EmeraldSuccess = Color(0xFF10B981)
+val EmeraldBright = Color(0xFF34D399)
+val RoseAlert = Color(0xFFF43F5E)
+val RoseSoft = Color(0xFFFDA4AF)
+val AmberGold = Color(0xFFF59E0B)
+val AmberSoft = Color(0xFFFCD34D)
+
+// Core & Compatibility Tokens mapped cleanly to Luxury Palette
+val FbBlue = ElectricBlue
+val FbBlueDark = RoyalIndigo
+val FbBlueContainer = Color(0xFFE7F3FF)
+val FbBackgroundLight = Color(0xFFF0F2F5)
+val FbSurfaceLight = Color(0xFFFFFFFF)
+val FbTextPrimaryLight = Color(0xFF050505)
+val FbTextSecondaryLight = Color(0xFF65676B)
+
+val FbBackgroundDark = MidnightBg
+val FbSurfaceDark = ObsidianSurface
+val FbSurfaceDarkElevated = SlateCard
+val FbTextPrimaryDark = PureWhite
+val FbTextSecondaryDark = SoftGray
+
+val NeonCyan = ElectricBlueSoft
+val NeonCyanDeep = ElectricBlue
+val NeonEmerald = EmeraldSuccess
+val NeonEmeraldBright = EmeraldBright
+val NeonViolet = SoftVioletBright
+val NeonVioletDeep = RoyalIndigo
+val NeonAmber = AmberSoft
+val NeonOrange = AmberGold
+val NeonCoral = RoyalIndigo
+val NeonRose = RoseAlert
+val NeonTeal = Color(0xFF2DD4BF)
+
+// Compatibility tokens
+val WinHeaderBlue = ElectricBlue
+val WinHeaderDark = ObsidianSurface
+val WinCloseRed = RoseAlert
+val WinMinimizeGray = MutedSlate
+val WinAccentCyan = ElectricBlueSoft
+val CloudflareOrange = AmberGold
+val CloudflareOrangeDark = Color(0xFFD97706)
+val CloudflareOrangeContainer = Color(0xFF2A1D0D)
+val VpnConnectedGreen = EmeraldSuccess

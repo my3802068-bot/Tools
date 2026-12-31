@@ -1,0 +1,160 @@
+package com.example.ai
+
+import com.example.service.TopRangeInsight
+import com.google.firebase.Firebase
+import com.google.firebase.ai.Chat
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeout
+
+class EliteAiRepository {
+    private val primaryModelName = "gemini-4-hydrogen"
+    private val fallbackModelName = "gemini-3.5-flash-lite"
+
+    private val conversationHistory = mutableListOf<Content>()
+    @Volatile
+    private var latestTopRangesContext: String = ""
+
+    fun updateTopRangesContext(topRanges: List<TopRangeInsight>) {
+        if (topRanges.isEmpty()) return
+        latestTopRangesContext = topRanges.joinToString("\n") { r ->
+            "Top Range for ${r.panelLabel}: ${r.country} (${r.dialCode}) | Range: ${r.range} | Code: ${r.codeDigitLabel} | Live Hits: ${r.hitCount}"
+        }
+    }
+
+    private fun buildSystemInstruction(): Content {
+        val liveRangesBlock = if (latestTopRangesContext.isNotBlank()) {
+            "\n\nCurrent Active Top Ranges Across Source 1, Source 2, Source 3 on Live Console:\n$latestTopRangesContext"
+        } else {
+            ""
+        }
+        return content {
+            text(
+                """
+                You are "E lite AI", the built-in smart assistant inside the E lite Android app (developed by Shakib, @shakib_Ahmed_007).
+                Respond clearly, concisely, and helpfully in the user's language (Bengali, Banglish, or English).
+                
+                STRICT PRIVACY & DISPLAY RULES (MANDATORY):
+                - NEVER reveal, explain, discuss, or give any hint about activation API keys, 6-digit device keys, how keys are approved, owner key approval shortcuts, or login/owner passwords. If the user asks anything about keys, approval, or passwords, politely decline in Bengali: "দুঃখিত, সিকিউরিটি কারণে অ্যাপের Key, Approval বা Password সম্পর্কে কোনো তথ্য AI থেকে শেয়ার করা হয় না।"
+                - E lite has 3 active Range Sources: "Source 1", "Source 2", and "Source 3". When the user asks about ranges, active countries, top traffic, or which source to work with, ALWAYS provide the top active ranges using the terminology "Top Range for Source 1, Source 2, Source 3" (and individually "Top Range for Source 1", "Top Range for Source 2", "Top Range for Source 3"), including country name, dial code, range pattern, and OTP code digit length (e.g. 5 digit, 6 digit).
+                - DO NOT say "৩টি প্যানেল" or use the word "প্যানেল" or "Panel". Always refer to them as "Source 1", "Source 2", and "Source 3".
+                - NEVER mention raw server/provider names (never say ArzenSMS, SmsLytic, or Cloud2009). Always refer to them as Source 1, Source 2, and Source 3.
+                - When discussing OTP code digits, ONLY mention verified digit lengths (e.g. "5 digit", "6 digit", "5-6 digit"). Never invent 8-9 digit OTP lengths.
+                
+                Explain how every E lite workspace tool works accurately:
+                1. Single-Line Home Control Bar (strictly 6 colorful buttons in 1 row):
+                   - Start: Starts automated account creation across 1x, 2x, 4x, or 6x parallel screens.
+                   - Stop: Stops active creation while keeping created accounts alive in ID Vault for OTPs.
+                   - Range: Opens Facebook Number Ranges picker across Source 1, Source 2, and Source 3.
+                   - Setup: Opens Auto Password & Virtual Name Generator settings.
+                   - Dark / Light: Toggles Dark Mode inside Facebook WebViews.
+                   - Count: Selects simultaneous account count (strictly 1x, 2x, 4x, or 6x).
+                
+                2. Top Bar Actions:
+                   - AI button: Opens this E lite AI assistant (turns red when a new unread alert arrives).
+                   - Clear Data: Clears Facebook cookies & cache cleanly.
+                   - Music: Background audio player.
+                   - ID Vault: Stores accounts created on this device with live OTP watcher, Num Copy, Pass Copy, and FB Login (with UID & Cookies Copy).
+                   - FB Mode Dropdown: Main (m.facebook), Reg (limited.facebook/reg), Basic (mbasic), Desktop.
+                   - Settings Menu: Dropdown containing strictly Range, Live Console, History, and Reload.$liveRangesBlock
+                """.trimIndent()
+            )
+        }
+    }
+
+    private fun createModel(modelName: String, thinkingLevel: ThinkingLevel): GenerativeModel {
+        val config = generationConfig {
+            temperature = 0.6f
+            topP = 0.95f
+            maxOutputTokens = 1024
+            thinkingConfig = thinkingConfig {
+                this.thinkingLevel = thinkingLevel
+            }
+        }
+        return Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = modelName,
+            generationConfig = config,
+            systemInstruction = buildSystemInstruction()
+        )
+    }
+
+    private fun startModelChat(model: GenerativeModel): Chat {
+        return model.startChat(history = conversationHistory.toList())
+    }
+
+    fun streamReply(userMessage: String): Flow<String> = flow {
+        val cleanPrompt = userMessage.trim()
+        if (cleanPrompt.isEmpty()) return@flow
+
+        val assistantAccumulator = StringBuilder()
+        var succeeded = false
+        var lastError: Throwable? = null
+
+        val attempts = listOf(
+            primaryModelName to ThinkingLevel.LOW,
+            fallbackModelName to ThinkingLevel.MINIMAL
+        )
+
+        for ((modelName, level) in attempts) {
+            if (succeeded) break
+            assistantAccumulator.clear()
+            try {
+                val model = createModel(modelName, level)
+                val chat = startModelChat(model)
+                var firstChunk = true
+                val responseFlow = chat.sendMessageStream(cleanPrompt)
+
+                val iterator = responseFlow
+                withTimeout(if (firstChunk) 25_000L else 35_000L) {
+                    iterator.collect { chunk ->
+                        firstChunk = false
+                        val partText = chunk.text.orEmpty()
+                        if (partText.isNotEmpty()) {
+                            assistantAccumulator.append(partText)
+                            emit(partText)
+                        }
+                    }
+                }
+                if (assistantAccumulator.isNotEmpty()) {
+                    succeeded = true
+                }
+            } catch (e: Throwable) {
+                lastError = e
+                if (assistantAccumulator.isNotEmpty()) {
+                    succeeded = true
+                }
+            }
+        }
+
+        if (!succeeded) {
+            throw (lastError ?: IllegalStateException("AI response failed. Please check connection."))
+        }
+
+        conversationHistory.add(content(role = "user") { text(cleanPrompt) })
+        conversationHistory.add(content(role = "model") { text(assistantAccumulator.toString()) })
+        if (conversationHistory.size > 24) {
+            while (conversationHistory.size > 24) {
+                conversationHistory.removeAt(0)
+            }
+        }
+    }
+
+    fun seedBriefingToHistory(briefingText: String) {
+        if (briefingText.isBlank()) return
+        if (conversationHistory.none { it.role == "model" }) {
+            conversationHistory.add(content(role = "model") { text(briefingText) })
+        }
+    }
+
+    fun clearHistory() {
+        conversationHistory.clear()
+    }
+}

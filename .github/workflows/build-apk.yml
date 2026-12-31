@@ -89,12 +89,12 @@ jobs:
 
       - name: Configure API secret if provided
         env:
-          NEXOR_API_KEY_SECRET: ${{ secrets.NEXOR_API_KEY }}
+          UNIVERSALP_API_TOKEN_SECRET: ${{ secrets.UNIVERSALP_API_TOKEN }}
         run: |
           if [ ! -f "./.env" ]; then
-            CLEAN_NEXOR="$(printf '%s' "$NEXOR_API_KEY_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            if [ -n "$CLEAN_NEXOR" ]; then
-              printf 'NEXOR_API_KEY=%s\n' "$CLEAN_NEXOR" >> ./.env
+            CLEAN_TOKEN="$(printf '%s' "$UNIVERSALP_API_TOKEN_SECRET" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ -n "$CLEAN_TOKEN" ]; then
+              printf 'UNIVERSALP_API_TOKEN=%s\n' "$CLEAN_TOKEN" >> ./.env
             fi
           fi
           if [ -f "./.env" ]; then

@@ -173,10 +173,10 @@ fun DeveloperSplashOverlay(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "SN",
+                                text = "E",
                                 color = PureWhite,
                                 fontFamily = DisplayFontFamily,
-                                fontSize = 24.sp,
+                                fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Icon(
@@ -192,7 +192,7 @@ fun DeveloperSplashOverlay(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "SN Tools",
+                    text = "E lite",
                     color = PureWhite,
                     fontFamily = DisplayFontFamily,
                     fontSize = 28.sp,

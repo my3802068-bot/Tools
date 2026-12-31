@@ -145,7 +145,7 @@ fun MusicPlayerSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "SN Tools Background Music",
+                            text = "E lite Background Music",
                             color = PureWhite,
                             fontFamily = DisplayFontFamily,
                             fontSize = 17.sp,
@@ -321,11 +321,15 @@ fun MusicPlayerSheet(
                 Surface(
                     onClick = onNextTrack,
                     shape = RoundedCornerShape(12.dp),
-                    color = SlateElevated,
-                    border = BorderStroke(1.dp, SoftVioletBright.copy(alpha = 0.5f)),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .weight(0.95f)
                         .height(48.dp)
+                        .background(
+                            Brush.horizontalGradient(listOf(Color(0xFFEC4899), Color(0xFF9333EA))),
+                            shape = RoundedCornerShape(12.dp)
+                        )
                         .testTag("music_next_button")
                 ) {
                     Row(
@@ -336,7 +340,7 @@ fun MusicPlayerSheet(
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next Song",
-                            tint = SoftVioletBright,
+                            tint = PureWhite,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -353,20 +357,27 @@ fun MusicPlayerSheet(
                 Surface(
                     onClick = onToggleLoopSingle,
                     shape = RoundedCornerShape(12.dp),
-                    color = if (musicState.loopSingle) Color(0xFF1F1C10) else SlateElevated,
+                    color = Color.Transparent,
                     border = BorderStroke(
                         1.dp,
-                        if (musicState.loopSingle) AmberGold else HairlineBorder
+                        if (musicState.loopSingle) AmberSoft else PureWhite.copy(alpha = 0.4f)
                     ),
                     modifier = Modifier
                         .size(48.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                if (musicState.loopSingle) listOf(Color(0xFFFBBF24), Color(0xFFEA580C))
+                                else listOf(Color(0xFF475569), Color(0xFF334155))
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
                         .testTag("music_repeat_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.RepeatOne,
                             contentDescription = if (musicState.loopSingle) "Repeat One ON" else "Playlist Loop",
-                            tint = if (musicState.loopSingle) AmberSoft else SoftGray,
+                            tint = PureWhite,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -378,14 +389,21 @@ fun MusicPlayerSheet(
                 onClick = onStopMusic,
                 enabled = musicState.isActive,
                 shape = RoundedCornerShape(12.dp),
-                color = if (musicState.isActive) Color(0xFF28121B) else SlateCard,
+                color = Color.Transparent,
                 border = BorderStroke(
                     1.dp,
-                    if (musicState.isActive) RoseAlert.copy(alpha = 0.7f) else HairlineBorder
+                    if (musicState.isActive) RoseSoft.copy(alpha = 0.8f) else HairlineBorder
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            if (musicState.isActive) listOf(Color(0xFFEF4444), Color(0xFFDC2626))
+                            else listOf(SlateCard, SlateElevated)
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    )
                     .testTag("music_stop_off_button")
             ) {
                 Row(
@@ -395,13 +413,13 @@ fun MusicPlayerSheet(
                     Icon(
                         imageVector = Icons.Default.Stop,
                         contentDescription = "Turn Off Music",
-                        tint = if (musicState.isActive) RoseSoft else SoftGray,
+                        tint = if (musicState.isActive) PureWhite else SoftGray,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (musicState.isActive) "Turn OFF Music" else "Music is OFF",
-                        color = if (musicState.isActive) RoseSoft else SoftGray,
+                        color = if (musicState.isActive) PureWhite else SoftGray,
                         fontFamily = DisplayFontFamily,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold

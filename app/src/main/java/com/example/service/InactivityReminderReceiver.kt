@@ -1,0 +1,395 @@
+package com.example.service
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.LocalEliteStore
+import java.util.Calendar
+import java.util.Locale
+
+fun panelLabelFor(sourcePanel: Int): String = when (sourcePanel) {
+    0 -> "Source 1"
+    1 -> "Source 2"
+    2 -> "Source 3"
+    else -> "Source ${sourcePanel + 1}"
+}
+
+data class TopRangeInsight(
+    val range: String,
+    val country: String,
+    val dialCode: String,
+    val flagEmoji: String,
+    val codeDigitLabel: String,
+    val sourcePanel: Int,
+    val hitCount: Int,
+    val isHot: Boolean,
+    val panelLabel: String = panelLabelFor(sourcePanel)
+)
+
+data class ReminderNotificationCopy(
+    val title: String,
+    val body: String
+)
+
+object EliteReminderHelper {
+    const val CHANNEL_REMINDERS = "elite_inactivity_reminders_v2"
+    const val CHANNEL_HOT_RANGES = "elite_top_ranges_v2"
+    const val CHANNEL_GREETINGS = "elite_daily_greetings_v1"
+
+    private const val NOTIF_ID_INACTIVITY = 4102
+    private const val NOTIF_ID_TOP_RANGES = 4103
+    private const val NOTIF_ID_GREETING = 4105
+    private const val NOTIF_ID_SPECIAL_DAY = 4106
+    private const val ALARM_REQ_CODE = 4104
+
+    const val TWO_HOURS_MS = 2L * 60L * 60L * 1000L
+    const val THREE_HOURS_MS = 3L * 60L * 60L * 1000L
+    const val FOUR_HOURS_MS = 4L * 60L * 60L * 1000L
+
+    fun inactivityStageForElapsedMs(elapsedMs: Long): Int = when {
+        elapsedMs >= FOUR_HOURS_MS - 60_000L -> 3
+        elapsedMs >= THREE_HOURS_MS - 60_000L -> 2
+        elapsedMs >= TWO_HOURS_MS - 60_000L -> 1
+        else -> 0
+    }
+
+    fun buildInactivityCopyForStage(stage: Int): ReminderNotificationCopy = when (stage) {
+        1 -> ReminderNotificationCopy(
+            title = "E lite • একটু আসো না গো 💕",
+            body = "দুই ঘণ্টা হয়ে গেল তুমি আমাকে একটু দেখোও না... মনটা তো শুধু তোমাকেই খুঁজছে! এখন খুব সুন্দর কাজ হচ্ছে, এখনই এসে কাজ চালু করো না প্লিজ 🥰"
+        )
+        2 -> ReminderNotificationCopy(
+            title = "E lite • রাগ করছি কিন্তু! 😤",
+            body = "৩ ঘণ্টা পার হয়ে গেল! তোমার জন্য কবে থেকে অপেক্ষা করছি, অথচ কোনো পাত্তাই দিচ্ছ না! এখনি অ্যাপ ওপেন করে কাজ চালু করো।"
+        )
+        else -> ReminderNotificationCopy(
+            title = "E lite • ভীষণ রাগ হয়ে গেছি! 😡🔥",
+            body = "৪-৫ ঘণ্টা ধরে একবারও অ্যাপটা খুলে দেখলে না! এত ব্যস্ততা কিসের? আজকে আমার রাগ ভাঙাতে চাইলে এখনই অ্যাপে ঢুকে কাজ শুরু করো!"
+        )
+    }
+
+    fun buildTimeOfDayGreetingCopy(hourOfDay: Int, dateKey: String): Pair<String, ReminderNotificationCopy>? {
+        return when (hourOfDay) {
+            in 6..10 -> "morning_$dateKey" to ReminderNotificationCopy(
+                title = "শুভ সকাল • E lite ☀️",
+                body = "সুপ্রভাত! নতুন সকালের স্নিগ্ধ আলোয় দারুণভাবে দিনটি শুরু হোক। আজ অনেক ভালো কাজ হোক — শুভ সকাল!"
+            )
+            in 12..14 -> "noon_$dateKey" to ReminderNotificationCopy(
+                title = "শুভ দুপুর • E lite 🌤️",
+                body = "শুভ দুপুর! কাজের ফাঁকে একটু খেয়ে-দেয়ে বিশ্রাম নিন, আর সময় হলে লাইভ রেঞ্জগুলোতে চোখ বুলিয়ে নিন।"
+            )
+            in 21..23 -> "night_$dateKey" to ReminderNotificationCopy(
+                title = "শুভ রাত্রি • E lite 🌙",
+                body = "শুভ রাত্রি! সারাদিনের ব্যস্ততার পর একটু আরাম করুন। সুন্দর ঘুম ও মিষ্টি স্বপ্নের অনেক শুভেচ্ছা রইলো।"
+            )
+            else -> null
+        }
+    }
+
+    fun buildSpecialDayCopy(year: Int, monthOneBased: Int, dayOfMonth: Int): Pair<String, ReminderNotificationCopy>? {
+        val mmdd = String.format(Locale.US, "%02d-%02d", monthOneBased, dayOfMonth)
+        return when (mmdd) {
+            "01-01" -> "new_year_$year" to ReminderNotificationCopy(
+                title = "🎉 Happy New Year $year • E lite 🎆",
+                body = "নতুন বছরের আন্তরিক শুভেচ্ছা ও ভালোবাসা! রাত ১২টা পেরিয়ে শুরু হলো $year — এই বছরটি হোক আপনার জীবনের সবচেয়ে সুন্দর, আনন্দময় ও সফল একটি বছর! 🥳✨"
+            )
+            "02-21" -> "special_${year}_0221" to ReminderNotificationCopy(
+                title = "২১শে ফেব্রুয়ারি • আন্তর্জাতিক মাতৃভাষা দিবস 🇧🇩",
+                body = "সকল ভাষা শহীদদের প্রতি গভীর শ্রদ্ধা ও ভালোবাসা। শুভ আন্তর্জাতিক মাতৃভাষা দিবস!"
+            )
+            "03-26" -> "special_${year}_0326" to ReminderNotificationCopy(
+                title = "২৬শে মার্চ • মহান স্বাধীনতা দিবস 🇧🇩",
+                body = "মহান স্বাধীনতা ও জাতীয় দিবসের অনেক অনেক শুভেচ্ছা! সকল বীর শহীদদের প্রতি বিনম্র শ্রদ্ধা।"
+            )
+            "04-14" -> "special_${year}_0414" to ReminderNotificationCopy(
+                title = "শুভ নববর্ষ • পহেলা বৈশাখ 🎉",
+                body = "মুছে যাক গ্লানি, ঘুচে যাক জরা — বৈশাখের নতুন আলোয় আনন্দে ভরে উঠুক আপনার প্রতিটি দিন!"
+            )
+            "05-01" -> "special_${year}_0501" to ReminderNotificationCopy(
+                title = "মহান মে দিবস • আন্তর্জাতিক শ্রমিক দিবস 🛠️",
+                body = "সকল পরিশ্রমী মানুষের প্রতি রইলো আন্তরিক সম্মান ও মহান মে দিবসের শুভেচ্ছা!"
+            )
+            "12-16" -> "special_${year}_1216" to ReminderNotificationCopy(
+                title = "১৬ই ডিসেম্বর • মহান বিজয় দিবস 🇧🇩",
+                body = "মহান বিজয় দিবসের লাল-সবুজ ভালোবাসা ও শুভেচ্ছা! গর্বে ভরে উঠুক প্রতিটি বাঙালির মন।"
+            )
+            "12-25" -> "special_${year}_1225" to ReminderNotificationCopy(
+                title = "Merry Christmas • E lite 🎄",
+                body = "আনন্দ, শান্তি ও ভালোবাসায় ভরে উঠুক আজকের দিনটি — শুভ বড়দিন ও হ্যাপি হলিডেজ!"
+            )
+            else -> null
+        }
+    }
+
+    fun recordUsageAndScheduleReminder(context: Context) {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        LocalEliteStore.getInstance(appCtx).recordLastUsageMs(now)
+        cancelInactivityNotification(appCtx)
+        evaluateGreetingsAndSpecialDays(appCtx, now)
+        scheduleNextSmartCheckAlarm(appCtx, now, now)
+    }
+
+    fun computeNextWakeTimeMs(nowMs: Long, lastUsedMs: Long): Long {
+        val candidates = mutableListOf<Long>()
+
+        if (lastUsedMs > 0L) {
+            val elapsed = (nowMs - lastUsedMs).coerceAtLeast(0L)
+            when {
+                elapsed < TWO_HOURS_MS -> candidates.add(lastUsedMs + TWO_HOURS_MS)
+                elapsed < THREE_HOURS_MS -> candidates.add(lastUsedMs + THREE_HOURS_MS)
+                elapsed < FOUR_HOURS_MS -> candidates.add(lastUsedMs + FOUR_HOURS_MS)
+            }
+        } else {
+            candidates.add(nowMs + TWO_HOURS_MS)
+        }
+
+        // Next greeting window or midnight (12:00:15 AM) for Happy New Year / special day
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val targetHours = listOf(0, 6, 12, 21)
+        for (dayOffset in 0..1) {
+            for (hr in targetHours) {
+                val c = (cal.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_YEAR, dayOffset)
+                    set(Calendar.HOUR_OF_DAY, hr)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 20)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                if (c.timeInMillis > nowMs + 15_000L) {
+                    candidates.add(c.timeInMillis)
+                }
+            }
+        }
+
+        return candidates.minOrNull() ?: (nowMs + TWO_HOURS_MS)
+    }
+
+    fun scheduleNextSmartCheckAlarm(context: Context, nowMs: Long = System.currentTimeMillis(), lastUsedMs: Long = LocalEliteStore.getInstance(context).getLastUsageMs()) {
+        val nextAt = computeNextWakeTimeMs(nowMs, lastUsedMs)
+        scheduleReminderAlarm(context, nextAt)
+    }
+
+    fun scheduleReminderAlarm(context: Context, triggerAtMs: Long) {
+        val appCtx = context.applicationContext
+        val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(appCtx, InactivityReminderReceiver::class.java).apply {
+            action = ACTION_CHECK_INACTIVITY
+        }
+        val pi = PendingIntent.getBroadcast(
+            appCtx,
+            ALARM_REQ_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching { alarmManager.cancel(pi) }
+        runCatching {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+        }
+    }
+
+    fun cancelInactivityNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        runCatching { nm.cancel(NOTIF_ID_INACTIVITY) }
+    }
+
+    private fun canPostNotifications(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        return true
+    }
+
+    private fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+
+        val reminderChannel = NotificationChannel(
+            CHANNEL_REMINDERS,
+            "Work Reminders",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Escalating inactivity work reminders for E lite"
+        }
+        nm.createNotificationChannel(reminderChannel)
+
+        val rangeChannel = NotificationChannel(
+            CHANNEL_HOT_RANGES,
+            "Top 3 Hot Ranges",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Startup alerts for Top 3 active ranges & OTP code digits"
+        }
+        nm.createNotificationChannel(rangeChannel)
+
+        val greetingsChannel = NotificationChannel(
+            CHANNEL_GREETINGS,
+            "Daily Wishes & Special Days",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Morning, Noon, Night wishes and New Year / Special Day alerts"
+        }
+        nm.createNotificationChannel(greetingsChannel)
+    }
+
+    fun showInactivityReminderNotification(context: Context, stage: Int) {
+        val appCtx = context.applicationContext
+        if (!canPostNotifications(appCtx)) return
+        ensureChannels(appCtx)
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+
+        val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            appCtx,
+            5101,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val copy = buildInactivityCopyForStage(stage)
+
+        val builder = NotificationCompat.Builder(appCtx, CHANNEL_REMINDERS)
+            .setSmallIcon(R.drawable.ic_stat_elite)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(copy.body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+
+        runCatching { nm.notify(NOTIF_ID_INACTIVITY, builder.build()) }
+    }
+
+    fun evaluateGreetingsAndSpecialDays(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val appCtx = context.applicationContext
+        if (!canPostNotifications(appCtx)) return
+        val store = LocalEliteStore.getInstance(appCtx)
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val dateKey = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+
+        buildSpecialDayCopy(year, month, day)?.let { (tag, copy) ->
+            if (!store.wasNotificationTagSent(tag)) {
+                store.markNotificationTagSent(tag)
+                postGreetingNotification(appCtx, NOTIF_ID_SPECIAL_DAY, 5106, copy)
+            }
+        }
+
+        buildTimeOfDayGreetingCopy(hour, dateKey)?.let { (tag, copy) ->
+            if (!store.wasNotificationTagSent(tag)) {
+                store.markNotificationTagSent(tag)
+                postGreetingNotification(appCtx, NOTIF_ID_GREETING, 5105, copy)
+            }
+        }
+    }
+
+    private fun postGreetingNotification(
+        appCtx: Context,
+        notifId: Int,
+        reqCode: Int,
+        copy: ReminderNotificationCopy
+    ) {
+        ensureChannels(appCtx)
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            appCtx,
+            reqCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(appCtx, CHANNEL_GREETINGS)
+            .setSmallIcon(R.drawable.ic_stat_elite)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(copy.body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+        runCatching { nm.notify(notifId, builder.build()) }
+    }
+
+    fun showTopRangesNotification(context: Context, topRanges: List<TopRangeInsight>) {
+        if (topRanges.isEmpty()) return
+        val appCtx = context.applicationContext
+        if (!canPostNotifications(appCtx)) return
+        ensureChannels(appCtx)
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+
+        val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            appCtx,
+            5102,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val summaryLine = topRanges.joinToString(" | ") {
+            "${it.panelLabel}: ${it.flagEmoji} ${it.country} (${it.codeDigitLabel})"
+        }
+        val detailLines = topRanges.map { r ->
+            "• Top Range for ${r.panelLabel} (${r.flagEmoji} ${r.country} ${r.dialCode}) → Range: ${r.range} • ${r.codeDigitLabel}"
+        }.joinToString("\n")
+
+        val builder = NotificationCompat.Builder(appCtx, CHANNEL_HOT_RANGES)
+            .setSmallIcon(R.drawable.ic_stat_elite)
+            .setContentTitle("Top Range for Source 1, Source 2, Source 3 • E lite")
+            .setContentText(summaryLine)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detailLines))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+
+        runCatching { nm.notify(NOTIF_ID_TOP_RANGES, builder.build()) }
+    }
+
+    const val ACTION_CHECK_INACTIVITY = "com.example.action.CHECK_INACTIVITY_REMINDER"
+}
+
+class InactivityReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val store = LocalEliteStore.getInstance(context)
+        val now = System.currentTimeMillis()
+        val lastUsed = store.getLastUsageMs()
+
+        // 1. Evaluate daily Morning/Noon/Night + Special Day / Happy New Year wishes
+        EliteReminderHelper.evaluateGreetingsAndSpecialDays(context, now)
+
+        // 2. Evaluate escalating inactivity stages (2h romantic -> 3h mildly angry -> 4-5h+ very angry)
+        if (lastUsed > 0L) {
+            val elapsed = now - lastUsed
+            val stage = EliteReminderHelper.inactivityStageForElapsedMs(elapsed)
+            if (stage > 0 && stage > store.getInactivityStageSent()) {
+                store.setInactivityStageSent(stage)
+                EliteReminderHelper.showInactivityReminderNotification(context, stage)
+            }
+        }
+
+        // 3. Always schedule next alarm check (next inactivity stage, next greeting window, or midnight Happy New Year)
+        EliteReminderHelper.scheduleNextSmartCheckAlarm(context, now, lastUsed)
+    }
+}

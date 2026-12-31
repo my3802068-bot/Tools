@@ -242,7 +242,7 @@ class MusicPlayerService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_MUSIC)
             .setSmallIcon(R.drawable.ic_stat_elite)
-            .setContentTitle("${track.title} • SN Tools Music")
+            .setContentTitle("${track.title} • E lite Music")
             .setContentText(
                 if (isPlayingNow) {
                     "Playing in background • ${track.subtitle}"
@@ -274,7 +274,7 @@ class MusicPlayerService : Service() {
                 "Background Music Player",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Plays SN Tools background music until you turn it off"
+                description = "Plays E lite background music until you turn it off"
                 setSound(null, null)
                 enableVibration(false)
             }

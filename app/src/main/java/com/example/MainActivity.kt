@@ -1,30 +1,52 @@
 package com.example
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
-import android.widget.FrameLayout
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,449 +56,237 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.AutoRunPhase
-import com.example.data.AutoRunState
-import com.example.data.NumberOutcomeStatus
-import com.example.data.SettingsTab
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.configureAppCheck
+import com.example.data.ArzenNumberData
+import com.example.data.ArzenSmsApi
+import com.example.data.Cloud2009Api
+import com.example.data.CountryFlagHelper
+import com.example.data.CreatedAccountRecord
+import com.example.data.DEV_TELEGRAM_HANDLE
+import com.example.data.LocalEliteStore
+import com.example.data.SmsLyticApi
+import com.example.data.VirtualIdentity
+import com.example.data.sanitizeAccountCount
+import com.example.service.EliteReminderHelper
 import com.example.service.MusicPlayerService
-import com.example.ui.AutoToolsViewModel
-import com.example.ui.ToastBanner
-import com.example.ui.components.AccountTabsBar
-import com.example.ui.components.AutoCreateScripts
-import com.example.ui.components.AutoRunControlBar
-import com.example.ui.components.AutoToolsTopBar
-import com.example.ui.components.BrowserTabCallbacks
+import com.example.service.OtpWatchService
+import com.example.ui.EliteViewModel
+import com.example.ui.components.ActivationLockScreen
+import com.example.ui.components.AutoCreateSetupSheet
 import com.example.ui.components.DeveloperSplashOverlay
+import com.example.ui.components.EliteAiChatSheet
+import com.example.ui.components.EliteBottomControls
+import com.example.ui.components.EliteTopBar
 import com.example.ui.components.FacebookAppHelper
-import com.example.ui.components.HomeQuickActionsStrip
-import com.example.ui.components.LiveNumbersOtpStrip
-import com.example.ui.components.MultiAccountBrowserManager
+import com.example.ui.components.FacebookPaneView
+import com.example.ui.components.FacebookRangesSheet
+import com.example.ui.components.IdAccountsOverlay
+import com.example.ui.components.LiveConsoleSheet
+import com.example.ui.components.LoginModeTopBar
+import com.example.ui.components.MultiAccountManager
 import com.example.ui.components.MusicPlayerSheet
-import com.example.ui.components.SettingsOverlay
+import com.example.ui.components.NumberOtpHistorySheet
+import com.example.ui.components.OwnerKeyApprovalSheet
+import com.example.ui.components.SyncWebView
 import com.example.ui.theme.BodyFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
+import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.RoseSoft
+import com.example.ui.theme.RoyalIndigo
 import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
+    private var notificationOtpState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        extractNotificationOtp(intent)
+        ensureWebViewCacheDirs()
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme(darkTheme = true, dynamicColor = false) {
-                EliteAutoToolsApp()
+            MyApplicationTheme(darkTheme = true) {
+                EliteRootApp(
+                    notificationOtp = notificationOtpState.value,
+                    onNotificationOtpHandled = { notificationOtpState.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractNotificationOtp(intent)
+    }
+
+    private fun extractNotificationOtp(intent: Intent?) {
+        val otp = intent?.getStringExtra(OtpWatchService.EXTRA_COPY_OTP)?.trim().orEmpty()
+        if (otp.isNotBlank()) {
+            notificationOtpState.value = otp
+            intent?.removeExtra(OtpWatchService.EXTRA_COPY_OTP)
+        }
+    }
+
+    private fun ensureWebViewCacheDirs() {
+        try {
+            val baseCache = java.io.File(cacheDir, "WebView/Default/HTTP Cache/Code Cache")
+            java.io.File(baseCache, "js").mkdirs()
+            java.io.File(baseCache, "wasm").mkdirs()
+
+            // Remove zero-byte or corrupt Chromium variations seed files that trigger variations_seed_loader signature warnings
+            val appWebViewDir = java.io.File(applicationInfo.dataDir, "app_webview")
+            val seedFile = java.io.File(appWebViewDir, "variations_seed")
+            if (seedFile.exists() && seedFile.length() <= 0L) {
+                seedFile.delete()
+            }
+            val seedNewFile = java.io.File(appWebViewDir, "variations_seed_new")
+            if (seedNewFile.exists() && seedNewFile.length() <= 0L) {
+                seedNewFile.delete()
+            }
+        } catch (_: Throwable) {
         }
     }
 }
 
 @Composable
-private fun EliteAutoToolsApp(vm: AutoToolsViewModel = viewModel()) {
+fun EliteRootApp(
+    notificationOtp: String? = null,
+    onNotificationOtpHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
+    var showIntroSplash by rememberSaveable { mutableStateOf(true) }
+    var showWelcomeMsg by rememberSaveable { mutableStateOf(false) }
+    var spokeWelcomeOnce by rememberSaveable { mutableStateOf(false) }
+    var welcomePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
-    val proxyConfig by vm.proxyConfig.collectAsStateWithLifecycle()
-    val trackedNumbers by vm.trackedNumbers.collectAsStateWithLifecycle()
-    val historySummary by vm.historySummary.collectAsStateWithLifecycle()
-    val adminHandle by vm.adminHandle.collectAsStateWithLifecycle()
-    val darkMode by vm.darkMode.collectAsStateWithLifecycle()
-    val desktopMode by vm.desktopMode.collectAsStateWithLifecycle()
-    val facebookMode by vm.facebookMode.collectAsStateWithLifecycle()
-    val accountTabs by vm.accountTabs.collectAsStateWithLifecycle()
-    val activeTabId by vm.activeTabId.collectAsStateWithLifecycle()
-    val isApiKeyConfigured by vm.isApiKeyConfigured.collectAsStateWithLifecycle()
-    val apiNotice by vm.apiNotice.collectAsStateWithLifecycle()
-    val isVerifyingNumbers by vm.isVerifyingNumbers.collectAsStateWithLifecycle()
-    val isSyncingNumbers by vm.isSyncingNumbers.collectAsStateWithLifecycle()
-    val isPollingNow by vm.isPollingNow.collectAsStateWithLifecycle()
-    val panelPreviewNumbers by vm.panelPreviewNumbers.collectAsStateWithLifecycle()
-    val panelPreviewTotal by vm.panelPreviewTotal.collectAsStateWithLifecycle()
-    val targetAccountCount by vm.targetAccountCount.collectAsStateWithLifecycle()
-    val defaultPassword by vm.defaultPassword.collectAsStateWithLifecycle()
-    val autoRunState by vm.autoRunState.collectAsStateWithLifecycle()
-    val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
-
-    val coroutineScope = rememberCoroutineScope()
-    var autoRunJob by remember { mutableStateOf<Job?>(null) }
-    var skipCurrentFlag by remember { mutableStateOf(false) }
-
-    var showSplash by remember { mutableStateOf(true) }
-    var showSettings by remember { mutableStateOf(false) }
-    var settingsTab by remember { mutableStateOf(SettingsTab.PROXY) }
-    var showMusicSheet by remember { mutableStateOf(false) }
-    var activeToast by remember { mutableStateOf<ToastBanner?>(null) }
-
-    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        val cb = pendingFileCallback
-        pendingFileCallback = null
-        if (uri != null) {
-            cb?.onReceiveValue(arrayOf(uri))
-        } else {
-            cb?.onReceiveValue(null)
-        }
-    }
-
-    val browserManager = remember(context) {
-        MultiAccountBrowserManager(
-            context = context,
-            callbacks = BrowserTabCallbacks(
-                onUrlChanged = { tabId, url, canGoBack ->
-                    vm.onTabUrlChanged(tabId, url, canGoBack)
-                },
-                onProgressChanged = { tabId, progress ->
-                    vm.onTabProgressChanged(tabId, progress)
-                },
-                onErrorChanged = { tabId, err ->
-                    vm.onTabErrorChanged(tabId, err)
-                },
-                onFileChooser = { callback ->
-                    pendingFileCallback?.onReceiveValue(null)
-                    pendingFileCallback = callback
-                    runCatching {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    }.onFailure {
-                        pendingFileCallback = null
-                        callback.onReceiveValue(null)
-                    }.isSuccess
-                },
-                getProxyConfig = { vm.proxyConfig.value },
-                getDarkMode = { vm.darkMode.value },
-                getDesktopMode = { vm.desktopMode.value }
-            )
-        )
-    }
-
-    DisposableEffect(browserManager) {
-        onDispose {
-            pendingFileCallback?.onReceiveValue(null)
-            pendingFileCallback = null
-            browserManager.releaseAll()
-        }
-    }
-
-    // Play welcome audio during splash safely
-    DisposableEffect(showSplash) {
-        val player = if (showSplash) {
-            runCatching {
-                MediaPlayer.create(context, R.raw.welcome_voice)?.apply {
-                    isLooping = false
-                    start()
-                }
-            }.getOrNull()
-        } else null
+    DisposableEffect(context) {
         onDispose {
             runCatching {
-                player?.stop()
-                player?.release()
+                welcomePlayer?.stop()
+                welcomePlayer?.release()
+            }
+            welcomePlayer = null
+        }
+    }
+
+    LaunchedEffect(showIntroSplash) {
+        if (!showIntroSplash && !spokeWelcomeOnce) {
+            spokeWelcomeOnce = true
+            runCatching {
+                val mp = MediaPlayer.create(context.applicationContext, R.raw.welcome_voice)
+                welcomePlayer = mp
+                mp?.setOnCompletionListener { player ->
+                    runCatching { player.release() }
+                    if (welcomePlayer === player) {
+                        welcomePlayer = null
+                    }
+                }
+                mp?.start()
             }
         }
     }
 
-    LaunchedEffect(vm) {
-        vm.toastEvent.collect { banner ->
-            activeToast = banner
-            delay(2800L)
-            if (activeToast?.id == banner.id) {
-                activeToast = null
-            }
-        }
-    }
-
-    val activeTab = remember(accountTabs, activeTabId) {
-        accountTabs.firstOrNull { it.tabId == activeTabId } ?: accountTabs.firstOrNull()
-    }
-
-    // Keep WebView in sync with dark & desktop toggles
-    LaunchedEffect(darkMode) {
-        browserManager.updateDarkMode(darkMode)
-    }
-    LaunchedEffect(desktopMode) {
-        browserManager.updateDesktopMode(desktopMode)
-    }
-
-    // Navigate back inside the active WebView when on Home
-    BackHandler(enabled = !showSplash && !showSettings && !showMusicSheet) {
-        if (activeTab != null) {
-            browserManager.goBackTab(activeTab.tabId)
-        }
-    }
-
-    fun copyAndNotify(text: String, label: String) {
-        if (browserManager.copyPlainText(text, label)) {
-            vm.emitToast("$label copied")
+    // Parent failsafe: guarantee splash always dismisses even if animation recomposes
+    LaunchedEffect(showIntroSplash) {
+        if (showIntroSplash) {
+            delay(5400L)
+            showIntroSplash = false
         } else {
-            vm.emitToast("Nothing to copy for $label", isError = true)
+            showWelcomeMsg = true
+            delay(1800L)
+            showWelcomeMsg = false
         }
     }
 
-    fun openSettingsOn(tab: SettingsTab) {
-        settingsTab = tab
-        showSettings = true
-    }
-
-    suspend fun evalJsSuspend(tabId: String, script: String): String =
-        suspendCancellableCoroutine { cont ->
-            browserManager.evaluateJs(tabId, script) { result ->
-                if (cont.isActive) cont.resume(result)
+    val eliteViewModel: EliteViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                EliteViewModel(
+                    localStore = LocalEliteStore.getInstance(app),
+                    arzenApi = ArzenSmsApi(),
+                    smsLyticApi = SmsLyticApi(),
+                    cloud2009Api = Cloud2009Api(),
+                    appContext = app
+                )
             }
         }
+    )
 
-    fun stopAutoCreateFlow(reason: String = "Stopped by user") {
-        autoRunJob?.cancel()
-        autoRunJob = null
-        skipCurrentFlag = false
-        vm.stopAutoRun(reason)
-    }
+    val isAppActivated by eliteViewModel.isAppActivated.collectAsStateWithLifecycle()
+    val deviceApiKey by eliteViewModel.deviceApiKey.collectAsStateWithLifecycle()
 
-    fun startAutoCreateFlow() {
-        val pass = vm.defaultPassword.value.trim()
-        if (pass.length < 6) {
-            vm.emitToast("Set a password (min 6 chars) first", isError = true)
-            return
-        }
-        val target = vm.targetAccountCount.value.coerceIn(1, 500)
-        val queue = vm.getVerifiedQueueForRun(target)
-        if (queue.isEmpty()) {
-            vm.emitToast("Add & verify numbers in Settings → Numbers first", isError = true)
-            return
-        }
-        if (queue.size < target) {
-            vm.emitToast("Running ${queue.size}/$target available verified numbers")
-        }
-
-        autoRunJob?.cancel()
-        skipCurrentFlag = false
-        val regUrl = if (vm.facebookMode.value == "Facebook Reg") {
-            "https://limited.facebook.com/reg/"
-        } else {
-            "https://m.facebook.com/reg/"
-        }
-
-        autoRunJob = coroutineScope.launch {
-            var completed = 0
-            var otpHits = 0
-
-            for ((idx, numDigits) in queue.withIndex()) {
-                if (!isActive) break
-                skipCurrentFlag = false
-
-                val tabId = if (idx == 0) {
-                    val cur = vm.activeTabId.value
-                    browserManager.getOrCreateWebView(cur, regUrl)
-                    cur
-                } else {
-                    val nextTab = vm.addAccountTab(numDigits)
-                    browserManager.getOrCreateWebView(nextTab.tabId, regUrl)
-                    nextTab.tabId
-                }
-
-                vm.updateAutoRunState {
-                    AutoRunState(
-                        isRunning = true,
-                        phase = AutoRunPhase.OPENING_FORM,
-                        currentIndex = idx + 1,
-                        targetCount = queue.size,
-                        activeNumberDigits = numDigits,
-                        activeTabId = tabId,
-                        resendAttempt = 0,
-                        maxResends = 5,
-                        completedAccounts = completed,
-                        otpHits = otpHits,
-                        statusText = "Opening signup form..."
-                    )
-                }
-
-                browserManager.loadUrlOnTab(tabId, regUrl)
-                delay(3200L)
-
-                val profile = AutoCreateScripts.generateProfile(numDigits, pass)
-                var reachedOtpScreen = false
-                var otpAlreadyArrived = false
-
-                // Step 1: Fill registration form & advance to confirmation screen
-                for (step in 1..20) {
-                    if (!isActive || skipCurrentFlag) break
-
-                    val matchedItem = vm.trackedNumbers.value.firstOrNull {
-                        it.numberDigits == numDigits && it.canShowOtp
-                    }
-                    if (matchedItem != null) {
-                        evalJsSuspend(tabId, AutoCreateScripts.buildFillOtpScript(matchedItem.otpCode))
-                        vm.markNumberOutcome(numDigits, NumberOutcomeStatus.OK)
-                        otpHits++
-                        otpAlreadyArrived = true
-                        vm.updateAutoRunState {
-                            it.copy(
-                                phase = AutoRunPhase.OTP_RECEIVED,
-                                otpHits = otpHits,
-                                statusText = "OTP ${matchedItem.otpCode} received!"
-                            )
-                        }
-                        break
-                    }
-
-                    vm.updateAutoRunState {
-                        it.copy(
-                            phase = AutoRunPhase.FILLING_FORM,
-                            statusText = "Filling account form (step $step)..."
-                        )
-                    }
-                    val res = evalJsSuspend(tabId, AutoCreateScripts.buildStepFillAndAdvanceScript(profile))
-                    when {
-                        res.startsWith("OTP_SCREEN") -> {
-                            reachedOtpScreen = true
-                            break
-                        }
-                        res.startsWith("CHECKPOINT") -> {
-                            vm.updateAutoRunState {
-                                it.copy(
-                                    phase = AutoRunPhase.WAITING_OTP_SCREEN,
-                                    statusText = "CAPTCHA / check screen • Complete or Skip"
-                                )
-                            }
-                            delay(4000L)
-                        }
-                        else -> delay(2600L)
-                    }
-                }
-
-                // Step 2: Auto-resend SMS code 5 times on confirmation screen
-                if (reachedOtpScreen && !otpAlreadyArrived && isActive && !skipCurrentFlag) {
-                    var resendCount = 0
-                    var subTries = 0
-                    while (resendCount < 5 && subTries < 20 && isActive && !skipCurrentFlag) {
-                        subTries++
-                        val matchedItem = vm.trackedNumbers.value.firstOrNull {
-                            it.numberDigits == numDigits && it.canShowOtp
-                        }
-                        if (matchedItem != null) {
-                            evalJsSuspend(tabId, AutoCreateScripts.buildFillOtpScript(matchedItem.otpCode))
-                            vm.markNumberOutcome(numDigits, NumberOutcomeStatus.OK)
-                            otpHits++
-                            vm.updateAutoRunState {
-                                it.copy(
-                                    phase = AutoRunPhase.OTP_RECEIVED,
-                                    otpHits = otpHits,
-                                    statusText = "OTP ${matchedItem.otpCode} received!"
-                                )
-                            }
-                            break
-                        }
-
-                        vm.updateAutoRunState {
-                            it.copy(
-                                phase = AutoRunPhase.RESENDING_CODE,
-                                resendAttempt = resendCount,
-                                statusText = "Resending SMS code (${resendCount + 1}/5)..."
-                            )
-                        }
-
-                        val rRes = evalJsSuspend(tabId, AutoCreateScripts.buildSmsResendScript())
-                        if (rRes.startsWith("RESENT")) {
-                            resendCount++
-                            vm.updateAutoRunState {
-                                it.copy(
-                                    resendAttempt = resendCount,
-                                    statusText = "Resend $resendCount/5 sent • Waiting..."
-                                )
-                            }
-                            // Wait cooldown while polling for OTP arrival
-                            for (tick in 0 until 16) {
-                                if (!isActive || skipCurrentFlag) break
-                                val otpNow = vm.trackedNumbers.value.firstOrNull {
-                                    it.numberDigits == numDigits && it.canShowOtp
-                                }
-                                if (otpNow != null) break
-                                if (tick == 4 || tick == 10) {
-                                    vm.pollMessagesNow(manual = false)
-                                }
-                                delay(1000L)
-                            }
-                        } else if (rRes.startsWith("MENU_OPENED")) {
-                            delay(1500L)
-                        } else {
-                            delay(2500L)
-                        }
-                    }
-                }
-
-                completed++
-                vm.updateAutoRunState {
-                    it.copy(
-                        completedAccounts = completed,
-                        otpHits = otpHits
-                    )
-                }
-                if (idx < queue.lastIndex && isActive) {
-                    delay(1200L)
-                }
-            }
-
-            if (isActive) {
-                vm.updateAutoRunState {
-                    it.copy(
-                        isRunning = false,
-                        phase = AutoRunPhase.COMPLETED,
-                        completedAccounts = completed,
-                        otpHits = otpHits,
-                        statusText = "Done • $completed/${queue.size} accounts • $otpHits OTP"
-                    )
-                }
-                vm.emitToast("Finished $completed/${queue.size} accounts • $otpHits OTP")
-            }
-            autoRunJob = null
+    LaunchedEffect(showIntroSplash, isAppActivated) {
+        if (!showIntroSplash && isAppActivated) {
+            EliteReminderHelper.recordUsageAndScheduleReminder(context)
+            eliteViewModel.runStartupTopRangesBriefingIfNeeded()
         }
     }
 
@@ -485,320 +295,1350 @@ private fun EliteAutoToolsApp(vm: AutoToolsViewModel = viewModel()) {
             .fillMaxSize()
             .background(MidnightBg)
     ) {
-        // Main Home Workspace
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-        ) {
-            AutoToolsTopBar(
-                tabCount = accountTabs.size,
-                musicPlaying = musicState.isPlaying,
-                facebookMode = facebookMode,
-                onClearData = {
-                    activeTab?.let { tab ->
-                        browserManager.clearTabData(
-                            tab.tabId,
-                            browserManager.urlForFacebookMode(facebookMode)
-                        )
-                        vm.emitToast("Cleared ${tab.label} data")
-                    }
-                },
-                onOpenMusic = { showMusicSheet = true },
-                onOpenSettings = { openSettingsOn(SettingsTab.PROXY) },
-                onSelectFacebookMode = { mode ->
-                    vm.setFacebookMode(mode)
-                    activeTab?.let { browserManager.loadModeOnTab(it.tabId, mode) }
-                    vm.emitToast("Mode: $mode")
-                }
+        if (isAppActivated) {
+            EliteWorkspace(
+                eliteViewModel = eliteViewModel,
+                notificationOtp = notificationOtp,
+                onNotificationOtpHandled = onNotificationOtpHandled
             )
-
-            AccountTabsBar(
-                tabs = accountTabs,
-                activeTabId = activeTabId,
-                onSelectTab = { id -> vm.selectAccountTab(id) },
-                onAddTab = {
-                    val created = vm.addAccountTab()
-                    browserManager.getOrCreateWebView(
-                        created.tabId,
-                        browserManager.urlForFacebookMode(facebookMode)
+        } else if (!showIntroSplash) {
+            ActivationLockScreen(
+                deviceKey = deviceApiKey,
+                onCopyDeviceKey = { key ->
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("E lite API Key", key))
+                },
+                onMessageOwnerTelegram = { key ->
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("E lite API Key", key))
+                    FacebookAppHelper.openTelegramProfile(
+                        context = context,
+                        username = DEV_TELEGRAM_HANDLE,
+                        prefillText = "Assalamu Alaikum! Please approve my E lite API Key: $key"
                     )
                 },
-                onCloseTab = { tabId ->
-                    if (vm.closeAccountTab(tabId)) {
-                        browserManager.destroyTab(tabId)
-                        vm.emitToast("Closed account tab")
+                onTryPasswordUnlock = { pass ->
+                    eliteViewModel.tryUnlockWithPassword(pass)
+                },
+                onTryApprovalCodeUnlock = { code ->
+                    eliteViewModel.tryUnlockWithApprovalCode(code)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(15f)
+            )
+        }
+
+        // Animated capsule Welcome pill
+        AnimatedVisibility(
+            visible = showWelcomeMsg && !showIntroSplash && isAppActivated,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow)
+            ) { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp)
+                .zIndex(25f)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(50.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.75f)),
+                shadowElevation = 10.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        tint = EmeraldBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Welcome to E lite",
+                        color = EmeraldBright,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 5-Second Welcome Overlay: @shakib_Ahmed_007 & clickable "Developed by Shakib"
+        if (showIntroSplash) {
+            DeveloperSplashOverlay(
+                onOpenTelegramProfile = {
+                    FacebookAppHelper.openTelegramProfile(context, DEV_TELEGRAM_HANDLE)
+                },
+                onFinished = {
+                    showIntroSplash = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun EliteWorkspace(
+    eliteViewModel: EliteViewModel,
+    notificationOtp: String? = null,
+    onNotificationOtpHandled: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var bannerMsg by remember { mutableStateOf<String?>(null) }
+    var bannerSeq by remember { mutableLongStateOf(0L) }
+    val showBanner: (String) -> Unit = remember {
+        { msg ->
+            bannerMsg = msg
+            bannerSeq = System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(bannerSeq, bannerMsg) {
+        if (bannerMsg != null) {
+            delay(2800L)
+            bannerMsg = null
+        }
+    }
+
+    var showRangesSheet by remember { mutableStateOf(false) }
+    var showConsoleSheet by remember { mutableStateOf(false) }
+    var showAutoSetupSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var showMusicSheet by remember { mutableStateOf(false) }
+    var showAiSheet by remember { mutableStateOf(false) }
+    var showOwnerApprovalSheet by remember { mutableStateOf(false) }
+    var isIdVaultOpen by rememberSaveable { mutableStateOf(false) }
+    var isLoginMode by rememberSaveable { mutableStateOf(false) }
+    var loginPrefillAccount by remember { mutableStateOf<CreatedAccountRecord?>(null) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+    val rangesState by eliteViewModel.rangesState.collectAsStateWithLifecycle()
+    val smsLyticRangesState by eliteViewModel.smsLyticRangesState.collectAsStateWithLifecycle()
+    val cloud2009RangesState by eliteViewModel.cloud2009RangesState.collectAsStateWithLifecycle()
+    val consoleState by eliteViewModel.consoleState.collectAsStateWithLifecycle()
+    val smsLyticConsoleState by eliteViewModel.smsLyticConsoleState.collectAsStateWithLifecycle()
+    val cloud2009ConsoleState by eliteViewModel.cloud2009ConsoleState.collectAsStateWithLifecycle()
+    val historyState by eliteViewModel.historyState.collectAsStateWithLifecycle()
+    val selectedPanel by eliteViewModel.selectedPanel.collectAsStateWithLifecycle()
+    val autoCreateOnRangeSelect by eliteViewModel.autoCreateOnRangeSelect.collectAsStateWithLifecycle()
+    val freshCheckEnabled by eliteViewModel.freshNumberCheckEnabled.collectAsStateWithLifecycle()
+    val batchAccountCount by eliteViewModel.batchAccountCount.collectAsStateWithLifecycle()
+    val accountSlots by eliteViewModel.accountSlots.collectAsStateWithLifecycle()
+    val createdAccounts by eliteViewModel.createdAccounts.collectAsStateWithLifecycle()
+    val autoCreateSession by eliteViewModel.autoCreateState.collectAsStateWithLifecycle()
+    val customPassword by eliteViewModel.customPassword.collectAsStateWithLifecycle()
+    val autoVirtualNameEnabled by eliteViewModel.autoVirtualNameEnabled.collectAsStateWithLifecycle()
+    val virtualIdentity by eliteViewModel.virtualIdentity.collectAsStateWithLifecycle()
+    val aiMessages by eliteViewModel.aiMessages.collectAsStateWithLifecycle()
+    val isAiThinking by eliteViewModel.isAiThinking.collectAsStateWithLifecycle()
+    val hasUnreadAiMessage by eliteViewModel.hasUnreadAiMessage.collectAsStateWithLifecycle()
+    val topThreeRanges by eliteViewModel.topThreeRanges.collectAsStateWithLifecycle()
+    val approvedKeys by eliteViewModel.approvedKeys.collectAsStateWithLifecycle()
+    val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
+    val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
+
+    LaunchedEffect(showAiSheet) {
+        eliteViewModel.setAiSheetOpen(showAiSheet)
+    }
+
+    // File chooser for photo/file uploads inside Facebook WebViews
+    var fileUploadCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val intentData = result.data
+            val uris: Array<Uri>? = when {
+                intentData?.data != null -> arrayOf(intentData.data!!)
+                intentData?.clipData != null -> {
+                    val count = intentData.clipData!!.itemCount
+                    Array(count) { i -> intentData.clipData!!.getItemAt(i).uri }
+                }
+                else -> null
+            }
+            fileUploadCallback?.onReceiveValue(uris)
+        } else {
+            fileUploadCallback?.onReceiveValue(null)
+        }
+        fileUploadCallback = null
+    }
+
+    val manager = remember {
+        MultiAccountManager(context) { callback, params ->
+            fileUploadCallback?.onReceiveValue(null)
+            fileUploadCallback = callback
+            try {
+                val intent = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }
+                fileChooserLauncher.launch(intent)
+                true
+            } catch (_: Exception) {
+                fileUploadCallback = null
+                false
+            }
+        }
+    }
+
+    // Sync Home panes directly to selected batch count (ONLY 1, 2, 4, or 6)
+    LaunchedEffect(batchAccountCount) {
+        val targetCount = sanitizeAccountCount(batchAccountCount)
+        if (manager.accountCount != targetCount) {
+            manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
+        }
+    }
+
+    // Home directly shows Facebook WebView(s) whenever ID vault or Login mode is not covering it
+    LaunchedEffect(isLoginMode, isIdVaultOpen) {
+        manager.setBrowserVisibility(!isLoginMode && !isIdVaultOpen)
+    }
+
+    LaunchedEffect(manager.accountCount, manager.lastActivePane) {
+        manager.ensureActivePaneLoaded(manager.lastActivePane)
+    }
+
+    val onSlotSessionReadyCallback: (Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit =
+        remember(manager, eliteViewModel) {
+            { slotIdx, number, identity, password, runAutomation, checkFreshFirst ->
+                val targetCount = sanitizeAccountCount(eliteViewModel.batchAccountCount.value)
+                if (manager.accountCount != targetCount) {
+                    manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
+                }
+                val targetPane = slotIdx.coerceIn(0, (targetCount - 1).coerceAtLeast(0))
+                manager.startFacebookAutoCreateForPane(
+                    paneIndex = targetPane,
+                    fullNumber = number.fullNumber,
+                    noPlusNumber = number.noPlusNumber,
+                    firstName = identity.firstName,
+                    lastName = identity.lastName,
+                    password = password,
+                    birthDay = identity.birthDay,
+                    birthMonth = identity.birthMonth,
+                    birthYear = identity.birthYear,
+                    gender = identity.gender,
+                    runAutomation = runAutomation,
+                    checkFreshFirst = checkFreshFirst,
+                    accountSlotIndex = slotIdx
+                )
+                val msg = when {
+                    targetCount > 1 -> "Running ${targetCount}x simultaneously (#${slotIdx + 1}: ${identity.firstName})"
+                    checkFreshFirst -> "Account #${slotIdx + 1} checking..."
+                    runAutomation -> "Creating #${slotIdx + 1} (${identity.fullName})..."
+                    else -> "Account #${slotIdx + 1} ready"
+                }
+                showBanner(msg)
+            }
+        }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val top = eliteViewModel.topThreeRanges.value
+            if (top.isNotEmpty()) {
+                EliteReminderHelper.showTopRangesNotification(context, top)
+            }
+        }
+    }
+
+    var askedNotificationOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!askedNotificationOnce && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askedNotificationOnce = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val onSlotOtpReceivedCallback: (Int, String, String, ArzenNumberData) -> Unit =
+        remember(manager, eliteViewModel) {
+            { slotIdx, otp, _, number ->
+                val targetPane = slotIdx.coerceIn(0, (manager.accountCount - 1).coerceAtLeast(0))
+                manager.injectOtpIntoPane(
+                    paneIndex = targetPane,
+                    otp = otp,
+                    copyToClipboardAlso = true,
+                    fillIntoPage = true,
+                    expectedNoPlusNumber = number.noPlusNumber
+                )
+                eliteViewModel.markAutoCopyOtpDone(otp)
+                showBanner("ID #${slotIdx + 1} (${number.fullNumber}) OTP $otp ready!")
+            }
+        }
+
+    // Keep global ViewModel OTP callback registered even for background events
+    LaunchedEffect(eliteViewModel, onSlotOtpReceivedCallback) {
+        eliteViewModel.setSlotOtpCallback(onSlotOtpReceivedCallback)
+    }
+
+    // Auto-copy OTP received while app was backgrounded/exited, track 2h reminder & keep WebViews alive
+    val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
+    DisposableEffect(lifecycleOwner, manager, eliteViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    EliteReminderHelper.recordUsageAndScheduleReminder(context)
+                    manager.resumeAllBackgroundWebViews()
+                    eliteViewModel.syncPersistedStateFromDisk()
+                    val pending = eliteViewModel.consumePendingAutoCopyOtp()
+                    if (pending != null) {
+                        val (pendingOtp, pendingNum) = pending
+                        manager.copyPlainText("Facebook OTP", pendingOtp)
+                        showBanner("OTP $pendingOtp auto-copied for $pendingNum")
                     }
                 }
-            )
-
-            AutoRunControlBar(
-                targetCount = targetAccountCount,
-                defaultPassword = defaultPassword,
-                runState = autoRunState,
-                onSetTargetCount = { vm.setTargetAccountCount(it) },
-                onSetPassword = { vm.setDefaultPassword(it) },
-                onStart = { startAutoCreateFlow() },
-                onStop = { stopAutoCreateFlow() },
-                onSkipCurrent = { skipCurrentFlag = true }
-            )
-
-            HomeQuickActionsStrip(
-                darkMode = darkMode,
-                desktopMode = desktopMode,
-                onToggleDark = { vm.setDarkMode(!darkMode) },
-                onToggleDesktop = { vm.setDesktopMode(!desktopMode) },
-                onCopyUid = {
-                    val uid = activeTab?.let { browserManager.getUidForTab(it.tabId) }.orEmpty()
-                    if (uid.isNotBlank()) copyAndNotify(uid, "UID $uid")
-                    else vm.emitToast("No logged-in UID (c_user) found on this tab", isError = true)
-                },
-                onCopyCookies = {
-                    val cookies = activeTab?.let { browserManager.getCookiesForTab(it.tabId) }.orEmpty()
-                    if (cookies.isNotBlank()) copyAndNotify(cookies, "Cookies")
-                    else vm.emitToast("No cookies found on this tab", isError = true)
-                },
-                onReload = {
-                    activeTab?.let { browserManager.reloadTab(it.tabId) }
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (isCreationActiveNow) {
+                        manager.resumeAllBackgroundWebViews()
+                    }
                 }
-            )
+                Lifecycle.Event.ON_STOP -> {
+                    EliteReminderHelper.recordUsageAndScheduleReminder(context)
+                    if (isCreationActiveNow) {
+                        manager.resumeAllBackgroundWebViews()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
-            LiveNumbersOtpStrip(
-                trackedNumbers = trackedNumbers,
-                isPolling = isPollingNow,
-                onRefreshOtp = { vm.pollMessagesNow(manual = true) },
-                onCopyText = { text, label -> copyAndNotify(text, label) }
-            )
+    LaunchedEffect(notificationOtp) {
+        val otpFromNotif = notificationOtp?.trim().orEmpty()
+        if (otpFromNotif.isNotBlank()) {
+            manager.copyPlainText("Facebook OTP", otpFromNotif)
+            eliteViewModel.markAutoCopyOtpDone(otpFromNotif)
+            onNotificationOtpHandled()
+            showBanner("OTP $otpFromNotif copied!")
+        }
+    }
 
-            // Active Isolated Browser Viewport
+    // Per-slot timeout failsafe for Fresh Number Check so updating one slot never cancels another slot's timer
+    val freshCheckStartedAt = remember { mutableStateMapOf<Int, Long>() }
+    val activeCheckingKeys = accountSlots.filter { it.isCheckingFresh && it.number != null }
+        .associate { it.slotIndex to it.number?.noPlusNumber.orEmpty() }
+    LaunchedEffect(activeCheckingKeys) {
+        val now = System.currentTimeMillis()
+        freshCheckStartedAt.keys.toList().forEach { key ->
+            if (!activeCheckingKeys.containsKey(key)) {
+                freshCheckStartedAt.remove(key)
+            }
+        }
+        activeCheckingKeys.keys.forEach { slotIdx ->
+            freshCheckStartedAt.putIfAbsent(slotIdx, now)
+        }
+        while (freshCheckStartedAt.isNotEmpty()) {
+            delay(500L)
+            val tickNow = System.currentTimeMillis()
+            val timedOutSlots = freshCheckStartedAt.entries
+                .filter { tickNow - it.value >= 4500L }
+                .map { it.key }
+            timedOutSlots.forEach { slotIdx ->
+                freshCheckStartedAt.remove(slotIdx)
+                eliteViewModel.onFreshCheckTimedOut(slotIdx)
+                manager.proceedToSignupAfterFreshCheck(slotIdx)
+            }
+        }
+    }
+
+    // Auto-swap number when Facebook reports existing account; handle fresh verify, OTP screen, and live phase updates
+    DisposableEffect(manager, eliteViewModel) {
+        manager.onFacebookNumberAlreadyUsed = { paneIdx, reason ->
+            eliteViewModel.swapToFreshNumber(
+                reason = reason,
+                isAutoDetectedDuplicate = true,
+                slotIndex = paneIdx,
+                onSlotSessionReady = onSlotSessionReadyCallback,
+                onSlotOtpReceived = onSlotOtpReceivedCallback
+            )
+        }
+        manager.onNumberFreshVerified = { paneIdx ->
+            eliteViewModel.onNumberFreshVerified(paneIdx)
+            manager.proceedToSignupAfterFreshCheck(paneIdx)
+            showBanner("Slot #${paneIdx + 1} fresh! Creating...")
+        }
+        manager.onRegistrationSubmitted = { slotIdx ->
+            eliteViewModel.onRegistrationSubmitted(slotIdx)
+        }
+        manager.onOtpScreenReached = { paneIdx ->
+            eliteViewModel.onOtpScreenReached(paneIdx)
+            showBanner("Account #${paneIdx + 1} created • Saved to ID & waiting OTP")
+        }
+        manager.onRateLimitRecovered = { msg ->
+            eliteViewModel.reportSlotError(manager.lastActivePane, "Facebook Limit / Issue", msg)
+            showBanner(msg)
+        }
+        manager.onRateLimitExhausted = { paneIdx, reason ->
+            eliteViewModel.failSlotRateLimit(paneIdx, reason)
+            showBanner(reason)
+        }
+        manager.onAutoCreatePhaseChanged = { paneIdx, phase ->
+            eliteViewModel.updateSlotPhase(paneIdx, phase)
+        }
+        eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
+            manager.stopAutoCreateAutomationOnly()
+            showBanner(reason)
+        }
+        onDispose {
+            manager.onFacebookNumberAlreadyUsed = null
+            manager.onNumberFreshVerified = null
+            manager.onRegistrationSubmitted = null
+            manager.onOtpScreenReached = null
+            manager.onRateLimitRecovered = null
+            manager.onRateLimitExhausted = null
+            manager.onAutoCreatePhaseChanged = null
+            eliteViewModel.onAutoStoppedAfterCreation = null
+        }
+    }
+
+    // Preserve active WebViews across 1, 2, 4, 6 layout changes
+    val paneContents = remember(manager) {
+        List(6) { index ->
+            movableContentOf<Int, Boolean> { totalPanes, compactWidth ->
+                FacebookPaneView(
+                    paneIndex = index,
+                    totalPanes = totalPanes,
+                    isCompactWidth = compactWidth,
+                    isMultiSyncEnabled = manager.isAutoMode,
+                    isLastActive = manager.lastActivePane == index,
+                    manager = manager,
+                    onPaneTouched = { touchedIdx ->
+                        manager.lastActivePane = touchedIdx
+                    }
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            showOwnerApprovalSheet -> showOwnerApprovalSheet = false
+            showAiSheet -> showAiSheet = false
+            showMusicSheet -> showMusicSheet = false
+            showRangesSheet -> showRangesSheet = false
+            showConsoleSheet -> showConsoleSheet = false
+            showAutoSetupSheet -> showAutoSetupSheet = false
+            showHistorySheet -> showHistorySheet = false
+            isLoginMode -> {
+                if (!manager.goBackLoginWebView()) {
+                    isLoginMode = false
+                }
+            }
+            isIdVaultOpen -> isIdVaultOpen = false
+            manager.handleSystemBack() -> Unit
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    (context as? Activity)?.moveTaskToBack(true)
+                } else {
+                    lastBackPressMs = now
+                    showBanner("Press back again to minimize E lite")
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MidnightBg)
+    ) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MidnightBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentWindowInsets = WindowInsets(0.dp),
+            containerColor = MidnightBg
+        ) { innerPadding ->
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(MidnightBg)
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                if (activeTab != null) {
-                    val currentUrl = browserManager.urlForFacebookMode(facebookMode)
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            FrameLayout(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
+                // ==========================================================
+                // HOME WORKSPACE — Direct Facebook WebView(s) + Controls
+                // ==========================================================
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (isLoginMode || isIdVaultOpen) 0f else 1f)
+                ) {
+                    EliteTopBar(
+                        accountCount = manager.accountCount,
+                        idCount = createdAccounts.size,
+                        isAutoMode = manager.isAutoMode,
+                        facebookMode = manager.facebookMode,
+                        activeRangeLabel = eliteViewModel.activeSelectedRange()?.let {
+                            val iso = CountryFlagHelper.isoCodeFor(it.country, it.dial.ifBlank { it.prefix })
+                            "${it.flagEmoji} $iso ${it.range}"
+                        },
+                        isMusicActive = musicState.isActive,
+                        isMusicPlaying = musicState.isPlaying,
+                        hasUnreadAiMessage = hasUnreadAiMessage,
+                        onLogoFiveTapped = {
+                            showOwnerApprovalSheet = true
+                        },
+                        onOpenAiSheet = {
+                            eliteViewModel.markAiChatOpened()
+                            showAiSheet = true
+                        },
+                        onClearAllData = {
+                            manager.clearAllData {
+                                showBanner("All Facebook data & cookies cleared!")
                             }
                         },
-                        update = { container ->
-                            val targetView = browserManager.getOrCreateWebView(
-                                activeTab.tabId,
-                                activeTab.currentUrl.ifBlank { currentUrl }
-                            )
-                            if (container.childCount != 1 || container.getChildAt(0) !== targetView) {
-                                container.removeAllViews()
-                                (targetView.parent as? ViewGroup)?.removeView(targetView)
-                                container.addView(
-                                    targetView,
-                                    FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                )
+                        onOpenMusicSheet = {
+                            showMusicSheet = true
+                        },
+                        onOpenIds = {
+                            isIdVaultOpen = true
+                        },
+                        onSelectFacebookMode = { mode ->
+                            manager.setFacebookMode(mode)
+                            showBanner("Facebook mode set to $mode")
+                        },
+                        onOpenRangesSheet = {
+                            when (selectedPanel) {
+                                1 -> eliteViewModel.loadSmsLyticRanges()
+                                2 -> eliteViewModel.loadCloud2009Ranges()
+                                else -> eliteViewModel.loadFacebookRanges()
                             }
+                            showRangesSheet = true
+                        },
+                        onOpenLiveConsole = {
+                            showConsoleSheet = true
+                        },
+                        onOpenHistory = {
+                            eliteViewModel.refreshNumberOtpHistory()
+                            showHistorySheet = true
+                        },
+                        onReloadAll = {
+                            manager.reloadAll()
+                            showBanner("Reloading Facebook...")
                         }
                     )
 
-                    if (activeTab.loadingProgress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { activeTab.loadingProgress / 100f },
-                            color = ElectricBlueBright,
-                            trackColor = ObsidianSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .align(Alignment.TopCenter)
-                        )
-                    }
+                    EliteBottomControls(
+                        isDarkMode = manager.isDarkMode,
+                        isRunningSession = autoCreateSession.isActive,
+                        selectedRange = eliteViewModel.activeSelectedRange(),
+                        batchAccountCount = batchAccountCount,
+                        onToggleDarkMode = { enabled ->
+                            manager.updateDarkMode(enabled)
+                            showBanner(if (enabled) "Dark Mode ON" else "Dark Mode OFF")
+                        },
+                        onOpenRangesSheet = {
+                            when (selectedPanel) {
+                                1 -> eliteViewModel.loadSmsLyticRanges()
+                                2 -> eliteViewModel.loadCloud2009Ranges()
+                                else -> eliteViewModel.loadFacebookRanges()
+                            }
+                            showRangesSheet = true
+                        },
+                        onStartAutoCreate = {
+                            val targetCount = sanitizeAccountCount(batchAccountCount)
+                            if (manager.accountCount != targetCount) {
+                                manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
+                            }
+                            manager.prepareForMultiAccountBatch()
+                            eliteViewModel.startAutoCreate(
+                                onResumeExisting = {
+                                    manager.resumeFacebookAutoCreate()
+                                    showBanner("Started • Creating account...")
+                                },
+                                onSlotSessionReady = onSlotSessionReadyCallback,
+                                onSlotOtpReceived = onSlotOtpReceivedCallback,
+                                onFallbackError = { errMsg ->
+                                    eliteViewModel.reportSlotError(0, "Cannot Start", errMsg)
+                                    showBanner(errMsg)
+                                    showRangesSheet = true
+                                }
+                            )
+                        },
+                        onStopAutoCreate = {
+                            eliteViewModel.cancelActiveNumber()
+                            manager.clearAutoCreateTargets()
+                            showBanner("Stopped creation • Created IDs still receive live OTPs")
+                        },
+                        onSelectAccountCount = { count ->
+                            val sanitized = sanitizeAccountCount(count)
+                            eliteViewModel.setBatchAccountCount(sanitized)
+                            manager.updateAccountCount(sanitized, enableAutoSync = manager.isAutoMode)
+                            showBanner("Simultaneous Accounts & Screens: ${sanitized}x")
+                        },
+                        onOpenAutoSetup = {
+                            showAutoSetupSheet = true
+                        }
+                    )
 
-                    val errMsg = activeTab.pageError
-                    if (!errMsg.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MidnightBg.copy(alpha = 0.94f))
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = SlateCard,
-                                border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f))
+                    // Direct Simultaneous 1, 2, 4, or 6 Facebook WebView Grid on Home
+                    val count = sanitizeAccountCount(manager.accountCount)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .background(MidnightBg)
+                    ) {
+                        if (count > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(ObsidianSurface)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(22.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    (0 until count).forEach { idx ->
+                                        val selected = manager.lastActivePane == idx
+                                        val slotState = accountSlots.firstOrNull { it.slotIndex == idx }
+                                        val slotOtp = slotState?.otpCode.orEmpty()
+                                        Surface(
+                                            onClick = {
+                                                manager.lastActivePane = idx
+                                                manager.ensureActivePaneLoaded(idx)
+                                            },
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = if (selected) ElectricBlue.copy(alpha = 0.25f) else SlateCard,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                when {
+                                                    slotOtp.isNotBlank() -> EmeraldSuccess
+                                                    selected -> ElectricBlueBright
+                                                    else -> HairlineBorder
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .height(30.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (slotOtp.isNotBlank()) "FB #${idx + 1} • $slotOtp" else "FB #${idx + 1}",
+                                                    color = if (slotOtp.isNotBlank()) EmeraldBright else if (selected) PureWhite else SoftGray,
+                                                    fontFamily = MonoFontFamily,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { manager.reloadAll() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("fb_browser_reload_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.WifiOff,
-                                        contentDescription = "Page Error",
-                                        tint = RoseSoft,
-                                        modifier = Modifier.size(34.dp)
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Reload Facebook",
+                                        tint = ElectricBlueSoft,
+                                        modifier = Modifier.size(17.dp)
                                     )
-                                    Text(
-                                        text = "Could not load page",
-                                        color = PureWhite,
-                                        fontFamily = DisplayFontFamily,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = errMsg,
-                                        color = SoftGray,
-                                        fontFamily = BodyFontFamily,
-                                        fontSize = 12.sp,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Button(
-                                        onClick = { browserManager.reloadTab(activeTab.tabId) },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = ElectricBlue,
-                                            contentColor = PureWhite
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("webview_retry_button")
+                                }
+                            }
+                        }
+
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .then(if (count > 1) Modifier.padding(4.dp) else Modifier)
+                        ) {
+                            val isLandscape = maxWidth > maxHeight
+                            val gap = 4.dp
+                            when (count) {
+                                1 -> {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        paneContents[0](1, false)
+                                    }
+                                }
+                                2 -> {
+                                    if (isLandscape) {
+                                        Row(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalArrangement = Arrangement.spacedBy(gap)
+                                        ) {
+                                            (0 until 2).forEach { idx ->
+                                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                                    paneContents[idx](2, true)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.spacedBy(gap)
+                                        ) {
+                                            (0 until 2).forEach { idx ->
+                                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                                    paneContents[idx](2, false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                4 -> {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(gap)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Retry",
-                                            fontFamily = DisplayFontFamily,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        for (row in 0 until 2) {
+                                            Row(
+                                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(gap)
+                                            ) {
+                                                for (col in 0 until 2) {
+                                                    val idx = row * 2 + col
+                                                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                                        paneContents[idx](4, true)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    val cols = if (isLandscape) 3 else 2
+                                    val rows = if (isLandscape) 2 else 3
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(gap)
+                                    ) {
+                                        for (row in 0 until rows) {
+                                            Row(
+                                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(gap)
+                                            ) {
+                                                for (col in 0 until cols) {
+                                                    val idx = row * cols + col
+                                                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                                        paneContents[idx](6, true)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+
+                // ==========================================================
+                // ID VAULT OVERLAY (Opened from "ID" beside Music)
+                // Shows ONLY accounts fully created on THIS device
+                // ==========================================================
+                if (isIdVaultOpen) {
+                    IdAccountsOverlay(
+                        createdAccounts = createdAccounts,
+                        watchedNumbers = watchedNumbers,
+                        onBackToHome = { isIdVaultOpen = false },
+                        onClearAllIds = {
+                            eliteViewModel.clearCreatedAccountsConsole()
+                            manager.clearAllData {
+                                showBanner("All Created IDs & cookies cleared!")
+                            }
+                        },
+                        onOpenBlankLogin = {
+                            loginPrefillAccount = null
+                            isLoginMode = true
+                        },
+                        onLoginAccount = { rec ->
+                            manager.clearLoginSessionData {
+                                loginPrefillAccount = rec
+                                isLoginMode = true
+                            }
+                        },
+                        onCopyText = { label, value ->
+                            manager.copyPlainText(label, value)
+                            showBanner("$label copied!")
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(8f)
+                    )
+                }
+
+                // ==========================================================
+                // LOGIN MODE OVERLAY (Opened from ID Vault or Account Login)
+                // Top bar has UID Copy & Cookies Copy + Facebook Login WebView
+                // ==========================================================
+                if (isLoginMode) {
+                    LoginModeOverlay(
+                        manager = manager,
+                        prefillNumber = loginPrefillAccount?.number.orEmpty(),
+                        prefillPassword = loginPrefillAccount?.password.orEmpty(),
+                        onBackToHome = { isLoginMode = false },
+                        onShowMessage = showBanner,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(10f)
+                    )
+                }
             }
         }
 
-        // Settings Full-Screen Overlay (Proxy / Numbers / History / Admin)
+        // Animated capsule Notification Overlay (replaces rectangular Snackbar box)
         AnimatedVisibility(
-            visible = showSettings,
-            enter = slideInVertically { it / 6 } + fadeIn(),
-            exit = slideOutVertically { it / 6 } + fadeOut()
+            visible = bannerMsg != null,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow)
+            ) { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 62.dp, start = 14.dp, end = 14.dp)
+                .zIndex(30f)
         ) {
-            SettingsOverlay(
-                selectedTab = settingsTab,
-                onSelectTab = { settingsTab = it },
-                onDismiss = { showSettings = false },
-                proxyConfig = proxyConfig,
-                onSaveAndApplyProxy = { vm.saveAndApplyProxy(it) },
-                onToggleProxyEnabled = { vm.toggleProxyEnabled(it) },
-                onClearProxy = { vm.clearProxy() },
-                trackedNumbers = trackedNumbers,
-                historySummary = historySummary,
-                isApiKeyConfigured = isApiKeyConfigured,
-                apiNotice = apiNotice,
-                isVerifyingNumbers = isVerifyingNumbers,
-                isSyncingNumbers = isSyncingNumbers,
-                isPollingNow = isPollingNow,
-                panelPreviewNumbers = panelPreviewNumbers,
-                panelPreviewTotal = panelPreviewTotal,
-                onAddAndVerifyNumbers = { raw, src -> vm.addAndVerifyNumbers(raw, src) },
-                onReverifyNumber = { digits -> vm.reverifyNumber(digits) },
-                onSyncPanelNumbers = { s, c -> vm.syncNumbersFromPanel(s, c) },
-                onAddVerifiedPanelNumber = { pn -> vm.addVerifiedPanelNumber(pn) },
-                onPollMessagesNow = { vm.pollMessagesNow(manual = true) },
-                onMarkOutcome = { d, outcome -> vm.markNumberOutcome(d, outcome) },
-                onRemoveNumber = { d -> vm.removeNumber(d) },
-                onClearAllNumbers = { vm.clearAllNumbers() },
-                onCopyText = { text, label -> copyAndNotify(text, label) },
-                adminHandle = adminHandle,
-                onUpdateAdminHandle = { vm.setAdminHandle(it) },
-                onOpenAdminTelegram = { handle ->
-                    val prefill = "Assalamu Alaikum Admin, please send me virtual number(s) for SN Tools."
-                    FacebookAppHelper.openTelegramProfile(context, handle, prefill)
+            val text = bannerMsg.orEmpty()
+            val isErr = text.contains("error", ignoreCase = true) ||
+                text.contains("limit", ignoreCase = true) ||
+                text.contains("fail", ignoreCase = true) ||
+                text.contains("expired", ignoreCase = true) ||
+                text.contains("cannot", ignoreCase = true)
+            val isOk = !isErr && (
+                text.contains("otp", ignoreCase = true) ||
+                    text.contains("fresh", ignoreCase = true) ||
+                    text.contains("copied", ignoreCase = true) ||
+                    text.contains("created", ignoreCase = true) ||
+                    text.contains("saved", ignoreCase = true)
+                )
+            val accent = when {
+                isErr -> RoseSoft
+                isOk -> EmeraldBright
+                else -> ElectricBlueSoft
+            }
+            val border = when {
+                isErr -> RoseAlert.copy(alpha = 0.75f)
+                isOk -> EmeraldSuccess.copy(alpha = 0.75f)
+                else -> ElectricBlueBright.copy(alpha = 0.7f)
+            }
+            Surface(
+                shape = RoundedCornerShape(50.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.2.dp, border),
+                shadowElevation = 12.dp,
+                modifier = Modifier.clickable { bannerMsg = null }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(SlateCard, ObsidianSurface)
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isErr -> Icons.Default.ErrorOutline
+                            isOk -> Icons.Default.CheckCircle
+                            else -> Icons.Default.NotificationsActive
+                        },
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = text,
+                        color = PureWhite,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+            }
+        }
+
+        // Auto Create Setup Sheet (Custom Password + Auto Virtual Name + Fresh Number Check + Range Picker)
+        if (showAutoSetupSheet) {
+            AutoCreateSetupSheet(
+                customPassword = customPassword,
+                autoVirtualNameEnabled = autoVirtualNameEnabled,
+                freshCheckEnabled = freshCheckEnabled,
+                virtualIdentity = virtualIdentity,
+                selectedRange = eliteViewModel.activeSelectedRange(),
+                onSavePassword = { pwd ->
+                    eliteViewModel.updateCustomPassword(pwd)
+                    showBanner("Custom password saved!")
+                },
+                onToggleAutoVirtualName = { enabled ->
+                    eliteViewModel.setAutoVirtualNameEnabled(enabled)
+                },
+                onToggleFreshCheck = { enabled ->
+                    eliteViewModel.setFreshNumberCheckEnabled(enabled)
+                },
+                onRegenerateVirtualName = {
+                    eliteViewModel.regenerateVirtualIdentity()
+                },
+                onUpdateManualName = { first, last ->
+                    eliteViewModel.setManualVirtualName(first, last)
+                },
+                onOpenRangePicker = {
+                    showAutoSetupSheet = false
+                    when (selectedPanel) {
+                        1 -> eliteViewModel.loadSmsLyticRanges()
+                        2 -> eliteViewModel.loadCloud2009Ranges()
+                        else -> eliteViewModel.loadFacebookRanges()
+                    }
+                    showRangesSheet = true
+                },
+                onStartAutoCreate = {
+                    showAutoSetupSheet = false
+                    showBanner("Setup saved! Tap Start to create accounts")
+                },
+                onDismiss = { showAutoSetupSheet = false }
             )
         }
 
-        // Background Music Sheet
+        // 3-Dot -> Facebook Ranges Sheet (Select range only; waits for explicit Start button tap)
+        if (showRangesSheet) {
+            FacebookRangesSheet(
+                state = rangesState,
+                smsLyticState = smsLyticRangesState,
+                cloud2009State = cloud2009RangesState,
+                activePanel = selectedPanel,
+                autoCreateEnabled = autoCreateOnRangeSelect,
+                freshCheckEnabled = freshCheckEnabled,
+                onToggleAutoCreateEnabled = { enabled ->
+                    eliteViewModel.setAutoCreateOnRangeSelect(enabled)
+                },
+                onToggleFreshCheck = { enabled ->
+                    eliteViewModel.setFreshNumberCheckEnabled(enabled)
+                },
+                onSelectPanel = { panelIdx ->
+                    eliteViewModel.selectPanel(panelIdx)
+                },
+                onRefreshArzen = { eliteViewModel.loadFacebookRanges() },
+                onRefreshSmsLytic = { eliteViewModel.loadSmsLyticRanges() },
+                onRefreshCloud2009 = { eliteViewModel.loadCloud2009Ranges() },
+                onSelectArzenRange = { rangeItem ->
+                    showRangesSheet = false
+                    eliteViewModel.selectFacebookRange(0, rangeItem)
+                    val iso = CountryFlagHelper.isoCodeFor(rangeItem.country, rangeItem.dial.ifBlank { rangeItem.prefix })
+                    showBanner("Range selected: ${rangeItem.flagEmoji} $iso ${rangeItem.range} • Tap Start")
+                },
+                onSelectSmsLyticRange = { rangeItem ->
+                    showRangesSheet = false
+                    eliteViewModel.selectFacebookRange(1, rangeItem)
+                    val iso = CountryFlagHelper.isoCodeFor(rangeItem.country, rangeItem.dial.ifBlank { rangeItem.prefix })
+                    showBanner("Range selected: ${rangeItem.flagEmoji} $iso ${rangeItem.range} • Tap Start")
+                },
+                onSelectCloud2009Range = { rangeItem ->
+                    showRangesSheet = false
+                    eliteViewModel.selectFacebookRange(2, rangeItem)
+                    val iso = CountryFlagHelper.isoCodeFor(rangeItem.country, rangeItem.dial.ifBlank { rangeItem.prefix })
+                    showBanner("Range selected: ${rangeItem.flagEmoji} $iso ${rangeItem.range} • Tap Start")
+                },
+                onDismiss = { showRangesSheet = false }
+            )
+        }
+
+        // 3-Dot -> Live Console (Facebook SMS Feed)
+        if (showConsoleSheet) {
+            LiveConsoleSheet(
+                state = consoleState,
+                smsLyticState = smsLyticConsoleState,
+                cloud2009State = cloud2009ConsoleState,
+                activePanel = selectedPanel,
+                onSelectPanel = { panelIdx ->
+                    eliteViewModel.selectPanel(panelIdx)
+                },
+                onStartArzenPolling = { eliteViewModel.startConsolePolling() },
+                onStopArzenPolling = { eliteViewModel.stopConsolePolling() },
+                onRefreshArzenNow = { eliteViewModel.refreshConsoleOnce() },
+                onStartSmsLyticPolling = { eliteViewModel.startSmsLyticConsolePolling() },
+                onStopSmsLyticPolling = { eliteViewModel.stopSmsLyticConsolePolling() },
+                onRefreshSmsLyticNow = { eliteViewModel.refreshSmsLyticConsoleOnce() },
+                onStartCloud2009Polling = { eliteViewModel.startCloud2009ConsolePolling() },
+                onStopCloud2009Polling = { eliteViewModel.stopCloud2009ConsolePolling() },
+                onRefreshCloud2009Now = { eliteViewModel.refreshCloud2009ConsoleOnce() },
+                onUseRangeFromHit = { hit ->
+                    showConsoleSheet = false
+                    val rangeObj = com.example.data.FacebookRangeItem(
+                        range = hit.range,
+                        prefix = hit.range.replace("X", "", ignoreCase = true),
+                        country = hit.country,
+                        dial = hit.dialCode,
+                        count = maxOf(hit.hitCount, 1),
+                        lastAt = hit.ts,
+                        bulk = false,
+                        isHot = true,
+                        flagEmoji = hit.flagEmoji
+                    )
+                    eliteViewModel.selectFacebookRange(hit.sourcePanel, rangeObj)
+                    val iso = CountryFlagHelper.isoCodeFor(rangeObj.country, rangeObj.dial.ifBlank { rangeObj.prefix })
+                    showBanner("Range selected: ${rangeObj.flagEmoji} $iso ${rangeObj.range} • Tap Start")
+                },
+                onDismiss = { showConsoleSheet = false }
+            )
+        }
+
+        // Music Player Sheet (Beside Clear Data — keeps playing in background until turned OFF)
         if (showMusicSheet) {
             MusicPlayerSheet(
                 musicState = musicState,
-                onPlayTrack = { idx -> MusicPlayerService.playTrack(context, idx) },
-                onTogglePlayPause = { MusicPlayerService.togglePlayPause(context) },
-                onNextTrack = { MusicPlayerService.nextTrack(context) },
-                onToggleLoopSingle = { MusicPlayerService.toggleLoopSingle(context) },
-                onStopMusic = { MusicPlayerService.stopMusic(context) },
+                onPlayTrack = { trackIdx ->
+                    MusicPlayerService.playTrack(context, trackIdx)
+                },
+                onTogglePlayPause = {
+                    MusicPlayerService.togglePlayPause(context)
+                },
+                onNextTrack = {
+                    MusicPlayerService.nextTrack(context)
+                },
+                onToggleLoopSingle = {
+                    MusicPlayerService.toggleLoopSingle(context)
+                },
+                onStopMusic = {
+                    MusicPlayerService.stopMusic(context)
+                    showBanner("Music turned OFF")
+                },
                 onDismiss = { showMusicSheet = false }
             )
         }
 
-        // Animated Capsule Toast
-        AnimatedVisibility(
-            visible = activeToast != null && !showSplash,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 58.dp, start = 20.dp, end = 20.dp)
-        ) {
-            val toast = activeToast
-            if (toast != null) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = SlateCard,
-                    border = BorderStroke(
-                        1.dp,
-                        if (toast.isError) RoseAlert else EmeraldSuccess
-                    ),
-                    shadowElevation = 10.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (toast.isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = if (toast.isError) RoseSoft else EmeraldBright,
-                            modifier = Modifier.size(16.dp)
+        // 3-Dot -> Number & OTP History (Passwords hidden)
+        if (showHistorySheet) {
+            NumberOtpHistorySheet(
+                history = historyState.entries,
+                isLoading = historyState.isLoading,
+                onRefreshHistory = { eliteViewModel.refreshNumberOtpHistory() },
+                onClearHistory = { eliteViewModel.clearLocalNumberHistory() },
+                onCopyNumber = { num ->
+                    manager.copyPlainText("Phone Number", num)
+                    showBanner("Copied number: $num")
+                },
+                onCopyOtp = { otp ->
+                    manager.injectOtpIntoFacebook(otp, copyToClipboardAlso = true, fillIntoPage = true)
+                    showBanner("OTP $otp copied & pasted!")
+                },
+                onDismiss = { showHistorySheet = false }
+            )
+        }
+
+        // E lite AI Assistant Bottom Sheet (with Top 3 startup briefing & Tools explanations)
+        if (showAiSheet) {
+            EliteAiChatSheet(
+                messages = aiMessages,
+                topThreeRanges = topThreeRanges,
+                isThinking = isAiThinking,
+                onSendMessage = { prompt -> eliteViewModel.sendAiMessage(prompt) },
+                onUseTopRange = { insight ->
+                    eliteViewModel.useTopRangeInsight(insight)
+                    showAiSheet = false
+                    showBanner("Range selected: ${insight.flagEmoji} ${insight.country} ${insight.range} (${insight.codeDigitLabel})")
+                },
+                onRefreshTopRanges = { eliteViewModel.runStartupTopRangesBriefingIfNeeded(forceRefresh = true) },
+                onClearChat = { eliteViewModel.clearAiChat() },
+                onDismiss = { showAiSheet = false }
+            )
+        }
+
+        // Secret 5-Tap E Logo Owner Key Approval Sheet (snshakib gate, No Firebase)
+        if (showOwnerApprovalSheet) {
+            OwnerKeyApprovalSheet(
+                approvedKeys = approvedKeys,
+                onApproveUserKey = { key6, note ->
+                    eliteViewModel.approveUserKey(key6, note)
+                },
+                onCopyApprovalCode = { label, value ->
+                    manager.copyPlainText(label, value)
+                    showBanner("$label copied: $value")
+                },
+                onDismiss = { showOwnerApprovalSheet = false }
+            )
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun LoginModeOverlay(
+    manager: MultiAccountManager,
+    prefillNumber: String,
+    prefillPassword: String,
+    onBackToHome: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestPrefillNum by rememberUpdatedState(prefillNumber)
+    val latestPrefillPass by rememberUpdatedState(prefillPassword)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            manager.unregisterLoginWebView()
+        }
+    }
+
+    val progress = manager.loginLoadingProgress
+    val errorText = manager.loginError
+    val isLoading = progress in 1..99
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MidnightBg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        LoginModeTopBar(
+            onBackToHome = onBackToHome,
+            onCopyUid = {
+                manager.copyLoginUid { _, msg -> onShowMessage(msg) }
+            },
+            onCopyCookies = {
+                manager.copyLoginCookies { _, msg -> onShowMessage(msg) }
+            },
+            onClearLogin = {
+                manager.clearLoginSessionData {
+                    onShowMessage("Login session & cookies cleared!")
+                }
+            },
+            onReloadLogin = {
+                manager.reloadLoginWebView()
+            }
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { ctx ->
+                    SyncWebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                        manager.configureLoginWebView(this)
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                super.onProgressChanged(view, newProgress)
+                                manager.loginLoadingProgress = newProgress
+                            }
+
+                            override fun onJsAlert(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.confirm()
+                                return true
+                            }
+
+                            override fun onJsConfirm(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.confirm()
+                                return true
+                            }
+
+                            override fun onJsPrompt(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                defaultValue: String?,
+                                result: JsPromptResult?
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean = false
+
+                            override fun onShowFileChooser(
+                                webView: WebView?,
+                                filePathCallback: ValueCallback<Array<Uri>>?,
+                                fileChooserParams: FileChooserParams?
+                            ): Boolean {
+                                return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                            }
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val urlStr = request?.url?.toString() ?: return false
+                                if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+                                    return false
+                                }
+                                if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
+                                    val resolved = manager.resolveLoginFacebookUrl(urlStr)
+                                    if (!resolved.isNullOrBlank()) {
+                                        view?.loadUrl(resolved)
+                                    }
+                                    return true
+                                }
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                manager.loginError = null
+                                manager.loginLoadingProgress = 10
+                                manager.refreshLoginBackState()
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                manager.loginLoadingProgress = 100
+                                manager.refreshLoginBackState()
+                                if (!url.isNullOrBlank() && latestPrefillNum.isNotBlank()) {
+                                    manager.injectLoginCredentialsJs(view, latestPrefillNum, latestPrefillPass)
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                val code = error?.errorCode ?: 0
+                                val desc = error?.description?.toString().orEmpty()
+                                if (code == ERROR_UNKNOWN || desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                    return
+                                }
+                                if (request?.isForMainFrame == true) {
+                                    manager.loginError = desc.ifBlank { "Unable to connect to Facebook Login" }
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                manager.loginError = null
+                                runCatching {
+                                    view?.loadUrl("https://m.facebook.com/login/")
+                                }
+                                return true
+                            }
+                        }
+
+                        loadUrl("https://m.facebook.com/login/")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("facebook_login_webview")
+            )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isLoading,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = ElectricBlueBright,
+                    trackColor = ElectricBlue.copy(alpha = 0.2f)
+                )
+            }
+
+            if (errorText != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianSurface)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WifiOff,
+                        contentDescription = "Connection Error",
+                        tint = SoftGray,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Connection failed",
+                        color = PureWhite,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = errorText,
+                        color = SoftGray,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = { manager.reloadLoginWebView() },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
                         Text(
-                            text = toast.message,
+                            "Retry",
                             color = PureWhite,
                             fontFamily = BodyFontFamily,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
                         )
                     }
                 }
             }
-        }
-
-        // Developer Splash Overlay
-        if (showSplash) {
-            DeveloperSplashOverlay(
-                onOpenTelegramProfile = {
-                    FacebookAppHelper.openTelegramProfile(context, adminHandle)
-                },
-                onFinished = { showSplash = false }
-            )
         }
     }
 }

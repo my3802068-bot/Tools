@@ -2,16 +2,27 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ALLOWED_ACCOUNT_COUNTS
 import com.example.data.CountryFlagHelper
 import com.example.data.DEFAULT_CUSTOM_PASSWORD
+import com.example.data.FacebookRangeItem
+import com.example.data.KeyApprovalManager
+import com.example.data.LiveConsoleHit
 import com.example.data.LocalEliteStore
+import com.example.data.SmsLyticRangeItem
 import com.example.data.VirtualNameGenerator
+import com.example.data.sanitizeAccountCount
+import com.example.service.EliteReminderHelper
+import com.example.ui.EliteViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Calendar
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -39,12 +50,233 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `virtual name generator creates valid adult identity`() {
+    fun `sanitizeAccountCount strictly permits 1 2 4 6 only`() {
+        assertEquals(listOf(1, 2, 4, 6), ALLOWED_ACCOUNT_COUNTS)
+        assertEquals(1, sanitizeAccountCount(0))
+        assertEquals(1, sanitizeAccountCount(1))
+        assertEquals(2, sanitizeAccountCount(2))
+        assertEquals(4, sanitizeAccountCount(3))
+        assertEquals(4, sanitizeAccountCount(4))
+        assertEquals(6, sanitizeAccountCount(5))
+        assertEquals(6, sanitizeAccountCount(6))
+        assertEquals(6, sanitizeAccountCount(9))
+    }
+
+    @Test
+    fun `key approval manager verifies snshakib and deterministic 6 digit codes`() {
+        assertTrue(KeyApprovalManager.isMasterPassword("snshakib"))
+        assertTrue(KeyApprovalManager.isMasterPassword("  snshakib "))
+        assertFalse(KeyApprovalManager.isMasterPassword("wrongpass"))
+
+        val userKey = "482915"
+        val code = KeyApprovalManager.computeApprovalCode(userKey)
+        assertEquals(6, code.length)
+        assertTrue(code.all { it.isDigit() })
+        assertTrue(KeyApprovalManager.isApprovalCodeValid(userKey, code))
+        assertFalse(KeyApprovalManager.isApprovalCodeValid(userKey, "000000"))
+    }
+
+    @Test
+    fun `local store activation lock generates 6 digit key and unlocks permanently via password or approval`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        val deviceKey = store.deviceApiKey.value
+        assertEquals(6, deviceKey.length)
+        assertTrue(deviceKey.all { it.isDigit() })
+        assertFalse(store.isAppActivated.value)
+
+        // Wrong password fails
+        assertFalse(store.tryUnlockWithPassword("wrong"))
+        assertFalse(store.isAppActivated.value)
+
+        // Owner approves another key without unlocking unrelated device yet
+        val otherApproved = store.approveUserKey("771234", "Friend")
+        assertNotNull(otherApproved)
+        assertEquals("771234", otherApproved!!.deviceKey)
+        assertFalse(store.isAppActivated.value)
+
+        // Approval code for this device unlocks cleanly & permanently
+        val codeForThisDevice = KeyApprovalManager.computeApprovalCode(deviceKey)
+        assertTrue(store.tryUnlockWithApprovalCode(codeForThisDevice))
+        assertTrue(store.isAppActivated.value)
+
+        val reloaded = LocalEliteStore(context)
+        assertTrue(reloaded.isAppActivated.value)
+        assertEquals(deviceKey, reloaded.deviceApiKey.value)
+    }
+
+    @Test
+    fun `restricted key and password prompts are blocked while normal tool prompts allowed`() {
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("how to approve api key?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("what is the password snshakib?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("কিভাবে key approve করবো?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("পাসওয়ার্ড কি?"))
+        assertFalse(EliteViewModel.isRestrictedKeyOrPasswordPrompt("Live Console কিভাবে কাজ করে?"))
+        assertFalse(EliteViewModel.isRestrictedKeyOrPasswordPrompt("কোন দেশে ভালো কাজ হচ্ছে এখন?"))
+    }
+
+    @Test
+    fun `otp code digit extraction and top 3 live range insights report real code digits without panel names`() {
+        assertEquals(5, EliteViewModel.extractOtpCodeLengthFromSms("FB-94821 is your Facebook confirmation code"))
+        assertEquals(6, EliteViewModel.extractOtpCodeLengthFromSms("Your Facebook code is 839201. Do not share."))
+        assertEquals(8, EliteViewModel.extractOtpCodeLengthFromSms("Use 12345678 to confirm your account"))
+        assertEquals("5-6 digit", EliteViewModel.formatCodeDigitLabel(listOf(5, 6, 5)))
+        assertEquals("5 digit", EliteViewModel.formatCodeDigitLabel(listOf(5, 5)))
+
+        val liveHits = listOf(
+            LiveConsoleHit(
+                id = 1L,
+                ts = 1000L,
+                range = "22501XXXX",
+                service = "Facebook",
+                message = "FB-48291 is your confirmation code",
+                country = "Ivory Coast",
+                dialCode = "+225",
+                lang = "en",
+                server = "s1",
+                sourcePanel = 0,
+                hitCount = 4,
+                bulk = false,
+                flagEmoji = "🇨🇮"
+            ),
+            LiveConsoleHit(
+                id = 2L,
+                ts = 1001L,
+                range = "22501XXXX",
+                service = "Facebook",
+                message = "Your code is 839201",
+                country = "Ivory Coast",
+                dialCode = "+225",
+                lang = "en",
+                server = "s1",
+                sourcePanel = 0,
+                hitCount = 3,
+                bulk = false,
+                flagEmoji = "🇨🇮"
+            ),
+            LiveConsoleHit(
+                id = 3L,
+                ts = 1002L,
+                range = "88017XXXX",
+                service = "Facebook",
+                message = "FB-51920 is your code",
+                country = "Bangladesh",
+                dialCode = "+880",
+                lang = "en",
+                server = "s2",
+                sourcePanel = 1,
+                hitCount = 3,
+                bulk = false,
+                flagEmoji = "🇧🇩"
+            ),
+            LiveConsoleHit(
+                id = 4L,
+                ts = 1003L,
+                range = "22890XXXX",
+                service = "Facebook",
+                message = "Use 992104 to verify",
+                country = "Togo",
+                dialCode = "+228",
+                lang = "en",
+                server = "s3",
+                sourcePanel = 2,
+                hitCount = 2,
+                bulk = false,
+                flagEmoji = "🇹🇬"
+            ),
+            LiveConsoleHit(
+                id = 5L,
+                ts = 1004L,
+                range = "92300XXXX",
+                service = "Facebook",
+                message = "Code 11223",
+                country = "Pakistan",
+                dialCode = "+92",
+                lang = "en",
+                server = "s1",
+                sourcePanel = 0,
+                hitCount = 1,
+                bulk = false,
+                flagEmoji = "🇵🇰"
+            )
+        )
+
+        val top3 = EliteViewModel.buildTop3LiveRangeInsights(
+            liveHits = liveHits,
+            s1Ranges = emptyList<FacebookRangeItem>(),
+            s2Ranges = emptyList<SmsLyticRangeItem>(),
+            s3Ranges = emptyList<SmsLyticRangeItem>()
+        )
+
+        assertEquals(3, top3.size)
+        assertEquals("Ivory Coast", top3[0].country)
+        assertEquals("5-6 digit", top3[0].codeDigitLabel)
+        assertEquals(0, top3[0].sourcePanel)
+        assertEquals("Source 1", top3[0].panelLabel)
+
+        assertEquals("Bangladesh", top3[1].country)
+        assertEquals("5 digit", top3[1].codeDigitLabel)
+        assertEquals(1, top3[1].sourcePanel)
+        assertEquals("Source 2", top3[1].panelLabel)
+
+        assertEquals("Togo", top3[2].country)
+        assertEquals("6 digit", top3[2].codeDigitLabel)
+        assertEquals(2, top3[2].sourcePanel)
+        assertEquals("Source 3", top3[2].panelLabel)
+
+        // Verify no 8-9 phone digits or Source panel text appear in labels
+        top3.forEach { insight ->
+            assertFalse(insight.codeDigitLabel.contains("8-9"))
+            assertFalse(insight.codeDigitLabel.contains("Source", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun `reminder helper escalates inactivity stages and supports morning noon night and new year`() {
+        assertEquals(0, EliteReminderHelper.inactivityStageForElapsedMs(30 * 60 * 1000L))
+        assertEquals(1, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.TWO_HOURS_MS))
+        assertEquals(2, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.THREE_HOURS_MS))
+        assertEquals(3, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.FOUR_HOURS_MS + 3600_000L))
+
+        val stage1 = EliteReminderHelper.buildInactivityCopyForStage(1)
+        val stage2 = EliteReminderHelper.buildInactivityCopyForStage(2)
+        val stage3 = EliteReminderHelper.buildInactivityCopyForStage(3)
+        assertTrue(stage1.title.contains("আসো"))
+        assertTrue(stage2.title.contains("রাগ"))
+        assertTrue(stage3.title.contains("ভীষণ রাগ"))
+
+        assertEquals("morning_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(8, "2026-12-31")?.first)
+        assertEquals("noon_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(13, "2026-12-31")?.first)
+        assertEquals("night_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(22, "2026-12-31")?.first)
+
+        val newYear = EliteReminderHelper.buildSpecialDayCopy(2027, 1, 1)
+        assertNotNull(newYear)
+        assertTrue(newYear!!.second.title.contains("Happy New Year 2027"))
+
+        // Verify Dec 31 23:30 wake time picks right after 00:00 Jan 1 midnight
+        val dec31Cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 31, 23, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val wakeMs = EliteReminderHelper.computeNextWakeTimeMs(dec31Cal.timeInMillis, dec31Cal.timeInMillis)
+        val wakeCal = Calendar.getInstance().apply { timeInMillis = wakeMs }
+        assertEquals(2027, wakeCal.get(Calendar.YEAR))
+        assertEquals(Calendar.JANUARY, wakeCal.get(Calendar.MONTH))
+        assertEquals(1, wakeCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(0, wakeCal.get(Calendar.HOUR_OF_DAY))
+    }
+
+    @Test
+    fun `virtual name generator creates valid adult identity and full 6-account batch`() {
         val identity = VirtualNameGenerator.generate("Bangladesh")
         assertTrue(identity.firstName.isNotBlank())
         assertTrue(identity.lastName.isNotBlank())
         assertTrue(identity.birthYear in 1995..2003)
         assertTrue(identity.gender == "Female" || identity.gender == "Male")
+
+        val batch6 = VirtualNameGenerator.generateUniqueBatch(6, "Bangladesh")
+        assertEquals(6, batch6.size)
+        assertEquals(6, batch6.map { it.fullName }.toSet().size)
     }
 
     @Test

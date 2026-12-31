@@ -257,15 +257,6 @@ object CountryFlagHelper {
         put("US", "United States")
     }
 
-    private val ISO_TO_DIAL = buildMap {
-        DIAL_ENTRIES.forEach { put(it.iso.uppercase(), it.dial) }
-        put("KZ", "7")
-        put("CA", "1")
-        put("UK", "44")
-        put("GB", "44")
-        put("US", "1")
-    }
-
     private val COUNTRY_ALIASES = mapOf(
         "cote d'ivoire" to ("CI" to "225"),
         "côte d'ivoire" to ("CI" to "225"),
@@ -358,15 +349,7 @@ object CountryFlagHelper {
         val matched = matchDialEntry(dialOrRange)
         if (matched != null) return "+${matched.dial}"
 
-        val hintUpper = dialOrRange?.trim()?.uppercase().orEmpty()
-        if (hintUpper.length == 2 && hintUpper.all { it.isLetter() }) {
-            ISO_TO_DIAL[hintUpper]?.let { return "+$it" }
-        }
-
         val cleanCountry = normalizeRawCountry(countryName).lowercase()
-        if (cleanCountry.length == 2 && cleanCountry.all { it.isLetter() }) {
-            ISO_TO_DIAL[cleanCountry.uppercase()]?.let { return "+$it" }
-        }
         if (cleanCountry.isNotEmpty()) {
             val byName = COUNTRY_TO_DIAL[cleanCountry]
                 ?: COUNTRY_TO_DIAL.entries.firstOrNull { cleanCountry.contains(it.key) }?.value
@@ -388,7 +371,7 @@ object CountryFlagHelper {
         if (cleaned.length == 2 && cleaned.all { it.isLetter() }) {
             val upper = cleaned.uppercase()
             ISO_TO_NAME[upper]?.let { return it }
-            val localeName = runCatching { Locale("", upper).getDisplayCountry(Locale.ENGLISH) }.getOrNull().orEmpty()
+            val localeName = runCatching { Locale.Builder().setRegion(upper).build().getDisplayCountry(Locale.ENGLISH) }.getOrNull().orEmpty()
             if (localeName.isNotBlank() && !localeName.equals(upper, ignoreCase = true)) {
                 return localeName
             }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SN Tools"
+rootProject.name = "E lite"
 
 include(":app")
