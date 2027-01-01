@@ -178,6 +178,17 @@ fun OwnerKeyApprovalSheet(
                     placeholder = { Text("Enter owner password...", fontFamily = BodyFontFamily) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = {
+                            if (KeyApprovalManager.isMasterPassword(ownerPassInput)) {
+                                ownerVerified = true
+                                passError = null
+                            } else {
+                                passError = "ভুল পাসওয়ার্ড! সঠিক Owner Password দিন।"
+                            }
+                        }
+                    ),
                     leadingIcon = {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = AmberSoft)
                     },
@@ -247,7 +258,20 @@ fun OwnerKeyApprovalSheet(
                     label = { Text("User's 6-Digit API Key", fontFamily = BodyFontFamily) },
                     placeholder = { Text("e.g. 739204", fontFamily = MonoFontFamily) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = {
+                            if (targetKeyInput.length == 6) {
+                                val entry = onApproveUserKey(targetKeyInput, noteInput)
+                                if (entry != null) {
+                                    lastApproved = entry
+                                    keyError = null
+                                } else {
+                                    keyError = "সঠিক ৬-ডিজিট Key দিন!"
+                                }
+                            }
+                        }
+                    ),
                     leadingIcon = {
                         Icon(Icons.Default.Key, contentDescription = null, tint = ElectricBlueSoft)
                     },
