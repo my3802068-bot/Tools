@@ -303,7 +303,7 @@ fun EliteAiChatSheet(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(messages, key = { it.id }) { msg ->
+                items(messages.filter { !it.text.contains("App Check token is invalid", ignoreCase = true) }, key = { it.id }) { msg ->
                     AiMessageBubble(msg = msg)
                 }
             }
