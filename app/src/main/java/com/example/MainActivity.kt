@@ -22,6 +22,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -90,6 +92,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -394,6 +398,8 @@ fun EliteWorkspace(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var bannerMsg by remember { mutableStateOf<String?>(null) }
     var bannerSeq by remember { mutableLongStateOf(0L) }
@@ -511,9 +517,16 @@ fun EliteWorkspace(
         }
     }
 
-    // Home directly shows Facebook WebView(s) whenever ID vault or Login mode is not covering it
-    LaunchedEffect(isLoginMode, isIdVaultOpen) {
-        manager.setBrowserVisibility(!isLoginMode && !isIdVaultOpen)
+    // Home directly shows Facebook WebView(s) only when NO modal overlay, vault, or login screen is covering it
+    val hasBlockingOverlay = isLoginMode || isIdVaultOpen || showOwnerApprovalSheet ||
+        showAiSheet || showAutoSetupSheet || showRangesSheet ||
+        showConsoleSheet || showHistorySheet || showMusicSheet
+    LaunchedEffect(hasBlockingOverlay) {
+        manager.setBrowserVisibility(!hasBlockingOverlay)
+        if (hasBlockingOverlay) {
+            runCatching { focusManager.clearFocus(force = true) }
+            runCatching { keyboardController?.hide() }
+        }
     }
 
     LaunchedEffect(manager.accountCount, manager.lastActivePane) {
@@ -841,6 +854,8 @@ fun EliteWorkspace(
                         isMusicPlaying = musicState.isPlaying,
                         hasUnreadAiMessage = hasUnreadAiMessage,
                         onLogoFiveTapped = {
+                            runCatching { focusManager.clearFocus(force = true) }
+                            runCatching { keyboardController?.hide() }
                             showOwnerApprovalSheet = true
                         },
                         onOpenAiSheet = {
@@ -1465,6 +1480,7 @@ private fun LoginModeOverlay(
 ) {
     val latestPrefillNum by rememberUpdatedState(prefillNumber)
     val latestPrefillPass by rememberUpdatedState(prefillPassword)
+    val loginGen = manager.loginWebViewGeneration
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1505,139 +1521,173 @@ private fun LoginModeOverlay(
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                factory = { ctx ->
-                    SyncWebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-                        manager.configureLoginWebView(this)
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                super.onProgressChanged(view, newProgress)
-                                manager.loginLoadingProgress = newProgress
-                            }
-
-                            override fun onJsAlert(
-                                view: WebView?,
-                                url: String?,
-                                message: String?,
-                                result: JsResult?
-                            ): Boolean {
-                                result?.confirm()
-                                return true
-                            }
-
-                            override fun onJsConfirm(
-                                view: WebView?,
-                                url: String?,
-                                message: String?,
-                                result: JsResult?
-                            ): Boolean {
-                                result?.confirm()
-                                return true
-                            }
-
-                            override fun onJsPrompt(
-                                view: WebView?,
-                                url: String?,
-                                message: String?,
-                                defaultValue: String?,
-                                result: JsPromptResult?
-                            ): Boolean {
-                                result?.cancel()
-                                return true
-                            }
-
-                            override fun onCreateWindow(
-                                view: WebView?,
-                                isDialog: Boolean,
-                                isUserGesture: Boolean,
-                                resultMsg: android.os.Message?
-                            ): Boolean = false
-
-                            override fun onShowFileChooser(
-                                webView: WebView?,
-                                filePathCallback: ValueCallback<Array<Uri>>?,
-                                fileChooserParams: FileChooserParams?
-                            ): Boolean {
-                                return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
-                            }
+            key(loginGen) {
+                AndroidView(
+                    factory = { ctx ->
+                        val container = FrameLayout(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                         }
+                        val webView = SyncWebView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                            manager.configureLoginWebView(this)
 
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val urlStr = request?.url?.toString() ?: return false
-                                if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
-                                    return false
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    super.onProgressChanged(view, newProgress)
+                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
+                                    manager.loginLoadingProgress = newProgress
                                 }
-                                if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
-                                    val resolved = manager.resolveLoginFacebookUrl(urlStr)
-                                    if (!resolved.isNullOrBlank()) {
-                                        view?.loadUrl(resolved)
+
+                                override fun onJsAlert(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onJsConfirm(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onJsPrompt(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    defaultValue: String?,
+                                    result: JsPromptResult?
+                                ): Boolean {
+                                    result?.cancel()
+                                    return true
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: android.os.Message?
+                                ): Boolean = false
+
+                                override fun onShowFileChooser(
+                                    webView: WebView?,
+                                    filePathCallback: ValueCallback<Array<Uri>>?,
+                                    fileChooserParams: FileChooserParams?
+                                ): Boolean {
+                                    return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                                }
+                            }
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return true
+                                    val urlStr = request?.url?.toString() ?: return false
+                                    if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+                                        return false
+                                    }
+                                    if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
+                                        val resolved = manager.resolveLoginFacebookUrl(urlStr)
+                                        if (!resolved.isNullOrBlank()) {
+                                            runCatching { view?.loadUrl(resolved) }
+                                        }
+                                        return true
                                     }
                                     return true
                                 }
-                                return true
-                            }
 
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                manager.loginError = null
-                                manager.loginLoadingProgress = 10
-                                manager.refreshLoginBackState()
-                            }
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
+                                    manager.loginError = null
+                                    manager.loginLoadingProgress = 10
+                                    manager.refreshLoginBackState()
+                                }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                manager.loginLoadingProgress = 100
-                                manager.refreshLoginBackState()
-                                if (!url.isNullOrBlank() && latestPrefillNum.isNotBlank()) {
-                                    manager.injectLoginCredentialsJs(view, latestPrefillNum, latestPrefillPass)
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
+                                    manager.loginLoadingProgress = 100
+                                    manager.refreshLoginBackState()
+                                    val lower = url.orEmpty().lowercase()
+                                    val isLoginFormUrl = lower.isNotBlank() &&
+                                        !lower.contains("checkpoint") &&
+                                        !lower.contains("confirm") &&
+                                        !lower.contains("two_step") &&
+                                        !lower.contains("recover") &&
+                                        !lower.contains("sms") &&
+                                        (lower.contains("/login") || lower.endsWith("facebook.com/") || lower.contains("next="))
+                                    if (isLoginFormUrl && latestPrefillNum.isNotBlank()) {
+                                        manager.injectLoginCredentialsJs(view, latestPrefillNum, latestPrefillPass)
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
+                                    val code = error?.errorCode ?: 0
+                                    val desc = error?.description?.toString().orEmpty()
+                                    if (code == ERROR_UNKNOWN ||
+                                        desc.contains("ERR_ABORTED", ignoreCase = true) ||
+                                        desc.contains("ERR_CACHE_MISS", ignoreCase = true) ||
+                                        desc.contains("ERR_CONNECTION_ABORTED", ignoreCase = true)
+                                    ) {
+                                        return
+                                    }
+                                    if (request?.isForMainFrame == true) {
+                                        manager.loginError = desc.ifBlank { "Unable to connect to Facebook Login" }
+                                    }
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?
+                                ): Boolean {
+                                    val lastUrl = runCatching { view?.url }.getOrNull()
+                                    manager.handleLoginRenderProcessCrash(lastUrl)
+                                    return true
                                 }
                             }
 
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?
-                            ) {
-                                super.onReceivedError(view, request, error)
-                                val code = error?.errorCode ?: 0
-                                val desc = error?.description?.toString().orEmpty()
-                                if (code == ERROR_UNKNOWN || desc.contains("ERR_ABORTED", ignoreCase = true)) {
-                                    return
-                                }
-                                if (request?.isForMainFrame == true) {
-                                    manager.loginError = desc.ifBlank { "Unable to connect to Facebook Login" }
-                                }
-                            }
-
-                            override fun onRenderProcessGone(
-                                view: WebView?,
-                                detail: RenderProcessGoneDetail?
-                            ): Boolean {
-                                manager.loginError = null
-                                runCatching {
-                                    view?.loadUrl("https://m.facebook.com/login/")
-                                }
-                                return true
-                            }
+                            runCatching { loadUrl(manager.loginRecoveryUrl) }
                         }
-
-                        loadUrl("https://m.facebook.com/login/")
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("facebook_login_webview")
-            )
+                        container.addView(webView)
+                        container
+                    },
+                    onRelease = { container ->
+                        val child = (0 until container.childCount)
+                            .mapNotNull { container.getChildAt(it) as? SyncWebView }
+                            .firstOrNull()
+                        container.removeAllViews()
+                        if (child != null) {
+                            manager.destroyLoginWebViewIfMatch(child)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("facebook_login_webview")
+                )
+            }
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = isLoading,

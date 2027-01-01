@@ -1,6 +1,16 @@
 package com.example
 
 import android.content.Context
+import android.view.View
+import android.widget.FrameLayout
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ensureFirebaseAppStatus
 import com.example.data.ALLOWED_ACCOUNT_COUNTS
@@ -16,19 +26,29 @@ import com.example.data.VirtualNameGenerator
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
 import com.example.ui.EliteViewModel
+import com.example.ui.components.MultiAccountManager
+import com.example.ui.components.OwnerKeyApprovalSheet
+import com.example.ui.components.SyncWebView
+import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Calendar
+import android.os.Looper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun `read app name from context`() {
@@ -422,5 +442,91 @@ class ExampleRobolectricTest {
         vm.selectPanel(2)
         assertEquals("22507XXXX", vm.activeSelectedRange()?.range)
         assertEquals(2, vm.selectedPanel.value)
+    }
+
+    @Test
+    fun `owner key approval sheet verifies password via IME and generates code without crashing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+
+        composeRule.setContent {
+            MyApplicationTheme(darkTheme = true) {
+                OwnerKeyApprovalSheet(
+                    approvedKeys = emptyList(),
+                    onApproveUserKey = { key6, note -> store.approveUserKey(key6, note) },
+                    onCopyApprovalCode = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Wrong password displays error and stays on password gate
+        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("wrong123")
+        composeRule.onNodeWithTag("owner_gate_verify_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ভুল পাসওয়ার্ড!", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `owner key approval sheet unlocks on snshakib72327 and approves 6 digit user key`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+
+        composeRule.setContent {
+            MyApplicationTheme(darkTheme = true) {
+                OwnerKeyApprovalSheet(
+                    approvedKeys = emptyList(),
+                    onApproveUserKey = { key6, note -> store.approveUserKey(key6, note) },
+                    onCopyApprovalCode = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
+        composeRule.onNodeWithTag("owner_gate_password_input").performImeAction()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("owner_target_key_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("482915")
+        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
+        composeRule.waitForIdle()
+
+        val expectedFormatted = KeyApprovalManager.computeApprovalCode("482915").chunked(3).joinToString(" ")
+        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
+            .assertTextContains(expectedFormatted)
+    }
+
+    @Test
+    fun `sync webview disables autofill and safely recovers on render process crash`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = FrameLayout(context)
+        val webView = SyncWebView(context)
+        container.addView(webView)
+
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, webView.importantForAutofill)
+        assertFalse(webView.onCheckIsTextEditor())
+        assertFalse(webView.requestFocus(View.FOCUS_DOWN, null))
+
+        val manager = MultiAccountManager(context) { _, _ -> false }
+        manager.configureLoginWebView(webView)
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, webView.importantForAutofill)
+
+        val prevLoginGen = manager.loginWebViewGeneration
+        manager.handleLoginRenderProcessCrash("https://m.facebook.com/checkpoint/confirm")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(prevLoginGen + 1, manager.loginWebViewGeneration)
+        assertEquals("https://m.facebook.com/checkpoint/confirm", manager.loginRecoveryUrl)
+        assertTrue(webView.isDestroyedSafely)
+        assertEquals(0, container.childCount)
+        assertFalse(webView.onCheckIsTextEditor())
+
+        val prevPaneGen = manager.paneWebViewGenerations[0] ?: 0
+        manager.handleRenderProcessCrash(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(prevPaneGen + 1, manager.paneWebViewGenerations[0])
     }
 }

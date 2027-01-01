@@ -69,6 +69,8 @@ class OtpWatchService : Service() {
     private var keepAliveLabel: String = ""
     @Volatile
     private var isForegroundActive: Boolean = false
+    @Volatile
+    private var channelsInitialized: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,6 +84,13 @@ class OtpWatchService : Service() {
         // Always satisfy startForeground contract immediately if started via startForegroundService
         if (!isForegroundActive) {
             refreshForegroundNotification()
+            if (!isForegroundActive) {
+                _isRunning.value = false
+                launchRequested = false
+                releaseWakeLock()
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         val action = intent?.action.orEmpty()
@@ -478,35 +487,41 @@ class OtpWatchService : Service() {
     }
 
     private fun ensureNotificationChannels() {
+        if (channelsInitialized) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            // Remove any prior channels that might have carried default system sound
-            runCatching { nm.deleteNotificationChannel("elite_otp_watch") }
-            runCatching { nm.deleteNotificationChannel("elite_otp_ready") }
+            runCatching {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                // Remove legacy pre-v3 channels once without disrupting active notifications
+                runCatching { nm.deleteNotificationChannel("elite_otp_watch") }
+                runCatching { nm.deleteNotificationChannel("elite_otp_ready") }
+                runCatching { nm.deleteNotificationChannel("elite_otp_ready_v2") }
 
-            val watchChannel = NotificationChannel(
-                CHANNEL_WATCH,
-                "OTP Auto-Monitor (Silent)",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps checking for your Facebook OTP silently in the background"
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
+                val watchChannel = NotificationChannel(
+                    CHANNEL_WATCH,
+                    "OTP Auto-Monitor (Silent)",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Keeps checking for your Facebook OTP silently in the background"
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                }
+                val readyChannel = NotificationChannel(
+                    CHANNEL_READY,
+                    "OTP Received (Instant)",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Shows and auto-copies your OTP immediately as soon as it arrives"
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(true)
+                }
+                nm.createNotificationChannel(watchChannel)
+                nm.createNotificationChannel(readyChannel)
+                channelsInitialized = true
             }
-            runCatching { nm.deleteNotificationChannel("elite_otp_ready_v2") }
-            val readyChannel = NotificationChannel(
-                CHANNEL_READY,
-                "OTP Received (Instant)",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Shows and auto-copies your OTP immediately as soon as it arrives"
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(watchChannel)
-            nm.createNotificationChannel(readyChannel)
+        } else {
+            channelsInitialized = true
         }
     }
 

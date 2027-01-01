@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +112,8 @@ fun EliteAiChatSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
@@ -119,7 +124,11 @@ fun EliteAiChatSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            runCatching { focusManager.clearFocus(force = true) }
+            runCatching { keyboardController?.hide() }
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = MidnightBg,
         dragHandle = null
@@ -129,6 +138,7 @@ fun EliteAiChatSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
                 .background(ObsidianSurface)
+                .navigationBarsPadding()
                 .imePadding()
         ) {
             // Header

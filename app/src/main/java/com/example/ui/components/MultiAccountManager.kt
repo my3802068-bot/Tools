@@ -10,10 +10,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.SparseArray
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewStructure
+import android.view.autofill.AutofillValue
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -49,71 +54,105 @@ class SyncWebView(context: Context) : WebView(context) {
     var isReplayingTouch: Boolean = false
     var allowFocusInteraction: Boolean = false
 
+    @Volatile
+    var isDestroyedSafely: Boolean = false
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var pendingDownEvent: MotionEvent? = null
     private var downX = 0f
     private var downY = 0f
     private var isDraggingGesture = false
 
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!allowFocusInteraction && !isReplayingTouch) {
+        if (isDestroyedSafely || (!allowFocusInteraction && !isReplayingTouch)) {
             return false
         }
         if (!isReplayingTouch) {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    onUserInteractStart?.invoke()
-                    pendingDownEvent?.recycle()
-                    pendingDownEvent = MotionEvent.obtain(ev)
-                    downX = ev.x
-                    downY = ev.y
-                    isDraggingGesture = false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!isDraggingGesture) {
-                        val dist = hypot(ev.x - downX, ev.y - downY)
-                        if (dist > touchSlop) {
-                            isDraggingGesture = true
-                            pendingDownEvent?.let { down ->
-                                onDragTouchEvent?.invoke(down)
-                                down.recycle()
+            runCatching {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        onUserInteractStart?.invoke()
+                        pendingDownEvent?.recycle()
+                        pendingDownEvent = MotionEvent.obtain(ev)
+                        downX = ev.x
+                        downY = ev.y
+                        isDraggingGesture = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!isDraggingGesture) {
+                            val dist = hypot(ev.x - downX, ev.y - downY)
+                            if (dist > touchSlop) {
+                                isDraggingGesture = true
+                                pendingDownEvent?.let { down ->
+                                    onDragTouchEvent?.invoke(down)
+                                    down.recycle()
+                                }
+                                pendingDownEvent = null
+                                onDragTouchEvent?.invoke(ev)
                             }
-                            pendingDownEvent = null
+                        } else {
                             onDragTouchEvent?.invoke(ev)
                         }
-                    } else {
-                        onDragTouchEvent?.invoke(ev)
                     }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (isDraggingGesture) {
-                        onDragTouchEvent?.invoke(ev)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (isDraggingGesture) {
+                            onDragTouchEvent?.invoke(ev)
+                        }
+                        pendingDownEvent?.recycle()
+                        pendingDownEvent = null
+                        isDraggingGesture = false
                     }
-                    pendingDownEvent?.recycle()
-                    pendingDownEvent = null
-                    isDraggingGesture = false
                 }
             }
         }
-        return super.dispatchTouchEvent(ev)
+        return runCatching { super.dispatchTouchEvent(ev) }.getOrDefault(false)
     }
 
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
-        if (!allowFocusInteraction || isReplayingTouch) {
+        if (isDestroyedSafely || !allowFocusInteraction || isReplayingTouch) {
             return false
         }
-        return super.requestFocus(direction, previouslyFocusedRect)
+        return runCatching { super.requestFocus(direction, previouslyFocusedRect) }.getOrDefault(false)
     }
 
     override fun onCheckIsTextEditor(): Boolean {
-        if (!allowFocusInteraction) return false
-        return super.onCheckIsTextEditor()
+        if (isDestroyedSafely || !allowFocusInteraction) return false
+        return runCatching { super.onCheckIsTextEditor() }.getOrDefault(false)
+    }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (isDestroyedSafely || !allowFocusInteraction) return null
+        return runCatching { super.onCreateInputConnection(outAttrs) }.getOrNull()
+    }
+
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure?, flags: Int) {
+        if (isDestroyedSafely) return
+        // Prevent Android AutofillManager virtual hierarchy crashes on WebView OTP fields
+        runCatching { super.onProvideAutofillVirtualStructure(structure, flags) }
+    }
+
+    override fun autofill(value: AutofillValue?) {
+        if (isDestroyedSafely) return
+        runCatching { super.autofill(value) }
+    }
+
+    override fun autofill(values: SparseArray<AutofillValue>) {
+        if (isDestroyedSafely) return
+        runCatching { super.autofill(values) }
     }
 
     override fun onDetachedFromWindow() {
-        pendingDownEvent?.recycle()
-        pendingDownEvent = null
-        super.onDetachedFromWindow()
+        runCatching {
+            pendingDownEvent?.recycle()
+            pendingDownEvent = null
+        }
+        runCatching { super.onDetachedFromWindow() }
     }
 }
 
@@ -226,7 +265,16 @@ class MultiAccountManager(
         }
     }
 
+    var loginWebViewGeneration by mutableIntStateOf(0)
+        private set
+
+    var loginRecoveryUrl by mutableStateOf("https://m.facebook.com/login/")
+        private set
+
+    val paneWebViewGenerations = mutableStateMapOf<Int, Int>()
+
     private fun applyFocusInteractionFlags(webView: SyncWebView, visible: Boolean) {
+        if (webView.isDestroyedSafely) return
         runCatching {
             webView.allowFocusInteraction = visible
             webView.isFocusable = visible
@@ -237,11 +285,8 @@ class MultiAccountManager(
                 ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                webView.importantForAutofill = if (visible) {
-                    View.IMPORTANT_FOR_AUTOFILL_AUTO
-                } else {
-                    View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                }
+                // Keep Autofill disabled on embedded WebViews to avoid AutofillManager crashes on OTP resend fields
+                webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             }
             if (!visible) {
                 webView.clearFocus()
@@ -354,16 +399,25 @@ class MultiAccountManager(
     }
 
     private fun evalJsSafely(view: WebView?, js: String, callback: ValueCallback<String>? = null) {
-        if (view == null) return
+        if (view == null || (view as? SyncWebView)?.isDestroyedSafely == true) return
         runCatching { view.evaluateJavascript(js, callback) }
     }
 
-    private fun destroyWebViewSafely(view: SyncWebView?) {
-        if (view == null) return
+    fun destroyWebViewSafely(view: SyncWebView?) {
+        if (view == null || view.isDestroyedSafely) return
+        view.isDestroyedSafely = true
+        view.allowFocusInteraction = false
+        view.onDragTouchEvent = null
+        view.onUserInteractStart = null
         runCatching {
+            view.clearFocus()
             view.stopLoading()
+            view.onPause()
             view.webChromeClient = null
+            view.webViewClient = android.webkit.WebViewClient()
             view.removeJavascriptInterface("EliteBridge")
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.removeAllViews()
             view.destroy()
         }
     }
@@ -377,7 +431,7 @@ class MultiAccountManager(
         }
         val keysToRemove = webViews.keys.filter { it >= clamped }
         keysToRemove.forEach { idx ->
-            runCatching { webViews[idx]?.stopLoading() }
+            destroyWebViewSafely(webViews.remove(idx))
             paneTargets.remove(idx)
             defaultUserAgents.remove(idx)
             compactFlags.remove(idx)
@@ -793,12 +847,36 @@ class MultiAccountManager(
         refreshBackState()
     }
 
+    fun destroyPaneWebViewIfMatch(paneIndex: Int, view: SyncWebView) {
+        if (webViews[paneIndex] === view) {
+            webViews.remove(paneIndex)
+        }
+        destroyWebViewSafely(view)
+        refreshBackState()
+    }
+
     fun handleRenderProcessCrash(paneIndex: Int) {
         mainHandler.post {
             destroyWebViewSafely(webViews.remove(paneIndex))
-            paneErrors[paneIndex] = "Page recovered from memory reset. Tap Retry."
-            paneLoadingProgress[paneIndex] = 0
+            paneErrors[paneIndex] = null
+            paneLoadingProgress[paneIndex] = 100
+            paneWebViewGenerations[paneIndex] = (paneWebViewGenerations[paneIndex] ?: 0) + 1
             refreshBackState()
+        }
+    }
+
+    fun handleLoginRenderProcessCrash(lastUrl: String? = null) {
+        mainHandler.post {
+            val safeUrl = lastUrl?.trim()?.takeIf {
+                (it.startsWith("http://") || it.startsWith("https://")) && !it.startsWith("about:blank")
+            } ?: "https://m.facebook.com/login/"
+            loginRecoveryUrl = safeUrl
+            destroyWebViewSafely(loginWebView)
+            loginWebView = null
+            loginError = null
+            loginLoadingProgress = 100
+            canLoginGoBack = false
+            loginWebViewGeneration += 1
         }
     }
 
@@ -866,6 +944,14 @@ class MultiAccountManager(
         canLoginGoBack = false
     }
 
+    fun destroyLoginWebViewIfMatch(view: SyncWebView) {
+        if (loginWebView === view) {
+            loginWebView = null
+        }
+        destroyWebViewSafely(view)
+        canLoginGoBack = false
+    }
+
     fun refreshLoginBackState() {
         canLoginGoBack = runCatching { loginWebView?.canGoBack() == true }.getOrDefault(false)
     }
@@ -897,10 +983,15 @@ class MultiAccountManager(
 
     fun injectLoginCredentialsJs(view: WebView?, numberOrEmail: String, password: String) {
         if (view == null || numberOrEmail.isBlank()) return
+        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
         val qNum = JSONObject.quote(numberOrEmail.trim())
         val qPass = JSONObject.quote(password)
         val js = """
             (function() {
+                var pathLower = (window.location && window.location.pathname ? window.location.pathname : '').toLowerCase();
+                if (pathLower.indexOf('checkpoint') !== -1 || pathLower.indexOf('confirm') !== -1 || pathLower.indexOf('two_step') !== -1 || pathLower.indexOf('recover') !== -1) {
+                    return;
+                }
                 var targetNum = $qNum;
                 var targetPass = $qPass;
                 var attempts = 0;

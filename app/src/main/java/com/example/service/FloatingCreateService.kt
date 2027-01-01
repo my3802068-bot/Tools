@@ -93,6 +93,11 @@ class FloatingCreateService : Service() {
             return
         }
         startForegroundSafely()
+        if (!isForegroundActive) {
+            _isRunning.value = false
+            stopSelf()
+            return
+        }
         setupOverlayView()
         observeOtpEvents()
         _isRunning.value = true
@@ -115,6 +120,11 @@ class FloatingCreateService : Service() {
 
         if (!isForegroundActive) {
             startForegroundSafely()
+            if (!isForegroundActive) {
+                _isRunning.value = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         if (!canDrawOverlaysCompat(this)) {
