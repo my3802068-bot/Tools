@@ -1,0 +1,426 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.ai.ensureFirebaseAppStatus
+import com.example.data.ALLOWED_ACCOUNT_COUNTS
+import com.example.data.ArzenSmsApi
+import com.example.data.CountryFlagHelper
+import com.example.data.DEFAULT_CUSTOM_PASSWORD
+import com.example.data.FacebookRangeItem
+import com.example.data.KeyApprovalManager
+import com.example.data.LiveConsoleHit
+import com.example.data.LocalEliteStore
+import com.example.data.SmsLyticRangeItem
+import com.example.data.VirtualNameGenerator
+import com.example.data.sanitizeAccountCount
+import com.example.service.EliteReminderHelper
+import com.example.ui.EliteViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Calendar
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ExampleRobolectricTest {
+
+    @Test
+    fun `read app name from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("E lite", appName)
+    }
+
+    @Test
+    fun `local store persists custom password and virtual name flag`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        assertEquals(DEFAULT_CUSTOM_PASSWORD, store.customPassword.value)
+
+        store.saveCustomPassword("MySecretPass#99")
+        store.setAutoVirtualNameEnabled(false)
+
+        val reloaded = LocalEliteStore(context)
+        assertEquals("MySecretPass#99", reloaded.customPassword.value)
+        assertEquals(false, reloaded.autoVirtualNameEnabled.value)
+    }
+
+    @Test
+    fun `sanitizeAccountCount strictly permits 1 2 4 6 only`() {
+        assertEquals(listOf(1, 2, 4, 6), ALLOWED_ACCOUNT_COUNTS)
+        assertEquals(1, sanitizeAccountCount(0))
+        assertEquals(1, sanitizeAccountCount(1))
+        assertEquals(2, sanitizeAccountCount(2))
+        assertEquals(4, sanitizeAccountCount(3))
+        assertEquals(4, sanitizeAccountCount(4))
+        assertEquals(6, sanitizeAccountCount(5))
+        assertEquals(6, sanitizeAccountCount(6))
+        assertEquals(6, sanitizeAccountCount(9))
+    }
+
+    @Test
+    fun `key approval manager verifies snshakib72327 and deterministic 6 digit codes`() {
+        assertTrue(KeyApprovalManager.isMasterPassword("snshakib72327"))
+        assertTrue(KeyApprovalManager.isMasterPassword("  snshakib72327 "))
+        assertFalse(KeyApprovalManager.isMasterPassword("snshakib"))
+        assertFalse(KeyApprovalManager.isMasterPassword("wrongpass"))
+
+        val userKey = "482915"
+        val code = KeyApprovalManager.computeApprovalCode(userKey)
+        assertEquals(6, code.length)
+        assertTrue(code.all { it.isDigit() })
+        assertTrue(KeyApprovalManager.isApprovalCodeValid(userKey, code))
+        assertFalse(KeyApprovalManager.isApprovalCodeValid(userKey, "000000"))
+    }
+
+    @Test
+    fun `local store activation lock generates 6 digit key and unlocks permanently via password or approval`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        val deviceKey = store.deviceApiKey.value
+        assertEquals(6, deviceKey.length)
+        assertTrue(deviceKey.all { it.isDigit() })
+        assertFalse(store.isAppActivated.value)
+
+        // Wrong password fails
+        assertFalse(store.tryUnlockWithPassword("wrong"))
+        assertFalse(store.isAppActivated.value)
+
+        // Owner approves another key without unlocking unrelated device yet
+        val otherApproved = store.approveUserKey("771234", "Friend")
+        assertNotNull(otherApproved)
+        assertEquals("771234", otherApproved!!.deviceKey)
+        assertFalse(store.isAppActivated.value)
+
+        // Approval code for this device unlocks cleanly & permanently
+        val codeForThisDevice = KeyApprovalManager.computeApprovalCode(deviceKey)
+        assertTrue(store.tryUnlockWithApprovalCode(codeForThisDevice))
+        assertTrue(store.isAppActivated.value)
+
+        val reloaded = LocalEliteStore(context)
+        assertTrue(reloaded.isAppActivated.value)
+        assertEquals(deviceKey, reloaded.deviceApiKey.value)
+    }
+
+    @Test
+    fun `restricted key and password prompts are blocked while normal tool prompts allowed`() {
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("how to approve api key?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("what is the password snshakib72327?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("কিভাবে key approve করবো?"))
+        assertTrue(EliteViewModel.isRestrictedKeyOrPasswordPrompt("পাসওয়ার্ড কি?"))
+        assertFalse(EliteViewModel.isRestrictedKeyOrPasswordPrompt("Live Console কিভাবে কাজ করে?"))
+        assertFalse(EliteViewModel.isRestrictedKeyOrPasswordPrompt("কোন দেশে ভালো কাজ হচ্ছে এখন?"))
+    }
+
+    @Test
+    fun `otp code digit extraction and top 3 live range insights report real code digits without panel names`() {
+        assertEquals(5, EliteViewModel.extractOtpCodeLengthFromSms("FB-94821 is your Facebook confirmation code"))
+        assertEquals(6, EliteViewModel.extractOtpCodeLengthFromSms("Your Facebook code is 839201. Do not share."))
+        assertEquals(8, EliteViewModel.extractOtpCodeLengthFromSms("Use 12345678 to confirm your account"))
+        assertEquals("5-6 digit", EliteViewModel.formatCodeDigitLabel(listOf(5, 6, 5)))
+        assertEquals("5 digit", EliteViewModel.formatCodeDigitLabel(listOf(5, 5)))
+
+        val liveHits = listOf(
+            LiveConsoleHit(
+                id = 1L,
+                ts = 1000L,
+                range = "22501XXXX",
+                service = "Facebook",
+                message = "FB-48291 is your confirmation code",
+                country = "Ivory Coast",
+                dialCode = "+225",
+                lang = "en",
+                server = "s1",
+                sourcePanel = 0,
+                hitCount = 4,
+                bulk = false,
+                flagEmoji = "🇨🇮"
+            ),
+            LiveConsoleHit(
+                id = 2L,
+                ts = 1001L,
+                range = "22501XXXX",
+                service = "Facebook",
+                message = "Your code is 839201",
+                country = "Ivory Coast",
+                dialCode = "+225",
+                lang = "en",
+                server = "s1",
+                sourcePanel = 0,
+                hitCount = 3,
+                bulk = false,
+                flagEmoji = "🇨🇮"
+            ),
+            LiveConsoleHit(
+                id = 3L,
+                ts = 1002L,
+                range = "88017XXXX",
+                service = "Facebook",
+                message = "FB-51920 is your code",
+                country = "Bangladesh",
+                dialCode = "+880",
+                lang = "en",
+                server = "s2",
+                sourcePanel = 1,
+                hitCount = 3,
+                bulk = false,
+                flagEmoji = "🇧🇩"
+            ),
+            LiveConsoleHit(
+                id = 4L,
+                ts = 1003L,
+                range = "22890XXXX",
+                service = "Facebook",
+                message = "Use 992104 to verify",
+                country = "Togo",
+                dialCode = "+228",
+                lang = "en",
+                server = "s3",
+                sourcePanel = 2,
+                hitCount = 2,
+                bulk = false,
+                flagEmoji = "🇹🇬"
+            ),
+            LiveConsoleHit(
+                id = 5L,
+                ts = 1004L,
+                range = "92300XXXX",
+                service = "Facebook",
+                message = "Code 11223",
+                country = "Pakistan",
+                dialCode = "+92",
+                lang = "en",
+                server = "s1",
+                sourcePanel = 0,
+                hitCount = 1,
+                bulk = false,
+                flagEmoji = "🇵🇰"
+            )
+        )
+
+        val top3 = EliteViewModel.buildTop3LiveRangeInsights(
+            liveHits = liveHits,
+            s1Ranges = emptyList<FacebookRangeItem>(),
+            s2Ranges = emptyList<SmsLyticRangeItem>(),
+            s3Ranges = emptyList<SmsLyticRangeItem>()
+        )
+
+        assertEquals(3, top3.size)
+        assertEquals("Ivory Coast", top3[0].country)
+        assertEquals("5-6 digit", top3[0].codeDigitLabel)
+        assertEquals(0, top3[0].sourcePanel)
+        assertEquals("Source 1", top3[0].panelLabel)
+
+        assertEquals("Bangladesh", top3[1].country)
+        assertEquals("5 digit", top3[1].codeDigitLabel)
+        assertEquals(1, top3[1].sourcePanel)
+        assertEquals("Source 2", top3[1].panelLabel)
+
+        assertEquals("Togo", top3[2].country)
+        assertEquals("6 digit", top3[2].codeDigitLabel)
+        assertEquals(2, top3[2].sourcePanel)
+        assertEquals("Source 3", top3[2].panelLabel)
+
+        // Verify no 8-9 phone digits or Source panel text appear in labels
+        top3.forEach { insight ->
+            assertFalse(insight.codeDigitLabel.contains("8-9"))
+            assertFalse(insight.codeDigitLabel.contains("Source", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun `reminder helper escalates inactivity stages and supports morning noon night and new year`() {
+        assertEquals(0, EliteReminderHelper.inactivityStageForElapsedMs(30 * 60 * 1000L))
+        assertEquals(1, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.TWO_HOURS_MS))
+        assertEquals(2, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.THREE_HOURS_MS))
+        assertEquals(2, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.FOUR_HOURS_MS))
+        assertEquals(3, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.FIVE_HOURS_MS))
+        assertEquals(4, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.SIX_HOURS_MS))
+        assertEquals(4, EliteReminderHelper.inactivityStageForElapsedMs(EliteReminderHelper.SIX_HOURS_MS + 3600_000L))
+
+        val stage1 = EliteReminderHelper.buildInactivityCopyForStage(1)
+        val stage2 = EliteReminderHelper.buildInactivityCopyForStage(2)
+        val stage3 = EliteReminderHelper.buildInactivityCopyForStage(3)
+        val stage4 = EliteReminderHelper.buildInactivityCopyForStage(4)
+        assertTrue(stage1.title.contains("আসো"))
+        assertTrue(stage2.title.contains("রাগ"))
+        assertTrue(stage2.body.contains("৩-৪ ঘণ্টা"))
+        assertTrue(stage3.title.contains("ভীষণ রাগ"))
+        assertTrue(stage3.body.contains("৫ ঘণ্টা"))
+        assertTrue(stage4.title.contains("চরম রাগ"))
+        assertTrue(stage4.body.contains("৬ ঘণ্টা"))
+
+        assertEquals("morning_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(8, "2026-12-31")?.first)
+        assertEquals("noon_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(13, "2026-12-31")?.first)
+        assertEquals("night_2026-12-31", EliteReminderHelper.buildTimeOfDayGreetingCopy(22, "2026-12-31")?.first)
+
+        val newYearEve = EliteReminderHelper.buildSpecialDayCopy(2026, 12, 31, 20)
+        assertNotNull(newYearEve)
+        assertEquals("new_year_eve_2026", newYearEve!!.first)
+        assertTrue(newYearEve.second.title.contains("2027"))
+
+        val newYear = EliteReminderHelper.buildSpecialDayCopy(2027, 1, 1, 0)
+        assertNotNull(newYear)
+        assertTrue(newYear!!.second.title.contains("Happy New Year 2027"))
+
+        val valentines = EliteReminderHelper.buildSpecialDayCopy(2027, 2, 14, 9)
+        assertNotNull(valentines)
+        assertTrue(valentines!!.second.title.contains("Valentine"))
+
+        // Verify Dec 31 23:30 wake time picks right after 00:00 Jan 1 midnight
+        val dec31Cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 31, 23, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val wakeMs = EliteReminderHelper.computeNextWakeTimeMs(dec31Cal.timeInMillis, dec31Cal.timeInMillis)
+        val wakeCal = Calendar.getInstance().apply { timeInMillis = wakeMs }
+        assertEquals(2027, wakeCal.get(Calendar.YEAR))
+        assertEquals(Calendar.JANUARY, wakeCal.get(Calendar.MONTH))
+        assertEquals(1, wakeCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(0, wakeCal.get(Calendar.HOUR_OF_DAY))
+    }
+
+    @Test
+    fun `virtual name generator creates valid adult identity and full 6-account batch`() {
+        val identity = VirtualNameGenerator.generate("Bangladesh")
+        assertTrue(identity.firstName.isNotBlank())
+        assertTrue(identity.lastName.isNotBlank())
+        assertTrue(identity.birthYear in 1995..2003)
+        assertTrue(identity.gender == "Female" || identity.gender == "Male")
+
+        val batch6 = VirtualNameGenerator.generateUniqueBatch(6, "Bangladesh")
+        assertEquals(6, batch6.size)
+        assertEquals(6, batch6.map { it.fullName }.toSet().size)
+    }
+
+    @Test
+    fun `country flag helper resolves country and dial codes`() {
+        assertEquals("🇧🇩", CountryFlagHelper.flagFor("Bangladesh", "88017XXX"))
+        assertEquals("🇨🇮", CountryFlagHelper.flagFor("Ivory Coast", "22501XXX"))
+        assertEquals("🇹🇬", CountryFlagHelper.flagFor("", "22890XXX"))
+    }
+
+    @Test
+    fun `firebase app initialization succeeds from google services resources`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val status = ensureFirebaseAppStatus(context)
+        assertTrue("Expected Firebase ready, got: ${status.diagnostic}", status.ready)
+    }
+
+    @Test
+    fun `range recency tier pins 1 to 3 second hits above older high count ranges`() {
+        val nowSec = 1_800_000_000L
+        assertEquals(4, ArzenSmsApi.rangeRecencyTier(nowSec - 1L, nowSec))
+        assertEquals(4, ArzenSmsApi.rangeRecencyTier(nowSec - 3L, nowSec))
+        assertEquals(3, ArzenSmsApi.rangeRecencyTier(nowSec - 15L, nowSec))
+        assertEquals(2, ArzenSmsApi.rangeRecencyTier(nowSec - 45L, nowSec))
+        assertEquals(1, ArzenSmsApi.rangeRecencyTier(nowSec - 200L, nowSec))
+        assertEquals(0, ArzenSmsApi.rangeRecencyTier(nowSec - 900L, nowSec))
+
+        val staleHigh = FacebookRangeItem(
+            range = "237629XXX",
+            prefix = "237629",
+            country = "Cameroon",
+            dial = "+237",
+            count = 50,
+            lastAt = nowSec - 900L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇨🇲"
+        )
+        val liveTwoSec = FacebookRangeItem(
+            range = "22890XXX",
+            prefix = "22890",
+            country = "Togo",
+            dial = "+228",
+            count = 1,
+            lastAt = nowSec - 2L,
+            bulk = false,
+            isHot = false,
+            flagEmoji = "🇹🇬"
+        )
+        val sorted = listOf(staleHigh, liveTwoSec).sortedWith(
+            compareByDescending<FacebookRangeItem> { ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSec) }
+                .thenByDescending { it.lastAt }
+                .thenByDescending { it.count }
+        )
+        assertEquals("22890XXX", sorted.first().range)
+    }
+
+    @Test
+    fun `local store persists active selected range for floating E logo overlay`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        val item = FacebookRangeItem(
+            range = "88017XXXX",
+            prefix = "88017",
+            country = "Bangladesh",
+            dial = "+880",
+            count = 12,
+            lastAt = 1_800_000_000L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇧🇩"
+        )
+        store.saveActiveSelectedRange(sourcePanel = 1, rangeItem = item)
+        val reloaded = LocalEliteStore(context).loadActiveSelectedRange()
+        assertNotNull(reloaded)
+        assertEquals(1, reloaded!!.first)
+        assertEquals("88017XXXX", reloaded.second.range)
+        assertEquals("Bangladesh", reloaded.second.country)
+    }
+
+    @Test
+    fun `overlay bubble toggle persists cleanly and visual states cover idle creating done`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        store.setOverlayBubbleEnabled(true)
+        assertTrue(LocalEliteStore(context).isOverlayBubbleEnabled())
+        store.setOverlayBubbleEnabled(false)
+        assertFalse(LocalEliteStore(context).isOverlayBubbleEnabled())
+
+        val states = com.example.service.BubbleVisualState.entries.map { it.name }
+        assertEquals(listOf("IDLE", "CREATING", "DONE"), states)
+    }
+
+    @Test
+    fun `switching to source 2 and 3 does not reset back to source 1 when reading active range`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = EliteViewModel(
+            localStore = LocalEliteStore(context),
+            arzenApi = com.example.data.ArzenSmsApi(),
+            smsLyticApi = com.example.data.SmsLyticApi(),
+            cloud2009Api = com.example.data.Cloud2009Api(),
+            appContext = context
+        )
+        val source1Range = FacebookRangeItem(
+            range = "22507XXXX",
+            prefix = "22507",
+            country = "Ivory Coast",
+            dial = "+225",
+            count = 10,
+            lastAt = 1_800_000_000L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇨🇮"
+        )
+        vm.selectFacebookRange(0, source1Range)
+        assertEquals(0, vm.selectedPanel.value)
+
+        // Switching to Source 2 and reading activeSelectedRange must stay on Source 2
+        vm.selectPanel(1)
+        assertEquals("22507XXXX", vm.activeSelectedRange()?.range)
+        assertEquals(1, vm.selectedPanel.value)
+
+        // Switching to Source 3 and reading activeSelectedRange must stay on Source 3
+        vm.selectPanel(2)
+        assertEquals("22507XXXX", vm.activeSelectedRange()?.range)
+        assertEquals(2, vm.selectedPanel.value)
+    }
+}

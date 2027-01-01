@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,35 +53,31 @@ import com.example.data.CountryFlagHelper
 import com.example.data.CreatedAccountRecord
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.AquaBright
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.BrandAccentFontFamily
-import com.example.ui.theme.CoralPink
-import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
-import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
-import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OrchidPink
-import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.RoseSoft
 import com.example.ui.theme.RoyalIndigo
-import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitleViolet
 import kotlinx.coroutines.delay
 
 @Composable
@@ -140,7 +135,7 @@ fun IdAccountsOverlay(
                     IconButton(
                         onClick = onBackToHome,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
                             .testTag("id_back_button")
                     ) {
                         Icon(
@@ -154,18 +149,21 @@ fun IdAccountsOverlay(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Created IDs (${createdAccounts.size})",
-                            color = CyanGlow,
-                            fontFamily = BrandAccentFontFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(listOf(TextTitleEmerald, TextBrandCyan)),
+                                fontFamily = BrandFontFamily,
+                                fontSize = 16.sp,
+                                letterSpacing = 0.2.sp
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "This device only • Live OTP until expired",
-                            color = MintNeon,
+                            color = TextTitleGold,
                             fontFamily = BodyFontFamily,
                             fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -286,14 +284,14 @@ fun IdAccountsOverlay(
                         }
                         Text(
                             text = "No Created IDs Yet",
-                            color = GoldSpark,
-                            fontFamily = BrandAccentFontFamily,
-                            fontSize = 16.5.sp,
+                            color = PureWhite,
+                            fontFamily = DisplayFontFamily,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Accounts appear here strictly after full creation completes on this device. Numbers created on other devices are never shown here.",
-                            color = SkyIce,
+                            color = SoftGray,
                             fontFamily = BodyFontFamily,
                             fontSize = 12.5.sp,
                             textAlign = TextAlign.Center
@@ -387,7 +385,7 @@ private fun IdAccountCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "$countryName ($isoCode)",
-                        color = SkyIce,
+                        color = ElectricBlueSoft,
                         fontFamily = BodyFontFamily,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -403,7 +401,7 @@ private fun IdAccountCard(
                     ) {
                         Text(
                             text = "#$index",
-                            color = OrchidPink,
+                            color = SoftVioletBright,
                             fontFamily = MonoFontFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -429,7 +427,7 @@ private fun IdAccountCard(
                         Icon(
                             imageVector = if (isExpired) Icons.Default.Schedule else Icons.Default.VerifiedUser,
                             contentDescription = null,
-                            tint = if (isExpired) CoralPink else MintNeon,
+                            tint = if (isExpired) RoseSoft else EmeraldBright,
                             modifier = Modifier.size(11.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -439,7 +437,7 @@ private fun IdAccountCard(
                                 hasExpiry -> "Active ${formatRemainingTime(remainingSec)}"
                                 else -> "Active"
                             },
-                            color = if (isExpired) CoralPink else MintNeon,
+                            color = if (isExpired) RoseSoft else EmeraldBright,
                             fontFamily = MonoFontFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -462,7 +460,7 @@ private fun IdAccountCard(
                 ) {
                     Text(
                         text = rec.name.ifBlank { "Facebook Account" },
-                        color = CyanGlow,
+                        color = PureWhite,
                         fontFamily = DisplayFontFamily,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
@@ -472,7 +470,7 @@ private fun IdAccountCard(
                     )
                     Text(
                         text = rec.number,
-                        color = GoldSpark,
+                        color = AmberSoft,
                         fontFamily = MonoFontFamily,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -483,7 +481,7 @@ private fun IdAccountCard(
                     if (rec.dob.isNotBlank()) {
                         Text(
                             text = "DOB: ${rec.dob}",
-                            color = LavenderMist,
+                            color = SoftGray,
                             fontFamily = BodyFontFamily,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -539,7 +537,7 @@ private fun IdAccountCard(
                                     )
                                     Text(
                                         text = rec.otp,
-                                        color = MintNeon,
+                                        color = EmeraldBright,
                                         fontFamily = MonoFontFamily,
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.ExtraBold
@@ -549,7 +547,7 @@ private fun IdAccountCard(
                             isExpired -> {
                                 Text(
                                     text = "OTP Expired",
-                                    color = CoralPink,
+                                    color = RoseSoft,
                                     fontFamily = BodyFontFamily,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -559,14 +557,14 @@ private fun IdAccountCard(
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         text = "OTP",
-                                        color = AquaBright,
+                                        color = ElectricBlueSoft.copy(alpha = 0.8f),
                                         fontFamily = BodyFontFamily,
                                         fontSize = 8.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = if (isWatched) "Live..." else "Waiting...",
-                                        color = PeachWarm,
+                                        color = ElectricBlueSoft,
                                         fontFamily = BodyFontFamily,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold

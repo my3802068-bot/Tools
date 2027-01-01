@@ -50,7 +50,9 @@ import com.example.service.MusicPlayerService
 import com.example.service.MusicPlayerState
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
@@ -70,6 +72,11 @@ import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubLavender
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleViolet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,10 +153,12 @@ fun MusicPlayerSheet(
                     Column {
                         Text(
                             text = "E lite Background Music",
-                            color = PureWhite,
-                            fontFamily = DisplayFontFamily,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(listOf(TextTitlePink, TextTitleViolet, TextBrandCyan)),
+                                fontFamily = BrandFontFamily,
+                                fontSize = 18.sp,
+                                letterSpacing = 0.2.sp
+                            )
                         )
                         Text(
                             text = when {
@@ -157,9 +166,10 @@ fun MusicPlayerSheet(
                                 musicState.isActive -> "Paused • Tap Play or switch song"
                                 else -> "2 songs ready • Plays until you turn OFF"
                             },
-                            color = if (musicState.isPlaying) EmeraldBright else SoftGray,
+                            color = if (musicState.isPlaying) TextTitleEmerald else TextSubLavender,
                             fontFamily = BodyFontFamily,
-                            fontSize = 11.5.sp
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }

@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,18 +40,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CountryFlagHelper
 import com.example.ui.AutoCreateSessionState
-import com.example.ui.theme.AquaBright
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.CoralPink
-import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.DisplayFontFamily
-import com.example.ui.theme.GoldSpark
-import com.example.ui.theme.LavenderMist
-import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.OrchidPink
-import com.example.ui.theme.PeachWarm
-import com.example.ui.theme.SkyIce
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextIceWhite
+import com.example.ui.theme.TextSubPeach
+import com.example.ui.theme.TextSubSky
+import com.example.ui.theme.TextTitleCoral
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 
 @Composable
 fun ActiveNumberOtpBanner(
@@ -133,9 +133,9 @@ fun ActiveNumberOtpBanner(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = numberObj?.fullNumber ?: (rangeItem?.range ?: "Allocating..."),
-                                    color = GoldSpark,
+                                    color = TextIceWhite,
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.Bold,
                                     fontFamily = MonoFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -146,7 +146,7 @@ fun ActiveNumberOtpBanner(
                                     Icon(
                                         imageVector = Icons.Default.ContentCopy,
                                         contentDescription = "Copy Number",
-                                        tint = CyanGlow,
+                                        tint = TextTitleTeal,
                                         modifier = Modifier.size(13.dp)
                                     )
                                 }
@@ -154,12 +154,13 @@ fun ActiveNumberOtpBanner(
                             Text(
                                 text = "$countryName ($isoCode) ${if (dialCode.isNotBlank()) "($dialCode) " else ""}• ${session.error ?: session.statusText}",
                                 color = when {
-                                    session.error != null -> CoralPink
-                                    hasOtp -> MintNeon
-                                    else -> SkyIce
+                                    session.error != null -> TextTitleCoral
+                                    hasOtp -> TextTitleEmerald
+                                    else -> TextSubPeach
                                 },
                                 fontFamily = BodyFontFamily,
                                 fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -195,8 +196,8 @@ fun ActiveNumberOtpBanner(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "OTP...",
-                                    color = AquaBright,
-                                    fontFamily = MonoFontFamily,
+                                    color = TextSubSky,
+                                    fontFamily = DisplayFontFamily,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -204,21 +205,21 @@ fun ActiveNumberOtpBanner(
                                 Icon(
                                     imageVector = Icons.Default.Sms,
                                     contentDescription = "OTP Ready",
-                                    tint = MintNeon,
+                                    tint = TextTitleEmerald,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = session.otpCode,
-                                    color = MintNeon,
+                                    color = TextTitleEmerald,
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.Bold,
                                     fontFamily = MonoFontFamily
                                 )
                             } else {
                                 Text(
                                     text = "---",
-                                    color = LavenderMist,
+                                    color = TextTitleViolet.copy(alpha = 0.7f),
                                     fontFamily = MonoFontFamily,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -233,20 +234,20 @@ fun ActiveNumberOtpBanner(
                         onClick = onSwapNumber,
                         enabled = !session.isAllocating && !session.isSwapping,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
                             .testTag("swap_number_button")
                     ) {
                         if (session.isSwapping || session.isAllocating) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
-                                color = GoldSpark,
+                                color = Color(0xFFFBBF24),
                                 strokeWidth = 2.dp
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Autorenew,
                                 contentDescription = "Change Number",
-                                tint = GoldSpark,
+                                tint = Color(0xFFFBBF24),
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -255,13 +256,13 @@ fun ActiveNumberOtpBanner(
                     IconButton(
                         onClick = onCancelSession,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
                             .testTag("cancel_auto_create_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Stop Auto Create",
-                            tint = CoralPink,
+                            tint = Color(0xFF94A3B8),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -295,10 +296,10 @@ fun ActiveNumberOtpBanner(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = identity.fullName,
-                                        color = OrchidPink,
+                                        color = TextTitleViolet,
                                         fontFamily = DisplayFontFamily,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -320,13 +321,13 @@ fun ActiveNumberOtpBanner(
                                     Icon(
                                         imageVector = Icons.Default.Key,
                                         contentDescription = "Password Protected",
-                                        tint = GoldSpark,
+                                        tint = Color(0xFFFACC15),
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Pass: ••••••",
-                                        color = PeachWarm,
+                                        color = TextTitleGold,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = MonoFontFamily,
@@ -356,7 +357,7 @@ fun ActiveNumberOtpBanner(
                                     Icon(
                                         imageVector = if (session.isFreshVerified) Icons.Default.CheckCircle else Icons.Default.Shield,
                                         contentDescription = "Check Fresh Number",
-                                        tint = if (session.isFreshVerified) MintNeon else CyanGlow,
+                                        tint = if (session.isFreshVerified) Color(0xFF34D399) else Color(0xFF38BDF8),
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
@@ -366,10 +367,10 @@ fun ActiveNumberOtpBanner(
                                             session.isFreshVerified -> "Fresh"
                                             else -> "Check"
                                         },
-                                        color = if (session.isFreshVerified) MintNeon else CyanGlow,
+                                        color = if (session.isFreshVerified) TextTitleEmerald else TextBrandCyan,
                                         fontFamily = DisplayFontFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }

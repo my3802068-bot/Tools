@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.os.Build
-import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -12,8 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,21 +35,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,36 +57,35 @@ import com.example.ui.RangesUiState
 import kotlinx.coroutines.delay
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.AquaBright
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.BrandAccentFontFamily
-import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
-import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
-import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OrchidPink
-import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.RoseSoft
 import com.example.ui.theme.RoyalIndigo
-import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubPeach
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,11 +108,8 @@ fun FacebookRangesSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var hotOnly by remember { mutableStateOf(false) }
-    var pendingCloseCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val currentState = when (activePanel) {
         1 -> smsLyticState
@@ -138,50 +125,15 @@ fun FacebookRangesSheet(
         }
     }
 
-    LaunchedEffect(pendingCloseCallback) {
-        val cb = pendingCloseCallback ?: return@LaunchedEffect
-        runCatching { focusManager.clearFocus(force = true) }
-        runCatching { keyboardController?.hide() }
-        withFrameNanos { }
-        delay(45L)
-        pendingCloseCallback = null
-        cb()
-    }
-
-    val closeSafely: (() -> Unit) -> Unit = { action ->
-        if (pendingCloseCallback == null) {
-            runCatching { focusManager.clearFocus(force = true) }
-            runCatching { keyboardController?.hide() }
-            pendingCloseCallback = action
-        }
-    }
-
     ModalBottomSheet(
-        onDismissRequest = { closeSafely(onDismiss) },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MidnightBg,
         contentColor = PureWhite
     ) {
-        val sheetView = LocalView.current
-        SideEffect {
-            runCatching {
-                val target = sheetView.rootView
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    target.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    target.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    target.isAutoHandwritingEnabled = false
-                }
-            }
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 26.dp)
         ) {
@@ -216,16 +168,19 @@ fun FacebookRangesSheet(
                     Column {
                         Text(
                             text = "Facebook Number Ranges",
-                            color = GoldSpark,
-                            fontFamily = BrandAccentFontFamily,
-                            fontSize = 17.5.sp,
-                            fontWeight = FontWeight.Bold
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(listOf(TextTitleGold, TextSubPeach, TextTitlePink)),
+                                fontFamily = BrandFontFamily,
+                                fontSize = 18.sp,
+                                letterSpacing = 0.2.sp
+                            )
                         )
                         Text(
                             text = "Pick a country range, then tap Start on Home",
-                            color = SkyIce,
+                            color = TextTitleTeal,
                             fontFamily = BodyFontFamily,
-                            fontSize = 11.5.sp
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -297,8 +252,8 @@ fun FacebookRangesSheet(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = label,
-                                color = if (selected) GoldSpark else brightColor,
-                                fontFamily = DisplayFontFamily,
+                                color = if (selected) PureWhite else SoftGray,
+                                fontFamily = BodyFontFamily,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -332,8 +287,8 @@ fun FacebookRangesSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (autoCreateEnabled) "⚡ Auto Create: ON" else "✋ Auto Create: OFF (Manual)",
-                            color = if (autoCreateEnabled) MintNeon else OrchidPink,
-                            fontFamily = DisplayFontFamily,
+                            color = if (autoCreateEnabled) EmeraldBright else SoftVioletBright,
+                            fontFamily = BodyFontFamily,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -343,7 +298,7 @@ fun FacebookRangesSheet(
                             } else {
                                 "Get number only & work manually on Facebook"
                             },
-                            color = AquaBright,
+                            color = SoftGray,
                             fontFamily = BodyFontFamily,
                             fontSize = 10.5.sp,
                             maxLines = 1,
@@ -392,8 +347,8 @@ fun FacebookRangesSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (freshCheckEnabled) "🛡️ Fresh Number Check: ON" else "⚠️ Fresh Number Check: OFF",
-                            color = if (freshCheckEnabled) CyanGlow else PeachWarm,
-                            fontFamily = DisplayFontFamily,
+                            color = if (freshCheckEnabled) ElectricBlueSoft else SoftGray,
+                            fontFamily = BodyFontFamily,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -403,7 +358,7 @@ fun FacebookRangesSheet(
                             } else {
                                 "Only blocks existing accounts detected during signup"
                             },
-                            color = LavenderMist,
+                            color = SoftGray,
                             fontFamily = BodyFontFamily,
                             fontSize = 10.sp,
                             maxLines = 1,
@@ -636,12 +591,10 @@ fun FacebookRangesSheet(
 
                             Surface(
                                 onClick = {
-                                    closeSafely {
-                                        when (activePanel) {
-                                            1 -> onSelectSmsLyticRange(item)
-                                            2 -> onSelectCloud2009Range(item)
-                                            else -> onSelectArzenRange(item)
-                                        }
+                                    when (activePanel) {
+                                        1 -> onSelectSmsLyticRange(item)
+                                        2 -> onSelectCloud2009Range(item)
+                                        else -> onSelectArzenRange(item)
                                     }
                                 },
                                 shape = RoundedCornerShape(15.dp),
@@ -685,7 +638,7 @@ fun FacebookRangesSheet(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = "$resolvedCountry ($resolvedIso)",
-                                                    color = if (isSelected) GoldSpark else SkyIce,
+                                                    color = PureWhite,
                                                     fontFamily = DisplayFontFamily,
                                                     fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold,
@@ -702,7 +655,7 @@ fun FacebookRangesSheet(
                                                     ) {
                                                         Text(
                                                             text = resolvedDial,
-                                                            color = CyanGlow,
+                                                            color = ElectricBlueSoft,
                                                             fontFamily = MonoFontFamily,
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.Bold,
@@ -719,7 +672,7 @@ fun FacebookRangesSheet(
                                                     ) {
                                                         Text(
                                                             text = if (ageSec <= 5L) "⚡ LIVE ${ageSec.coerceAtLeast(1L)}s" else "⚡ ${ageSec}s",
-                                                            color = MintNeon,
+                                                            color = EmeraldBright,
                                                             fontFamily = MonoFontFamily,
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
@@ -734,7 +687,7 @@ fun FacebookRangesSheet(
                                                     ) {
                                                         Text(
                                                             text = "🔥 HIGH",
-                                                            color = GoldSpark,
+                                                            color = AmberSoft,
                                                             fontFamily = MonoFontFamily,
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
@@ -747,7 +700,7 @@ fun FacebookRangesSheet(
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
                                                     text = item.range,
-                                                    color = OrchidPink,
+                                                    color = SoftVioletBright,
                                                     fontFamily = MonoFontFamily,
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold
@@ -755,7 +708,7 @@ fun FacebookRangesSheet(
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text(
                                                     text = "• ${item.count} hits",
-                                                    color = MintNeon,
+                                                    color = EmeraldBright,
                                                     fontFamily = BodyFontFamily,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold
@@ -768,12 +721,10 @@ fun FacebookRangesSheet(
 
                                     Surface(
                                         onClick = {
-                                            closeSafely {
-                                                when (activePanel) {
-                                                    1 -> onSelectSmsLyticRange(item)
-                                                    2 -> onSelectCloud2009Range(item)
-                                                    else -> onSelectArzenRange(item)
-                                                }
+                                            when (activePanel) {
+                                                1 -> onSelectSmsLyticRange(item)
+                                                2 -> onSelectCloud2009Range(item)
+                                                else -> onSelectArzenRange(item)
                                             }
                                         },
                                         shape = RoundedCornerShape(10.dp),

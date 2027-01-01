@@ -10,12 +10,11 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
-import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -23,7 +22,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,7 +78,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -94,7 +91,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -124,6 +120,7 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
+import com.example.service.FloatingCreateService
 import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
@@ -145,32 +142,29 @@ import com.example.ui.components.NumberOtpHistorySheet
 import com.example.ui.components.OwnerKeyApprovalSheet
 import com.example.ui.components.SyncWebView
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.BrandAccentFontFamily
-import com.example.ui.theme.CoralPink
-import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
-import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
-import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.RoseSoft
 import com.example.ui.theme.RoyalIndigo
-import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
+import com.example.ui.theme.TextSubSky
+import com.example.ui.theme.TextTitleCoral
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -182,32 +176,12 @@ class MainActivity : ComponentActivity() {
         extractNotificationOtp(intent)
         ensureWebViewCacheDirs()
         enableEdgeToEdge()
-        disableSystemCaptureAndHandwriting(window.decorView)
         setContent {
             MyApplicationTheme(darkTheme = true) {
                 EliteRootApp(
                     notificationOtp = notificationOtpState.value,
                     onNotificationOtpHandled = { notificationOtpState.value = null }
                 )
-            }
-        }
-    }
-
-    private fun disableSystemCaptureAndHandwriting(root: View?) {
-        root ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                root.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching {
-                root.isAutoHandwritingEnabled = false
             }
         }
     }
@@ -379,7 +353,7 @@ fun EliteRootApp(
             Surface(
                 shape = RoundedCornerShape(50.dp),
                 color = ObsidianSurface,
-                border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.75f)),
+                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.75f)),
                 shadowElevation = 10.dp
             ) {
                 Row(
@@ -390,14 +364,14 @@ fun EliteRootApp(
                     Icon(
                         imageVector = Icons.Default.NotificationsActive,
                         contentDescription = null,
-                        tint = GoldSpark,
+                        tint = EmeraldBright,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Welcome to E lite",
-                        color = MintNeon,
-                        fontFamily = BrandAccentFontFamily,
-                        fontSize = 14.sp,
+                        color = EmeraldBright,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -426,8 +400,6 @@ fun EliteWorkspace(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
 
     var bannerMsg by remember { mutableStateOf<String?>(null) }
     var bannerSeq by remember { mutableLongStateOf(0L) }
@@ -450,11 +422,13 @@ fun EliteWorkspace(
     var showHistorySheet by remember { mutableStateOf(false) }
     var showMusicSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
-    var showOwnerApprovalSheet by rememberSaveable { mutableStateOf(false) }
+    var showOwnerApprovalSheet by remember { mutableStateOf(false) }
     var isIdVaultOpen by rememberSaveable { mutableStateOf(false) }
     var isLoginMode by rememberSaveable { mutableStateOf(false) }
     var loginPrefillAccount by remember { mutableStateOf<CreatedAccountRecord?>(null) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var lastOverlayClosedMs by remember { mutableLongStateOf(0L) }
+    val focusManager = LocalFocusManager.current
 
     val rangesState by eliteViewModel.rangesState.collectAsStateWithLifecycle()
     val smsLyticRangesState by eliteViewModel.smsLyticRangesState.collectAsStateWithLifecycle()
@@ -480,6 +454,18 @@ fun EliteWorkspace(
     val approvedKeys by eliteViewModel.approvedKeys.collectAsStateWithLifecycle()
     val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
     val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
+    val isFloatingLogoRunning by FloatingCreateService.isRunning.collectAsStateWithLifecycle()
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (FloatingCreateService.canDrawOverlaysCompat(context)) {
+            FloatingCreateService.start(context)
+            showBanner("Floating E⚡ logo enabled!")
+        } else {
+            showBanner("Allow 'Display over other apps' to use floating E logo")
+        }
+    }
 
     LaunchedEffect(showAiSheet) {
         eliteViewModel.setAiSheetOpen(showAiSheet)
@@ -533,27 +519,13 @@ fun EliteWorkspace(
         }
     }
 
-    // Home directly shows Facebook WebView(s) only when NO modal overlay, vault, or login screen is covering it
-    val hasBlockingOverlay = isLoginMode || isIdVaultOpen || showOwnerApprovalSheet ||
-        showAiSheet || showAutoSetupSheet || showRangesSheet ||
-        showConsoleSheet || showHistorySheet || showMusicSheet
-    val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
-    LaunchedEffect(hasBlockingOverlay, isCreationActiveNow) {
-        if (hasBlockingOverlay) {
-            manager.setBrowserVisibility(false)
-            runCatching { focusManager.clearFocus(force = true) }
-            if (!showOwnerApprovalSheet && !showAutoSetupSheet) {
-                runCatching { keyboardController?.hide() }
-            }
-            if (!isCreationActiveNow) {
-                manager.pauseBackgroundWebViewsIfIdle()
-            }
-        } else {
-            // Allow IME and overlay teardown to finish before re-enabling SyncWebView focusability
-            delay(150L)
-            manager.setBrowserVisibility(true)
-            manager.resumeAllBackgroundWebViews()
-        }
+    // Keep underlying WebViews non-focusable & autofill-blocked whenever any sheet/overlay is covering Home
+    val anyOverlayOpen = isLoginMode || isIdVaultOpen ||
+        showAutoSetupSheet || showOwnerApprovalSheet ||
+        showRangesSheet || showConsoleSheet ||
+        showHistorySheet || showMusicSheet || showAiSheet
+    LaunchedEffect(anyOverlayOpen) {
+        manager.setBrowserVisibility(!anyOverlayOpen)
     }
 
     LaunchedEffect(manager.accountCount, manager.lastActivePane) {
@@ -640,6 +612,7 @@ fun EliteWorkspace(
     }
 
     // Auto-copy OTP received while app was backgrounded/exited, track 2h reminder & keep WebViews alive
+    val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
     DisposableEffect(lifecycleOwner, manager, eliteViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -652,6 +625,12 @@ fun EliteWorkspace(
                         val (pendingOtp, pendingNum) = pending
                         manager.copyPlainText("Facebook OTP", pendingOtp)
                         showBanner("OTP $pendingOtp auto-copied for $pendingNum")
+                    }
+                    if (LocalEliteStore.getInstance(context).isOverlayBubbleEnabled() &&
+                        FloatingCreateService.canDrawOverlaysCompat(context) &&
+                        !FloatingCreateService.isRunning.value
+                    ) {
+                        FloatingCreateService.start(context)
                     }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
@@ -747,11 +726,30 @@ fun EliteWorkspace(
             eliteViewModel.updateSlotPhase(paneIdx, phase)
         }
         eliteViewModel.onCreatedNumberCopied = { copiedNum ->
+            FloatingCreateService.markCreationDone(copiedNum)
             showBanner("Copied created number $copiedNum ✓")
         }
         eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
             manager.stopAutoCreateAutomationOnly()
+            if (FloatingCreateService.isCreatingState()) {
+                FloatingCreateService.markCreationIdle()
+            }
             showBanner(reason)
+        }
+        FloatingCreateService.onBubbleTapHandler = {
+            val targetCount = sanitizeAccountCount(eliteViewModel.batchAccountCount.value)
+            if (manager.accountCount != targetCount) {
+                manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
+            }
+            manager.prepareForMultiAccountBatch()
+            eliteViewModel.startSingleFromFloatingBubble(
+                onSlotSessionReady = onSlotSessionReadyCallback,
+                onSlotOtpReceived = onSlotOtpReceivedCallback,
+                onFallbackError = { errMsg ->
+                    FloatingCreateService.markCreationIdle(errMsg)
+                    showBanner(errMsg)
+                }
+            )
         }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
@@ -763,6 +761,7 @@ fun EliteWorkspace(
             manager.onAutoCreatePhaseChanged = null
             eliteViewModel.onCreatedNumberCopied = null
             eliteViewModel.onAutoStoppedAfterCreation = null
+            FloatingCreateService.onBubbleTapHandler = null
         }
     }
 
@@ -786,23 +785,66 @@ fun EliteWorkspace(
     }
 
     BackHandler(enabled = true) {
+        val now = System.currentTimeMillis()
         when {
-            showOwnerApprovalSheet -> showOwnerApprovalSheet = false
-            showAiSheet -> showAiSheet = false
-            showMusicSheet -> showMusicSheet = false
-            showRangesSheet -> showRangesSheet = false
-            showConsoleSheet -> showConsoleSheet = false
-            showAutoSetupSheet -> showAutoSetupSheet = false
-            showHistorySheet -> showHistorySheet = false
+            showOwnerApprovalSheet -> {
+                runCatching { focusManager.clearFocus(force = true) }
+                showOwnerApprovalSheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            showAiSheet -> {
+                runCatching { focusManager.clearFocus(force = true) }
+                showAiSheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            showMusicSheet -> {
+                showMusicSheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            showRangesSheet -> {
+                showRangesSheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            showConsoleSheet -> {
+                showConsoleSheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            showAutoSetupSheet -> {
+                runCatching { focusManager.clearFocus(force = true) }
+                showAutoSetupSheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            showHistorySheet -> {
+                showHistorySheet = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
             isLoginMode -> {
                 if (!manager.goBackLoginWebView()) {
                     isLoginMode = false
+                    lastOverlayClosedMs = now
                 }
+                lastBackPressMs = 0L
             }
-            isIdVaultOpen -> isIdVaultOpen = false
-            manager.handleSystemBack() -> Unit
+            isIdVaultOpen -> {
+                isIdVaultOpen = false
+                lastBackPressMs = 0L
+                lastOverlayClosedMs = now
+            }
+            manager.handleSystemBack() -> {
+                lastBackPressMs = 0L
+            }
             else -> {
-                val now = System.currentTimeMillis()
+                // Ignore stray back events triggered right after closing a sheet or keyboard
+                if (now - lastOverlayClosedMs < 1500L) {
+                    return@BackHandler
+                }
                 if (now - lastBackPressMs < 2000L) {
                     (context as? Activity)?.moveTaskToBack(true)
                 } else {
@@ -823,7 +865,8 @@ fun EliteWorkspace(
                 .fillMaxSize()
                 .background(MidnightBg)
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
             contentWindowInsets = WindowInsets(0.dp),
             containerColor = MidnightBg
         ) { innerPadding ->
@@ -838,7 +881,6 @@ fun EliteWorkspace(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .imePadding()
                         .zIndex(if (isLoginMode || isIdVaultOpen) 0f else 1f)
                 ) {
                     EliteTopBar(
@@ -854,8 +896,6 @@ fun EliteWorkspace(
                         isMusicPlaying = musicState.isPlaying,
                         hasUnreadAiMessage = hasUnreadAiMessage,
                         onLogoFiveTapped = {
-                            runCatching { focusManager.clearFocus(force = true) }
-                            runCatching { keyboardController?.hide() }
                             showOwnerApprovalSheet = true
                         },
                         onOpenAiSheet = {
@@ -895,6 +935,25 @@ fun EliteWorkspace(
                         onReloadAll = {
                             manager.reloadAll()
                             showBanner("Reloading Facebook...")
+                        },
+                        isFloatingLogoEnabled = isFloatingLogoRunning,
+                        onToggleFloatingLogo = {
+                            if (FloatingCreateService.isRunning.value) {
+                                FloatingCreateService.stop(context)
+                                showBanner("Floating E logo hidden")
+                            } else if (FloatingCreateService.canDrawOverlaysCompat(context)) {
+                                val started = FloatingCreateService.start(context)
+                                showBanner(
+                                    if (started) "Floating E logo ON"
+                                    else "Allow 'Display over other apps' first"
+                                )
+                            } else {
+                                val overlayIntent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                overlayPermissionLauncher.launch(overlayIntent)
+                            }
                         }
                     )
 
@@ -1004,11 +1063,7 @@ fun EliteWorkspace(
                                             ) {
                                                 Text(
                                                     text = if (slotOtp.isNotBlank()) "FB #${idx + 1} • $slotOtp" else "FB #${idx + 1}",
-                                                    color = when {
-                                                        slotOtp.isNotBlank() -> MintNeon
-                                                        selected -> GoldSpark
-                                                        else -> SkyIce
-                                                    },
+                                                    color = if (slotOtp.isNotBlank()) EmeraldBright else if (selected) PureWhite else SoftGray,
                                                     fontFamily = MonoFontFamily,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold
@@ -1185,7 +1240,7 @@ fun EliteWorkspace(
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 62.dp, start = 14.dp, end = 14.dp)
-                .zIndex(30f)
+                .zIndex(40f)
         ) {
             val text = bannerMsg.orEmpty()
             val isErr = text.contains("error", ignoreCase = true) ||
@@ -1201,9 +1256,9 @@ fun EliteWorkspace(
                     text.contains("saved", ignoreCase = true)
                 )
             val accent = when {
-                isErr -> RoseSoft
-                isOk -> EmeraldBright
-                else -> ElectricBlueSoft
+                isErr -> TextTitleCoral
+                isOk -> TextTitleEmerald
+                else -> TextSubSky
             }
             val border = when {
                 isErr -> RoseAlert.copy(alpha = 0.75f)
@@ -1240,11 +1295,7 @@ fun EliteWorkspace(
                     )
                     Text(
                         text = text,
-                        color = when {
-                            isErr -> PeachWarm
-                            isOk -> MintNeon
-                            else -> SkyIce
-                        },
+                        color = accent,
                         fontFamily = BodyFontFamily,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1280,7 +1331,10 @@ fun EliteWorkspace(
                     eliteViewModel.setManualVirtualName(first, last)
                 },
                 onOpenRangePicker = {
+                    runCatching { focusManager.clearFocus(force = true) }
                     showAutoSetupSheet = false
+                    lastBackPressMs = 0L
+                    lastOverlayClosedMs = System.currentTimeMillis()
                     when (selectedPanel) {
                         1 -> eliteViewModel.loadSmsLyticRanges()
                         2 -> eliteViewModel.loadCloud2009Ranges()
@@ -1289,10 +1343,18 @@ fun EliteWorkspace(
                     showRangesSheet = true
                 },
                 onStartAutoCreate = {
+                    runCatching { focusManager.clearFocus(force = true) }
                     showAutoSetupSheet = false
+                    lastBackPressMs = 0L
+                    lastOverlayClosedMs = System.currentTimeMillis()
                     showBanner("Setup saved! Tap Start to create accounts")
                 },
-                onDismiss = { showAutoSetupSheet = false }
+                onDismiss = {
+                    runCatching { focusManager.clearFocus(force = true) }
+                    showAutoSetupSheet = false
+                    lastBackPressMs = 0L
+                    lastOverlayClosedMs = System.currentTimeMillis()
+                }
             )
         }
 
@@ -1451,7 +1513,12 @@ fun EliteWorkspace(
                     manager.copyPlainText(label, value)
                     showBanner("$label copied: $value")
                 },
-                onDismiss = { showOwnerApprovalSheet = false }
+                onDismiss = {
+                    runCatching { focusManager.clearFocus(force = true) }
+                    showOwnerApprovalSheet = false
+                    lastBackPressMs = 0L
+                    lastOverlayClosedMs = System.currentTimeMillis()
+                }
             )
         }
     }
@@ -1469,14 +1536,9 @@ private fun LoginModeOverlay(
 ) {
     val latestPrefillNum by rememberUpdatedState(prefillNumber)
     val latestPrefillPass by rememberUpdatedState(prefillPassword)
-    val loginGen = manager.loginWebViewGeneration
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { focusManager.clearFocus(force = true) }
-            runCatching { keyboardController?.hide() }
             manager.unregisterLoginWebView()
         }
     }
@@ -1489,7 +1551,6 @@ private fun LoginModeOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(MidnightBg)
-            .imePadding()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1497,11 +1558,7 @@ private fun LoginModeOverlay(
             )
     ) {
         LoginModeTopBar(
-            onBackToHome = {
-                runCatching { focusManager.clearFocus(force = true) }
-                runCatching { keyboardController?.hide() }
-                onBackToHome()
-            },
+            onBackToHome = onBackToHome,
             onCopyUid = {
                 manager.copyLoginUid { _, msg -> onShowMessage(msg) }
             },
@@ -1519,249 +1576,139 @@ private fun LoginModeOverlay(
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            key(loginGen) {
-                AndroidView(
-                    factory = { ctx ->
-                        val container = FrameLayout(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
+            AndroidView(
+                factory = { ctx ->
+                    SyncWebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                        manager.configureLoginWebView(this)
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                super.onProgressChanged(view, newProgress)
+                                manager.loginLoadingProgress = newProgress
+                            }
+
+                            override fun onJsAlert(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.confirm()
+                                return true
+                            }
+
+                            override fun onJsConfirm(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.confirm()
+                                return true
+                            }
+
+                            override fun onJsPrompt(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                defaultValue: String?,
+                                result: JsPromptResult?
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean = false
+
+                            override fun onShowFileChooser(
+                                webView: WebView?,
+                                filePathCallback: ValueCallback<Array<Uri>>?,
+                                fileChooserParams: FileChooserParams?
+                            ): Boolean {
+                                return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                            }
                         }
-                        val webView = SyncWebView(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-                            manager.configureLoginWebView(this)
-                            setDownloadListener { _, _, _, _, _ -> }
 
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    super.onProgressChanged(view, newProgress)
-                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                    manager.loginLoadingProgress = newProgress
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val urlStr = request?.url?.toString() ?: return false
+                                if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+                                    return false
                                 }
-
-                                override fun onJsAlert(
-                                    view: WebView?,
-                                    url: String?,
-                                    message: String?,
-                                    result: JsResult?
-                                ): Boolean {
-                                    result?.confirm()
+                                if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
+                                    val resolved = manager.resolveLoginFacebookUrl(urlStr)
+                                    if (!resolved.isNullOrBlank()) {
+                                        view?.loadUrl(resolved)
+                                    }
                                     return true
                                 }
+                                return true
+                            }
 
-                                override fun onJsConfirm(
-                                    view: WebView?,
-                                    url: String?,
-                                    message: String?,
-                                    result: JsResult?
-                                ): Boolean {
-                                    result?.confirm()
-                                    return true
-                                }
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                manager.loginError = null
+                                manager.loginLoadingProgress = 10
+                                manager.refreshLoginBackState()
+                            }
 
-                                override fun onJsPrompt(
-                                    view: WebView?,
-                                    url: String?,
-                                    message: String?,
-                                    defaultValue: String?,
-                                    result: JsPromptResult?
-                                ): Boolean {
-                                    result?.cancel()
-                                    return true
-                                }
-
-                                override fun onJsBeforeUnload(
-                                    view: WebView?,
-                                    url: String?,
-                                    message: String?,
-                                    result: JsResult?
-                                ): Boolean {
-                                    result?.confirm()
-                                    return true
-                                }
-
-                                override fun onPermissionRequest(request: PermissionRequest?) {
-                                    runCatching { request?.deny() }
-                                }
-
-                                override fun onPermissionRequestCanceled(request: PermissionRequest?) {
-                                    // Ignored safely
-                                }
-
-                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                    runCatching { callback?.onCustomViewHidden() }
-                                }
-
-                                override fun onHideCustomView() {
-                                    // Ignored safely
-                                }
-
-                                override fun onGeolocationPermissionsShowPrompt(
-                                    origin: String?,
-                                    callback: GeolocationPermissions.Callback?
-                                ) {
-                                    runCatching { callback?.invoke(origin, false, false) }
-                                }
-
-                                override fun onCloseWindow(window: WebView?) {
-                                    // Keep login WebView safely attached
-                                }
-
-                                override fun onCreateWindow(
-                                    view: WebView?,
-                                    isDialog: Boolean,
-                                    isUserGesture: Boolean,
-                                    resultMsg: android.os.Message?
-                                ): Boolean = false
-
-                                override fun onShowFileChooser(
-                                    webView: WebView?,
-                                    filePathCallback: ValueCallback<Array<Uri>>?,
-                                    fileChooserParams: FileChooserParams?
-                                ): Boolean {
-                                    return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                manager.loginLoadingProgress = 100
+                                manager.refreshLoginBackState()
+                                if (!url.isNullOrBlank() && latestPrefillNum.isNotBlank()) {
+                                    manager.injectLoginCredentialsJs(view, latestPrefillNum, latestPrefillPass)
                                 }
                             }
 
-                            webViewClient = object : WebViewClient() {
-                                private fun handleLoginOverrideUrl(view: WebView?, rawUrl: String?): Boolean {
-                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return true
-                                    val urlStr = rawUrl ?: return false
-                                    if (urlStr == "about:blank" ||
-                                        urlStr.startsWith("http://") ||
-                                        urlStr.startsWith("https://")
-                                    ) {
-                                        return false
-                                    }
-                                    if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
-                                        val resolved = manager.resolveLoginFacebookUrl(urlStr)
-                                        if (!resolved.isNullOrBlank()) {
-                                            runCatching { view?.loadUrl(resolved) }
-                                        }
-                                        return true
-                                    }
-                                    if (urlStr.startsWith("intent://")) {
-                                        try {
-                                            val intent = Intent.parseUri(urlStr, Intent.URI_INTENT_SCHEME)
-                                            val fallback = intent.getStringExtra("browser_fallback_url")
-                                            if (!fallback.isNullOrBlank() &&
-                                                (fallback.startsWith("http://") || fallback.startsWith("https://"))
-                                            ) {
-                                                runCatching { view?.loadUrl(fallback) }
-                                            }
-                                        } catch (_: Throwable) {
-                                        }
-                                        return true
-                                    }
-                                    // Block external sms:/whatsapp:/tel:/market: schemes cleanly inside E lite
-                                    return true
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                val code = error?.errorCode ?: 0
+                                val desc = error?.description?.toString().orEmpty()
+                                if (code == ERROR_UNKNOWN || desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                    return
                                 }
-
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean = handleLoginOverrideUrl(view, request?.url?.toString())
-
-                                @Suppress("OverridingDeprecatedMember")
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    url: String?
-                                ): Boolean = handleLoginOverrideUrl(view, url)
-
-                                override fun onFormResubmission(
-                                    view: WebView?,
-                                    dontResend: android.os.Message?,
-                                    resend: android.os.Message?
-                                ) {
-                                    runCatching { dontResend?.sendToTarget() }
-                                }
-
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                    manager.loginError = null
-                                    manager.loginLoadingProgress = 10
-                                    manager.refreshLoginBackState()
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                    manager.loginLoadingProgress = 100
-                                    manager.refreshLoginBackState()
-                                    val lower = url.orEmpty().lowercase()
-                                    val isLoginFormUrl = lower.isNotBlank() &&
-                                        !lower.contains("checkpoint") &&
-                                        !lower.contains("confirm") &&
-                                        !lower.contains("two_step") &&
-                                        !lower.contains("recover") &&
-                                        !lower.contains("sms") &&
-                                        !lower.contains("verify") &&
-                                        !lower.contains("resend") &&
-                                        !lower.contains("send_code") &&
-                                        !lower.contains("otp") &&
-                                        !lower.contains("change_number") &&
-                                        (lower.contains("/login") || lower.endsWith("facebook.com/"))
-                                    if (isLoginFormUrl && latestPrefillNum.isNotBlank()) {
-                                        manager.injectLoginCredentialsJs(view, latestPrefillNum, latestPrefillPass)
-                                    }
-                                }
-
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?
-                                ) {
-                                    super.onReceivedError(view, request, error)
-                                    if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                    val code = error?.errorCode ?: 0
-                                    val desc = error?.description?.toString().orEmpty()
-                                    if (code == ERROR_UNKNOWN ||
-                                        desc.contains("ERR_ABORTED", ignoreCase = true) ||
-                                        desc.contains("ERR_CACHE_MISS", ignoreCase = true) ||
-                                        desc.contains("ERR_CONNECTION_ABORTED", ignoreCase = true)
-                                    ) {
-                                        return
-                                    }
-                                    if (request?.isForMainFrame == true) {
-                                        manager.loginError = desc.ifBlank { "Unable to connect to Facebook Login" }
-                                    }
-                                }
-
-                                override fun onRenderProcessGone(
-                                    view: WebView?,
-                                    detail: RenderProcessGoneDetail?
-                                ): Boolean {
-                                    val lastUrl = runCatching { view?.url }.getOrNull()
-                                    manager.handleLoginRenderProcessCrash(lastUrl)
-                                    return true
+                                if (request?.isForMainFrame == true) {
+                                    manager.loginError = desc.ifBlank { "Unable to connect to Facebook Login" }
                                 }
                             }
 
-                            runCatching { loadUrl(manager.loginRecoveryUrl) }
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                manager.loginError = null
+                                runCatching {
+                                    view?.loadUrl("https://m.facebook.com/login/")
+                                }
+                                return true
+                            }
                         }
-                        container.addView(webView)
-                        container
-                    },
-                    onRelease = { container ->
-                        val child = (0 until container.childCount)
-                            .mapNotNull { container.getChildAt(it) as? SyncWebView }
-                            .firstOrNull()
-                        container.removeAllViews()
-                        if (child != null) {
-                            manager.destroyLoginWebViewIfMatch(child)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("facebook_login_webview")
-                )
-            }
+
+                        loadUrl("https://m.facebook.com/login/")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("facebook_login_webview")
+            )
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = isLoading,
@@ -1791,13 +1738,13 @@ private fun LoginModeOverlay(
                     Icon(
                         imageVector = Icons.Default.WifiOff,
                         contentDescription = "Connection Error",
-                        tint = CoralPink,
+                        tint = SoftGray,
                         modifier = Modifier.size(36.dp)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Connection failed",
-                        color = GoldSpark,
+                        color = PureWhite,
                         fontFamily = DisplayFontFamily,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -1805,7 +1752,7 @@ private fun LoginModeOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = errorText,
-                        color = SkyIce,
+                        color = SoftGray,
                         fontFamily = BodyFontFamily,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
@@ -1819,7 +1766,7 @@ private fun LoginModeOverlay(
                         Text(
                             "Retry",
                             color = PureWhite,
-                            fontFamily = DisplayFontFamily,
+                            fontFamily = BodyFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )

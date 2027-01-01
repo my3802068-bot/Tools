@@ -45,8 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
@@ -61,6 +63,14 @@ import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubLavender
+import com.example.ui.theme.TextSubPeach
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 import kotlinx.coroutines.delay
 
 @Composable
@@ -174,10 +184,10 @@ fun DeveloperSplashOverlay(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "E",
-                                color = PureWhite,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.Bold
+                                color = TextTitleGold,
+                                fontFamily = BrandFontFamily,
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Normal
                             )
                             Icon(
                                 imageVector = Icons.Default.Bolt,
@@ -193,21 +203,24 @@ fun DeveloperSplashOverlay(
 
                 Text(
                     text = "E lite",
-                    color = PureWhite,
-                    fontFamily = DisplayFontFamily,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp
+                    style = TextStyle(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(TextBrandCyan, TextTitleViolet, TextTitlePink)
+                        ),
+                        fontFamily = BrandFontFamily,
+                        fontSize = 32.sp,
+                        letterSpacing = 0.8.sp
+                    )
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
                     text = "MULTI-CLOUD AUTOMATION SUITE",
-                    color = SoftGray,
+                    color = TextTitleTeal,
                     fontFamily = MonoFontFamily,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     letterSpacing = 1.4.sp
                 )
 
@@ -254,7 +267,7 @@ fun DeveloperSplashOverlay(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = "@shakib_Ahmed_007",
-                                color = ElectricBlueSoft,
+                                color = TextTitleGold,
                                 fontFamily = MonoFontFamily,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
@@ -269,17 +282,17 @@ fun DeveloperSplashOverlay(
                         ) {
                             Text(
                                 text = "Developed by Shakib",
-                                color = PureWhite,
+                                color = TextTitleEmerald,
                                 fontFamily = DisplayFontFamily,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "Open Profile",
-                                tint = ElectricBlueSoft,
+                                tint = TextTitleEmerald,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -287,7 +300,7 @@ fun DeveloperSplashOverlay(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Tap to open Telegram profile",
-                            color = SoftGray,
+                            color = TextSubLavender,
                             fontFamily = BodyFontFamily,
                             fontSize = 11.sp
                         )
@@ -326,7 +339,7 @@ fun DeveloperSplashOverlay(
                 ) {
                     Text(
                         text = "Opening in ${secondsLeft}s…",
-                        color = SoftGray,
+                        color = TextSubPeach,
                         fontFamily = MonoFontFamily,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
@@ -338,9 +351,9 @@ fun DeveloperSplashOverlay(
                     ) {
                         Text(
                             text = "Enter Now",
-                            color = ElectricBlueSoft,
-                            fontFamily = BodyFontFamily,
-                            fontSize = 12.sp,
+                            color = TextBrandCyan,
+                            fontFamily = DisplayFontFamily,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }

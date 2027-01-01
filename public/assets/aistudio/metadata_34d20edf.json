@@ -1,0 +1,6 @@
+{
+  "name": "E lite",
+  "description": "E lite multi-source Android workspace with live Facebook OTP console, sequential 1-5 batch account creation, ID Vault, Number & OTP history, background music player, and OTP Watch Service.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

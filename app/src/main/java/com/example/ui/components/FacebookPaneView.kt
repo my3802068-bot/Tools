@@ -11,7 +11,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,7 +45,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,23 +56,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.CoralPink
-import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
-import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
-import com.example.ui.theme.MintNeon
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SoftGray
 
 @SuppressLint("ClickableViewAccessibility")
@@ -92,7 +83,6 @@ fun FacebookPaneView(
     val progress = manager.paneLoadingProgress[paneIndex] ?: 100
     val errorText = manager.paneErrors[paneIndex]
     val isLoading = progress in 1..99
-    val paneGen = manager.paneWebViewGenerations[paneIndex] ?: 0
 
     val borderColor = when {
         totalPanes == 1 -> Color.Transparent
@@ -153,7 +143,7 @@ fun FacebookPaneView(
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "FB #${paneIndex + 1}",
-                            color = if (isLastActive) GoldSpark else SkyIce,
+                            color = if (isLastActive) PureWhite else SoftGray,
                             fontFamily = DisplayFontFamily,
                             fontSize = if (totalPanes >= 4) 10.sp else 11.sp,
                             fontWeight = if (isLastActive) FontWeight.Bold else FontWeight.Medium
@@ -162,7 +152,7 @@ fun FacebookPaneView(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (isMultiSyncEnabled) "SYNC" else "ACTIVE",
-                                color = if (isMultiSyncEnabled) MintNeon else CyanGlow,
+                                color = if (isMultiSyncEnabled) EmeraldBright else ElectricBlueSoft,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -211,288 +201,190 @@ fun FacebookPaneView(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                key(paneGen) {
-                    AndroidView(
-                        factory = { ctx ->
-                            val container = FrameLayout(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
+                AndroidView(
+                    factory = { ctx ->
+                        SyncWebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+
+                            manager.configureWebView(this, paneIndex, isCompactWidth)
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    super.onProgressChanged(view, newProgress)
+                                    val prev = manager.paneLoadingProgress[paneIndex] ?: 100
+                                    manager.paneLoadingProgress[paneIndex] = newProgress
+                                    if (view != null && prev < 85 && newProgress >= 85) {
+                                        manager.injectAppAndSyncScripts(view)
+                                    }
+                                }
+
+                                override fun onJsAlert(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: android.webkit.JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onJsConfirm(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: android.webkit.JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onJsPrompt(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    defaultValue: String?,
+                                    result: android.webkit.JsPromptResult?
+                                ): Boolean {
+                                    result?.cancel()
+                                    return true
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: android.os.Message?
+                                ): Boolean {
+                                    return false
+                                }
+
+                                override fun onShowFileChooser(
+                                    webView: WebView?,
+                                    filePathCallback: ValueCallback<Array<android.net.Uri>>?,
+                                    fileChooserParams: FileChooserParams?
+                                ): Boolean {
+                                    return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                                }
                             }
-                            val webView = SyncWebView(ctx).apply {
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
 
-                                manager.configureWebView(this, paneIndex, isCompactWidth)
-                                setDownloadListener { _, _, _, _, _ -> }
-
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        super.onProgressChanged(view, newProgress)
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                        val prev = manager.paneLoadingProgress[paneIndex] ?: 100
-                                        manager.paneLoadingProgress[paneIndex] = newProgress
-                                        if (view != null && ((prev < 45 && newProgress >= 45) || (prev < 85 && newProgress >= 85))) {
-                                            manager.injectAppAndSyncScripts(view)
-                                        }
-                                    }
-
-                                    override fun onJsAlert(
-                                        view: WebView?,
-                                        url: String?,
-                                        message: String?,
-                                        result: android.webkit.JsResult?
-                                    ): Boolean {
-                                        result?.confirm()
-                                        return true
-                                    }
-
-                                    override fun onJsConfirm(
-                                        view: WebView?,
-                                        url: String?,
-                                        message: String?,
-                                        result: android.webkit.JsResult?
-                                    ): Boolean {
-                                        result?.confirm()
-                                        return true
-                                    }
-
-                                    override fun onJsPrompt(
-                                        view: WebView?,
-                                        url: String?,
-                                        message: String?,
-                                        defaultValue: String?,
-                                        result: android.webkit.JsPromptResult?
-                                    ): Boolean {
-                                        result?.cancel()
-                                        return true
-                                    }
-
-                                    override fun onJsBeforeUnload(
-                                        view: WebView?,
-                                        url: String?,
-                                        message: String?,
-                                        result: android.webkit.JsResult?
-                                    ): Boolean {
-                                        result?.confirm()
-                                        return true
-                                    }
-
-                                    override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
-                                        runCatching { request?.deny() }
-                                    }
-
-                                    override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest?) {
-                                        // Ignored safely
-                                    }
-
-                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                        runCatching { callback?.onCustomViewHidden() }
-                                    }
-
-                                    override fun onHideCustomView() {
-                                        // Ignored safely
-                                    }
-
-                                    override fun onGeolocationPermissionsShowPrompt(
-                                        origin: String?,
-                                        callback: android.webkit.GeolocationPermissions.Callback?
-                                    ) {
-                                        runCatching { callback?.invoke(origin, false, false) }
-                                    }
-
-                                    override fun onCloseWindow(window: WebView?) {
-                                        // Keep embedded pane WebView attached safely
-                                    }
-
-                                    override fun onCreateWindow(
-                                        view: WebView?,
-                                        isDialog: Boolean,
-                                        isUserGesture: Boolean,
-                                        resultMsg: android.os.Message?
-                                    ): Boolean {
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val urlStr = request?.url?.toString() ?: return false
+                                    if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
                                         return false
                                     }
+                                    if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
+                                        val resolved = manager.resolveInsideFacebookUrl(urlStr)
+                                        if (!resolved.isNullOrBlank()) {
+                                            view?.loadUrl(resolved)
+                                        }
+                                        return true
+                                    }
+                                    if (urlStr.startsWith("intent://")) {
+                                        try {
+                                            val intent = android.content.Intent.parseUri(
+                                                urlStr,
+                                                android.content.Intent.URI_INTENT_SCHEME
+                                            )
+                                            val fallback = intent.getStringExtra("browser_fallback_url")
+                                            if (!fallback.isNullOrBlank() &&
+                                                (fallback.startsWith("http://") || fallback.startsWith("https://"))
+                                            ) {
+                                                view?.loadUrl(fallback)
+                                            }
+                                        } catch (_: Throwable) {
+                                        }
+                                        return true
+                                    }
+                                    // Keep everything inside E lite without leaving the app
+                                    return true
+                                }
 
-                                    override fun onShowFileChooser(
-                                        webView: WebView?,
-                                        filePathCallback: ValueCallback<Array<android.net.Uri>>?,
-                                        fileChooserParams: FileChooserParams?
-                                    ): Boolean {
-                                        return manager.onFileChooserRequested(filePathCallback, fileChooserParams)
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    manager.paneErrors[paneIndex] = null
+                                    manager.paneLoadingProgress[paneIndex] = 10
+                                    manager.refreshBackState()
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    manager.paneLoadingProgress[paneIndex] = 100
+                                    if (view != null) {
+                                        manager.injectAppAndSyncScripts(view)
+                                    }
+                                    manager.refreshBackState()
+                                    manager.onPaneNavigated(paneIndex, url)
+                                }
+
+                                override fun doUpdateVisitedHistory(
+                                    view: WebView?,
+                                    url: String?,
+                                    isReload: Boolean
+                                ) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    manager.refreshBackState()
+                                    if (!isReload) {
+                                        if (view != null) {
+                                            manager.injectAppAndSyncScripts(view)
+                                        }
+                                        manager.onPaneNavigated(paneIndex, url)
                                     }
                                 }
 
-                                webViewClient = object : WebViewClient() {
-                                    private fun handleOverrideUrl(view: WebView?, rawUrl: String?): Boolean {
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return true
-                                        val urlStr = rawUrl ?: return false
-                                        if (urlStr == "about:blank" ||
-                                            urlStr.startsWith("http://") ||
-                                            urlStr.startsWith("https://")
-                                        ) {
-                                            return false
-                                        }
-                                        if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
-                                            val resolved = manager.resolveInsideFacebookUrl(urlStr)
-                                            if (!resolved.isNullOrBlank()) {
-                                                runCatching { view?.loadUrl(resolved) }
-                                            }
-                                            return true
-                                        }
-                                        if (urlStr.startsWith("intent://")) {
-                                            try {
-                                                val intent = android.content.Intent.parseUri(
-                                                    urlStr,
-                                                    android.content.Intent.URI_INTENT_SCHEME
-                                                )
-                                                val fallback = intent.getStringExtra("browser_fallback_url")
-                                                if (!fallback.isNullOrBlank() &&
-                                                    (fallback.startsWith("http://") || fallback.startsWith("https://"))
-                                                ) {
-                                                    runCatching { view?.loadUrl(fallback) }
-                                                }
-                                            } catch (_: Throwable) {
-                                            }
-                                            return true
-                                        }
-                                        // Keep everything inside E lite without leaving the app (blocks sms:, whatsapp:, tel:, etc.)
-                                        return true
-                                    }
-
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean = handleOverrideUrl(view, request?.url?.toString())
-
-                                    @Suppress("OverridingDeprecatedMember")
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        url: String?
-                                    ): Boolean = handleOverrideUrl(view, url)
-
-                                    override fun onFormResubmission(
-                                        view: WebView?,
-                                        dontResend: android.os.Message?,
-                                        resend: android.os.Message?
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    val code = error?.errorCode ?: 0
+                                    val desc = error?.description?.toString().orEmpty()
+                                    if (code == WebViewClient.ERROR_UNKNOWN ||
+                                        desc.contains("ERR_ABORTED", ignoreCase = true) ||
+                                        desc.contains("ERR_CACHE_MISS", ignoreCase = true) ||
+                                        desc.contains("ERR_CONNECTION_ABORTED", ignoreCase = true) ||
+                                        desc.contains("ERR_CONNECTION_RESET", ignoreCase = true)
                                     ) {
-                                        runCatching { dontResend?.sendToTarget() }
+                                        return
                                     }
-
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                        super.onPageStarted(view, url, favicon)
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                        manager.paneErrors[paneIndex] = null
-                                        manager.paneLoadingProgress[paneIndex] = 10
-                                        manager.refreshBackState()
-                                    }
-
-                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
-                                        super.onPageCommitVisible(view, url)
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                        if (view != null) {
-                                            manager.injectAppAndSyncScripts(view)
-                                        }
-                                        manager.onPaneNavigated(paneIndex, url)
-                                    }
-
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        super.onPageFinished(view, url)
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                        manager.paneLoadingProgress[paneIndex] = 100
-                                        if (view != null) {
-                                            manager.injectAppAndSyncScripts(view)
-                                        }
-                                        manager.refreshBackState()
-                                        manager.onPaneNavigated(paneIndex, url)
-                                    }
-
-                                    override fun doUpdateVisitedHistory(
-                                        view: WebView?,
-                                        url: String?,
-                                        isReload: Boolean
-                                    ) {
-                                        super.doUpdateVisitedHistory(view, url, isReload)
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                        manager.refreshBackState()
-                                        if (!isReload) {
-                                            val lowerUrl = url.orEmpty().lowercase()
-                                            val isOtpOrResend = lowerUrl.contains("confirm") ||
-                                                lowerUrl.contains("resend") ||
-                                                lowerUrl.contains("send_code") ||
-                                                lowerUrl.contains("checkpoint") ||
-                                                lowerUrl.contains("two_step") ||
-                                                lowerUrl.contains("otp")
-                                            if (view != null && !isOtpOrResend) {
-                                                manager.injectAppAndSyncScripts(view)
-                                            }
-                                            manager.onPaneNavigated(paneIndex, url)
-                                        }
-                                    }
-
-                                    override fun onReceivedError(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                        error: WebResourceError?
-                                    ) {
-                                        super.onReceivedError(view, request, error)
-                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
-                                        val code = error?.errorCode ?: 0
-                                        val desc = error?.description?.toString().orEmpty()
-                                        if (code == WebViewClient.ERROR_UNKNOWN ||
-                                            desc.contains("ERR_ABORTED", ignoreCase = true) ||
-                                            desc.contains("ERR_CACHE_MISS", ignoreCase = true) ||
-                                            desc.contains("ERR_CONNECTION_ABORTED", ignoreCase = true) ||
-                                            desc.contains("ERR_CONNECTION_RESET", ignoreCase = true)
-                                        ) {
+                                    if (request?.isForMainFrame == true) {
+                                        val isBgNetwork = desc.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) ||
+                                            desc.contains("ERR_NETWORK_CHANGED", ignoreCase = true)
+                                        if (isBgNetwork && manager.hasPendingOrActiveSession(paneIndex)) {
                                             return
                                         }
-                                        if (request?.isForMainFrame == true) {
-                                            val isBgNetwork = desc.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) ||
-                                                desc.contains("ERR_NETWORK_CHANGED", ignoreCase = true)
-                                            if (isBgNetwork && manager.hasPendingOrActiveSession(paneIndex)) {
-                                                return
-                                            }
-                                            val msg = desc.ifBlank { "Unable to connect to Facebook" }
-                                            manager.paneErrors[paneIndex] = msg
-                                            manager.reportConnectionErrorPhase(paneIndex, msg)
-                                        }
-                                    }
-
-                                    override fun onRenderProcessGone(
-                                        view: WebView?,
-                                        detail: android.webkit.RenderProcessGoneDetail?
-                                    ): Boolean {
-                                        manager.handleRenderProcessCrash(paneIndex)
-                                        return true
+                                        val msg = desc.ifBlank { "Unable to connect to Facebook" }
+                                        manager.paneErrors[paneIndex] = msg
+                                        manager.reportConnectionErrorPhase(paneIndex, msg)
                                     }
                                 }
 
-                                if (!manager.hasPendingOrActiveSession(paneIndex)) {
-                                    runCatching { loadUrl(manager.getInitialUrl()) }
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: android.webkit.RenderProcessGoneDetail?
+                                ): Boolean {
+                                    manager.handleRenderProcessCrash(paneIndex)
+                                    return true
                                 }
                             }
-                            container.addView(webView)
-                            container
-                        },
-                        onRelease = { container ->
-                            val child = (0 until container.childCount)
-                                .mapNotNull { container.getChildAt(it) as? SyncWebView }
-                                .firstOrNull()
-                            container.removeAllViews()
-                            if (child != null) {
-                                manager.destroyPaneWebViewIfMatch(paneIndex, child)
+
+                            if (!manager.hasPendingOrActiveSession(paneIndex)) {
+                                loadUrl(manager.getInitialUrl())
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("facebook_webview_$paneIndex")
-                    )
-                }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("facebook_webview_$paneIndex")
+                )
 
                 // Loading progress indicator
                 androidx.compose.animation.AnimatedVisibility(
@@ -530,7 +422,7 @@ fun FacebookPaneView(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Connection failed",
-                            color = CoralPink,
+                            color = PureWhite,
                             fontFamily = DisplayFontFamily,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
@@ -538,7 +430,7 @@ fun FacebookPaneView(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = errorText,
-                            color = PeachWarm,
+                            color = SoftGray,
                             fontFamily = BodyFontFamily,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center

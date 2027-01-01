@@ -45,7 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.NumberHistoryEntry
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
@@ -63,6 +65,10 @@ import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,22 +133,24 @@ fun NumberOtpHistorySheet(
                     Column {
                         Text(
                             text = "Number & OTP History",
-                            color = PureWhite,
-                            fontFamily = DisplayFontFamily,
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.Bold
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(listOf(TextBrandCyan, TextTitleTeal, TextTitleViolet)),
+                                fontFamily = BrandFontFamily,
+                                fontSize = 17.5.sp,
+                                letterSpacing = 0.2.sp
+                            )
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = EmeraldBright,
+                                tint = TextTitleEmerald,
                                 modifier = Modifier.size(11.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Passwords are hidden for privacy",
-                                color = EmeraldBright,
+                                color = TextTitleEmerald,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium

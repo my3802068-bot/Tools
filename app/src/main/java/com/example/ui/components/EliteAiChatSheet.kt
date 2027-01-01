@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.os.Build
-import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,30 +42,26 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import com.example.service.TopRangeInsight
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
@@ -95,6 +88,11 @@ import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleViolet
 
 data class EliteAiMessage(
     val id: Long,
@@ -118,10 +116,7 @@ fun EliteAiChatSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     var inputText by remember { mutableStateOf("") }
-    var pendingCloseCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
@@ -130,51 +125,17 @@ fun EliteAiChatSheet(
         }
     }
 
-    LaunchedEffect(pendingCloseCallback) {
-        val cb = pendingCloseCallback ?: return@LaunchedEffect
-        runCatching { focusManager.clearFocus(force = true) }
-        runCatching { keyboardController?.hide() }
-        withFrameNanos { }
-        delay(45L)
-        pendingCloseCallback = null
-        cb()
-    }
-
-    val closeSafely: (() -> Unit) -> Unit = { action ->
-        if (pendingCloseCallback == null) {
-            runCatching { focusManager.clearFocus(force = true) }
-            runCatching { keyboardController?.hide() }
-            pendingCloseCallback = action
-        }
-    }
-
     ModalBottomSheet(
-        onDismissRequest = { closeSafely(onDismiss) },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MidnightBg,
         dragHandle = null
     ) {
-        val sheetView = LocalView.current
-        SideEffect {
-            runCatching {
-                val target = sheetView.rootView
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    target.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    target.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    target.isAutoHandwritingEnabled = false
-                }
-            }
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
                 .background(ObsidianSurface)
-                .navigationBarsPadding()
                 .imePadding()
         ) {
             // Header
@@ -216,16 +177,19 @@ fun EliteAiChatSheet(
                     Column {
                         Text(
                             text = "E lite AI Assistant",
-                            color = PureWhite,
-                            fontFamily = DisplayFontFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(listOf(TextTitlePink, TextTitleViolet, TextBrandCyan)),
+                                fontFamily = BrandFontFamily,
+                                fontSize = 17.5.sp,
+                                letterSpacing = 0.2.sp
+                            )
                         )
                         Text(
                             text = if (isThinking) "Thinking..." else "Tools Guide & Live Hot Ranges",
-                            color = if (isThinking) AmberSoft else EmeraldBright,
+                            color = if (isThinking) TextTitleGold else TextTitleEmerald,
                             fontFamily = BodyFontFamily,
                             fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -258,7 +222,7 @@ fun EliteAiChatSheet(
                         )
                     }
                     IconButton(
-                        onClick = { closeSafely(onDismiss) },
+                        onClick = onDismiss,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("ai_close_button")
@@ -309,7 +273,7 @@ fun EliteAiChatSheet(
                     ) {
                         topThreeRanges.forEach { insight ->
                             Surface(
-                                onClick = { closeSafely { onUseTopRange(insight) } },
+                                onClick = { onUseTopRange(insight) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = SlateCard,
                                 border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.55f)),

@@ -10,16 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.SparseArray
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.ViewStructure
-import android.view.autofill.AutofillValue
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -55,157 +49,71 @@ class SyncWebView(context: Context) : WebView(context) {
     var isReplayingTouch: Boolean = false
     var allowFocusInteraction: Boolean = false
 
-    @Volatile
-    var isDestroyedSafely: Boolean = false
-
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var pendingDownEvent: MotionEvent? = null
     private var downX = 0f
     private var downY = 0f
     private var isDraggingGesture = false
 
-    init {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching { isAutoHandwritingEnabled = false }
-        }
-    }
-
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (isDestroyedSafely || (!allowFocusInteraction && !isReplayingTouch)) {
+        if (!allowFocusInteraction && !isReplayingTouch) {
             return false
         }
         if (!isReplayingTouch) {
-            runCatching {
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        onUserInteractStart?.invoke()
-                        pendingDownEvent?.recycle()
-                        pendingDownEvent = MotionEvent.obtain(ev)
-                        downX = ev.x
-                        downY = ev.y
-                        isDraggingGesture = false
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (!isDraggingGesture) {
-                            val dist = hypot(ev.x - downX, ev.y - downY)
-                            if (dist > touchSlop) {
-                                isDraggingGesture = true
-                                pendingDownEvent?.let { down ->
-                                    onDragTouchEvent?.invoke(down)
-                                    down.recycle()
-                                }
-                                pendingDownEvent = null
-                                onDragTouchEvent?.invoke(ev)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    onUserInteractStart?.invoke()
+                    pendingDownEvent?.recycle()
+                    pendingDownEvent = MotionEvent.obtain(ev)
+                    downX = ev.x
+                    downY = ev.y
+                    isDraggingGesture = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isDraggingGesture) {
+                        val dist = hypot(ev.x - downX, ev.y - downY)
+                        if (dist > touchSlop) {
+                            isDraggingGesture = true
+                            pendingDownEvent?.let { down ->
+                                onDragTouchEvent?.invoke(down)
+                                down.recycle()
                             }
-                        } else {
+                            pendingDownEvent = null
                             onDragTouchEvent?.invoke(ev)
                         }
+                    } else {
+                        onDragTouchEvent?.invoke(ev)
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (isDraggingGesture) {
-                            onDragTouchEvent?.invoke(ev)
-                        }
-                        pendingDownEvent?.recycle()
-                        pendingDownEvent = null
-                        isDraggingGesture = false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (isDraggingGesture) {
+                        onDragTouchEvent?.invoke(ev)
                     }
+                    pendingDownEvent?.recycle()
+                    pendingDownEvent = null
+                    isDraggingGesture = false
                 }
             }
         }
-        return runCatching { super.dispatchTouchEvent(ev) }.getOrDefault(false)
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
-        if (isDestroyedSafely || !allowFocusInteraction || isReplayingTouch) {
+        if (!allowFocusInteraction || isReplayingTouch) {
             return false
         }
-        return runCatching { super.requestFocus(direction, previouslyFocusedRect) }.getOrDefault(false)
+        return super.requestFocus(direction, previouslyFocusedRect)
     }
 
     override fun onCheckIsTextEditor(): Boolean {
-        if (isDestroyedSafely || !allowFocusInteraction) return false
-        return runCatching { super.onCheckIsTextEditor() }.getOrDefault(false)
-    }
-
-    @SuppressLint("NewApi")
-    override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
-
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        if (isDestroyedSafely || !allowFocusInteraction) return null
-        outAttrs.imeOptions = outAttrs.imeOptions or
-            EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_FULLSCREEN
-        return runCatching { super.onCreateInputConnection(outAttrs) }.getOrNull()
-    }
-
-    override fun checkInputConnectionProxy(view: View?): Boolean {
-        if (isDestroyedSafely || !allowFocusInteraction) return false
-        return runCatching { super.checkInputConnectionProxy(view) }.getOrDefault(false)
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
-        if (isDestroyedSafely || !allowFocusInteraction) return false
-        return runCatching { super.dispatchKeyEvent(event) }.getOrDefault(false)
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        if (isDestroyedSafely) return
-        runCatching { super.onSizeChanged(w, h, ow, oh) }
-    }
-
-    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
-        if (isDestroyedSafely) return
-        runCatching { super.onFocusChanged(focused, direction, previouslyFocusedRect) }
-    }
-
-    override fun dispatchWindowFocusChanged(hasFocus: Boolean) {
-        if (isDestroyedSafely) return
-        runCatching { super.dispatchWindowFocusChanged(hasFocus) }
-    }
-
-    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        if (isDestroyedSafely) return
-        runCatching { super.onWindowFocusChanged(hasWindowFocus) }
-    }
-
-    override fun dispatchWindowVisibilityChanged(visibility: Int) {
-        if (isDestroyedSafely) return
-        runCatching { super.dispatchWindowVisibilityChanged(visibility) }
-    }
-
-    override fun onWindowVisibilityChanged(visibility: Int) {
-        if (isDestroyedSafely) return
-        runCatching { super.onWindowVisibilityChanged(visibility) }
-    }
-
-    override fun onProvideVirtualStructure(structure: ViewStructure?) {
-        // Intentional no-op: never expose WebView virtual DOM to OEM assistant/autofill services
-    }
-
-    override fun onProvideAutofillVirtualStructure(structure: ViewStructure?, flags: Int) {
-        // Intentional no-op: prevent Android AutofillManager virtual hierarchy crashes on OTP/Resend SMS fields
-    }
-
-    override fun autofill(value: AutofillValue?) {
-        // Intentional no-op
-    }
-
-    override fun autofill(values: SparseArray<AutofillValue>) {
-        // Intentional no-op
+        if (!allowFocusInteraction) return false
+        return super.onCheckIsTextEditor()
     }
 
     override fun onDetachedFromWindow() {
-        runCatching {
-            pendingDownEvent?.recycle()
-            pendingDownEvent = null
-        }
-        runCatching { super.onDetachedFromWindow() }
+        pendingDownEvent?.recycle()
+        pendingDownEvent = null
+        super.onDetachedFromWindow()
     }
 }
 
@@ -311,37 +219,15 @@ class MultiAccountManager(
 
     fun resumeAllBackgroundWebViews() {
         webViews.values.forEach { view ->
-            if (!view.isDestroyedSafely) {
-                runCatching {
-                    view.onResume()
-                    view.resumeTimers()
-                }
+            runCatching {
+                view.onResume()
+                view.resumeTimers()
             }
         }
     }
-
-    fun pauseBackgroundWebViewsIfIdle() {
-        webViews.entries.forEach { (paneIdx, view) ->
-            val target = targetFor(paneIdx)
-            val isRunning = target.isAutoCreateRunning || target.isFreshCheckRunning
-            if (!isRunning && !view.isDestroyedSafely) {
-                runCatching { view.onPause() }
-            }
-        }
-    }
-
-    var loginWebViewGeneration by mutableIntStateOf(0)
-        private set
-
-    var loginRecoveryUrl by mutableStateOf("https://m.facebook.com/login/")
-        private set
-
-    val paneWebViewGenerations = mutableStateMapOf<Int, Int>()
 
     private fun applyFocusInteractionFlags(webView: SyncWebView, visible: Boolean) {
-        if (webView.isDestroyedSafely) return
         runCatching {
-            webView.visibility = if (visible) View.VISIBLE else View.INVISIBLE
             webView.allowFocusInteraction = visible
             webView.isFocusable = visible
             webView.isFocusableInTouchMode = visible
@@ -351,14 +237,11 @@ class MultiAccountManager(
                 ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                // Keep Autofill disabled on embedded WebViews to avoid AutofillManager crashes on OTP resend fields
-                webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                webView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                runCatching { webView.isAutoHandwritingEnabled = false }
+                webView.importantForAutofill = if (visible) {
+                    View.IMPORTANT_FOR_AUTOFILL_AUTO
+                } else {
+                    View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                }
             }
             if (!visible) {
                 webView.clearFocus()
@@ -471,29 +354,16 @@ class MultiAccountManager(
     }
 
     private fun evalJsSafely(view: WebView?, js: String, callback: ValueCallback<String>? = null) {
-        if (view == null || (view as? SyncWebView)?.isDestroyedSafely == true) return
+        if (view == null) return
         runCatching { view.evaluateJavascript(js, callback) }
     }
 
-    fun destroyWebViewSafely(view: SyncWebView?) {
-        if (view == null || view.isDestroyedSafely) return
-        view.isDestroyedSafely = true
-        view.allowFocusInteraction = false
-        view.onDragTouchEvent = null
-        view.onUserInteractStart = null
+    private fun destroyWebViewSafely(view: SyncWebView?) {
+        if (view == null) return
         runCatching {
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-            imm?.hideSoftInputFromWindow(view.windowToken, 0)
-        }
-        runCatching {
-            view.clearFocus()
             view.stopLoading()
-            view.onPause()
             view.webChromeClient = null
-            view.webViewClient = android.webkit.WebViewClient()
             view.removeJavascriptInterface("EliteBridge")
-            (view.parent as? ViewGroup)?.removeView(view)
-            view.removeAllViews()
             view.destroy()
         }
     }
@@ -507,27 +377,18 @@ class MultiAccountManager(
         }
         val keysToRemove = webViews.keys.filter { it >= clamped }
         keysToRemove.forEach { idx ->
-            destroyWebViewSafely(webViews.remove(idx))
+            runCatching { webViews[idx]?.stopLoading() }
             paneTargets.remove(idx)
             defaultUserAgents.remove(idx)
             compactFlags.remove(idx)
             paneLoadingProgress.remove(idx)
             paneErrors.remove(idx)
         }
-        refreshMultiSyncJsFlags()
         refreshBackState()
     }
 
     fun updateAutoMode(enabled: Boolean) {
         isAutoMode = if (accountCount > 1) enabled else false
-        refreshMultiSyncJsFlags()
-    }
-
-    private fun refreshMultiSyncJsFlags() {
-        val syncActiveFlag = if (isAutoMode && accountCount > 1) "true" else "false"
-        for (idx in 0 until accountCount) {
-            evalJsSafely(webViews[idx], "window.__eliteMultiSyncActive = $syncActiveFlag;")
-        }
     }
 
     fun updateDarkMode(enabled: Boolean) {
@@ -755,8 +616,7 @@ class MultiAccountManager(
                     mainHandler.post {
                         val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        val sessionActive = target.isAutoCreateRunning || target.isFreshCheckRunning
-                        if (sessionActive && target.fullNumber != null && now - target.lastDuplicateReportMs > 900L) {
+                        if (target.fullNumber != null && now - target.lastDuplicateReportMs > 900L) {
                             target.lastDuplicateReportMs = now
                             target.isFreshCheckRunning = false
                             target.isAutoCreateRunning = false
@@ -891,9 +751,6 @@ class MultiAccountManager(
             setSupportZoom(desktopMode)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
-            @Suppress("DEPRECATION")
-            saveFormData = false
-            setGeolocationEnabled(false)
 
             if (desktopMode) {
                 userAgentString = DESKTOP_USER_AGENT
@@ -901,14 +758,6 @@ class MultiAccountManager(
             } else {
                 userAgentString = effectiveMobileUa
                 textZoom = if (isCompactWidth) 88 else 100
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                if (paneIndex == LOGIN_PANE_INDEX || paneIndex == lastActivePane) {
-                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
-                }
             }
         }
 
@@ -944,43 +793,18 @@ class MultiAccountManager(
         refreshBackState()
     }
 
-    fun destroyPaneWebViewIfMatch(paneIndex: Int, view: SyncWebView) {
-        if (webViews[paneIndex] === view) {
-            webViews.remove(paneIndex)
-        }
-        destroyWebViewSafely(view)
-        refreshBackState()
-    }
-
     fun handleRenderProcessCrash(paneIndex: Int) {
         mainHandler.post {
             destroyWebViewSafely(webViews.remove(paneIndex))
-            paneErrors[paneIndex] = null
-            paneLoadingProgress[paneIndex] = 100
-            paneWebViewGenerations[paneIndex] = (paneWebViewGenerations[paneIndex] ?: 0) + 1
+            paneErrors[paneIndex] = "Page recovered from memory reset. Tap Retry."
+            paneLoadingProgress[paneIndex] = 0
             refreshBackState()
-        }
-    }
-
-    fun handleLoginRenderProcessCrash(lastUrl: String? = null) {
-        mainHandler.post {
-            val safeUrl = lastUrl?.trim()?.takeIf {
-                (it.startsWith("http://") || it.startsWith("https://")) && !it.startsWith("about:blank")
-            } ?: "https://m.facebook.com/login/"
-            loginRecoveryUrl = safeUrl
-            destroyWebViewSafely(loginWebView)
-            loginWebView = null
-            loginError = null
-            loginLoadingProgress = 100
-            canLoginGoBack = false
-            loginWebViewGeneration += 1
         }
     }
 
     fun injectAppAndSyncScripts(webView: WebView) {
         val paneIndex = webViews.entries.firstOrNull { it.value === webView }?.key ?: -1
-        val syncActiveFlag = if (isAutoMode && accountCount > 1) "true" else "false"
-        evalJsSafely(webView, "window.__eliteMuteCreation = true; window.__eliteMultiSyncActive = $syncActiveFlag;")
+        evalJsSafely(webView, "window.__eliteMuteCreation = true;")
         evalJsSafely(webView, APP_SHELL_JS)
         evalJsSafely(webView, SYNC_LISTENER_JS)
         evalJsSafely(webView, AUTO_CREATE_WATCHER_JS)
@@ -1042,14 +866,6 @@ class MultiAccountManager(
         canLoginGoBack = false
     }
 
-    fun destroyLoginWebViewIfMatch(view: SyncWebView) {
-        if (loginWebView === view) {
-            loginWebView = null
-        }
-        destroyWebViewSafely(view)
-        canLoginGoBack = false
-    }
-
     fun refreshLoginBackState() {
         canLoginGoBack = runCatching { loginWebView?.canGoBack() == true }.getOrDefault(false)
     }
@@ -1081,19 +897,10 @@ class MultiAccountManager(
 
     fun injectLoginCredentialsJs(view: WebView?, numberOrEmail: String, password: String) {
         if (view == null || numberOrEmail.isBlank()) return
-        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
         val qNum = JSONObject.quote(numberOrEmail.trim())
         val qPass = JSONObject.quote(password)
         val js = """
             (function() {
-                var urlLower = (window.location && window.location.href ? window.location.href : '').toLowerCase();
-                if (urlLower.indexOf('checkpoint') !== -1 || urlLower.indexOf('confirm') !== -1 ||
-                    urlLower.indexOf('two_step') !== -1 || urlLower.indexOf('recover') !== -1 ||
-                    urlLower.indexOf('sms') !== -1 || urlLower.indexOf('verify') !== -1 ||
-                    urlLower.indexOf('resend') !== -1 || urlLower.indexOf('send_code') !== -1 ||
-                    urlLower.indexOf('otp') !== -1 || urlLower.indexOf('change_number') !== -1) {
-                    return;
-                }
                 var targetNum = $qNum;
                 var targetPass = $qPass;
                 var attempts = 0;
@@ -1330,45 +1137,39 @@ class MultiAccountManager(
             """.trimIndent()
         )
         val launchDelayMs = when {
-            accountCount >= 4 -> idx * 45L
-            accountCount > 1 -> idx * 30L
+            accountCount >= 4 -> idx * 240L
+            accountCount > 1 -> idx * 180L
             else -> 0L
         }
         if (target.isFreshCheckRunning) {
             runCatching {
                 view.stopLoading()
+                view.loadUrl("about:blank")
             }
             clearPaneWebStorageQuietly(idx)
             clearCookiesQuietly(idx) {
                 if (targetFor(idx).sessionGeneration != launchGeneration) return@clearCookiesQuietly
                 pushAutoFillTargetsToView(view, idx, forceFill = false)
-                if (launchDelayMs == 0L) {
-                    runCatching { view.loadUrl(identifyUrl) }
-                } else {
-                    mainHandler.postDelayed({
-                        if (targetFor(idx).sessionGeneration == launchGeneration) {
-                            runCatching { view.loadUrl(identifyUrl) }
-                        }
-                    }, launchDelayMs)
-                }
+                mainHandler.postDelayed({
+                    if (targetFor(idx).sessionGeneration == launchGeneration) {
+                        runCatching { view.loadUrl(identifyUrl) }
+                    }
+                }, launchDelayMs)
             }
         } else if (target.isAutoCreateRunning) {
             runCatching {
                 view.stopLoading()
+                view.loadUrl("about:blank")
             }
             clearPaneWebStorageQuietly(idx)
             clearCookiesQuietly(idx) {
                 if (targetFor(idx).sessionGeneration != launchGeneration) return@clearCookiesQuietly
                 pushAutoFillTargetsToView(view, idx, forceFill = false)
-                if (launchDelayMs == 0L) {
-                    runCatching { view.loadUrl(signupUrl) }
-                } else {
-                    mainHandler.postDelayed({
-                        if (targetFor(idx).sessionGeneration == launchGeneration) {
-                            runCatching { view.loadUrl(signupUrl) }
-                        }
-                    }, launchDelayMs)
-                }
+                mainHandler.postDelayed({
+                    if (targetFor(idx).sessionGeneration == launchGeneration) {
+                        runCatching { view.loadUrl(signupUrl) }
+                    }
+                }, launchDelayMs)
             }
         } else {
             pushAutoFillTargetsToView(view, idx, forceFill = false)
@@ -1503,8 +1304,9 @@ class MultiAccountManager(
                 mainHandler.post { onDone() }
             }
         }
-        mainHandler.postDelayed(finishOnce, 80L)
+        mainHandler.postDelayed(finishOnce, 300L)
         runCatching {
+            webViews[paneIndex]?.clearCache(true)
             cm.removeAllCookies {
                 runCatching { cm.flush() }
                 finishOnce()
@@ -1704,7 +1506,7 @@ class MultiAccountManager(
         target.isFreshCheckRunning = false
         evalJsSafely(
             webViews[paneIndex],
-            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false; window.__eliteTargetNumber = ''; window.__eliteRegSubmitted = false;"
+            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false;"
         )
     }
 
@@ -1755,16 +1557,15 @@ class MultiAccountManager(
         val activeFlag = if (target.isAutoCreateRunning) "true" else "false"
         val freshFlag = if (target.isFreshCheckRunning) "true" else "false"
         val submittedFlag = if (target.hasSubmittedRegistration) "true" else "false"
-        val automationRunning = target.isAutoCreateRunning || target.isFreshCheckRunning
-        val cleanDigits = if (automationRunning) target.noPlusNumber.orEmpty().filter { it.isDigit() } else ""
-        val dialRaw = if (automationRunning) com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits) else ""
-        val full = JSONObject.quote(if (automationRunning) target.fullNumber.orEmpty() else "")
+        val cleanDigits = target.noPlusNumber.orEmpty().filter { it.isDigit() }
+        val dialRaw = com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits)
+        val full = JSONObject.quote(target.fullNumber.orEmpty())
         val noPlus = JSONObject.quote(cleanDigits)
         val dial = JSONObject.quote(dialRaw)
-        val firstName = JSONObject.quote(if (automationRunning) target.firstName.orEmpty() else "")
-        val lastName = JSONObject.quote(if (automationRunning) target.lastName.orEmpty() else "")
-        val password = JSONObject.quote(if (automationRunning) target.password.orEmpty() else "")
-        val gender = JSONObject.quote(if (automationRunning) target.gender.orEmpty() else "")
+        val firstName = JSONObject.quote(target.firstName.orEmpty())
+        val lastName = JSONObject.quote(target.lastName.orEmpty())
+        val password = JSONObject.quote(target.password.orEmpty())
+        val gender = JSONObject.quote(target.gender.orEmpty())
         val otp = JSONObject.quote(target.otp.orEmpty())
         val force = if (forceFill) "true" else "false"
         val js = """
@@ -2471,7 +2272,7 @@ class MultiAccountManager(
                 }
 
                 document.addEventListener('click', function(e) {
-                    if (!window.__eliteMultiSyncActive || window.__eliteReplaying) return;
+                    if (window.__eliteReplaying) return;
                     if (!e.isTrusted) return;
                     var target = e.target && e.target.closest
                         ? (e.target.closest('button, a, input, select, textarea, label, [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="switch"], [role="checkbox"], [data-sigil], [tabindex]') || e.target)
@@ -2487,7 +2288,7 @@ class MultiAccountManager(
                 }, true);
 
                 function emitInput(e) {
-                    if (!window.__eliteMultiSyncActive || window.__eliteReplaying) return;
+                    if (window.__eliteReplaying) return;
                     var target = e.target;
                     if (!target) return;
                     var isEditable = target.isContentEditable;
@@ -2504,7 +2305,7 @@ class MultiAccountManager(
                 document.addEventListener('change', emitInput, true);
 
                 document.addEventListener('keydown', function(e) {
-                    if (!window.__eliteMultiSyncActive || window.__eliteReplaying) return;
+                    if (window.__eliteReplaying) return;
                     if (e.key === 'Enter' && e.target) {
                         var desc = buildDescriptor(e.target);
                         desc.type = 'enter';
@@ -2715,31 +2516,20 @@ class MultiAccountManager(
                     setNativeInput(sel, strVal);
                 }
 
-                function scheduleQuickAutoStep(delayMs) {
-                    if (!window.__eliteAutoCreateActive) return;
-                    if (window.__eliteQuickStepTimer) clearTimeout(window.__eliteQuickStepTimer);
-                    window.__eliteQuickStepTimer = setTimeout(function() {
-                        window.__eliteQuickStepTimer = null;
-                        if (window.__eliteAutoCreateActive && window.__eliteRunAutoFill) {
-                            window.__eliteRunAutoFill(false);
-                        }
-                    }, delayMs);
-                }
-
                 function canRunStep(stepKey) {
                     window.__eliteStepLast = window.__eliteStepLast || {};
                     var now = Date.now();
                     var screenKey = stepKey + '|' + (location.pathname || '') + '|' + (location.search || '');
-                    var jitter = Math.floor(Math.random() * 40);
+                    var jitter = Math.floor(Math.random() * 180);
                     var baseCd;
                     if (stepKey === 'step_agree' || stepKey === 'step_password') {
-                        baseCd = window.__elite2x ? 1200 : 1400;
+                        baseCd = window.__elite2x ? 3800 : 5200;
                     } else if (stepKey === 'step_save_info' || stepKey === 'invalid_phone_retry') {
-                        baseCd = window.__elite2x ? 450 : 550;
+                        baseCd = window.__elite2x ? 1000 : 1400;
                     } else if (stepKey === 'cookie_banner') {
-                        baseCd = 650;
+                        baseCd = 1600;
                     } else {
-                        baseCd = window.__elite2x ? 500 : 600;
+                        baseCd = window.__elite2x ? 1250 : 1850;
                     }
                     var cooldown = baseCd + jitter;
                     var prev = window.__eliteStepLast[screenKey] || 0;
@@ -3138,8 +2928,7 @@ class MultiAccountManager(
                             window.__eliteRegSubmitted = true;
                             try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                             if (!window.__eliteSaveInfoReadyAt) {
-                                window.__eliteSaveInfoReadyAt = Date.now() + 100;
-                                scheduleQuickAutoStep(120);
+                                window.__eliteSaveInfoReadyAt = Date.now() + (window.__elite2x ? 250 : 420);
                                 return;
                             }
                             if (Date.now() < window.__eliteSaveInfoReadyAt) return;
@@ -3221,11 +3010,8 @@ class MultiAccountManager(
                                 }
                             }
                             if (nameFilledNow) {
-                                window.__eliteFieldReadyAt.name = Date.now() + 80;
-                                if (!passInput && !phoneInput) {
-                                    scheduleQuickAutoStep(90);
-                                    return;
-                                }
+                                window.__eliteFieldReadyAt.name = Date.now() + (window.__elite2x ? 220 : 380);
+                                if (!passInput && !phoneInput) return;
                             }
                             var isMultiStepNameScreen = (firstInput || fullNameInput) && !passInput && !phoneInput;
                             var namePauseOk = !window.__eliteFieldReadyAt.name || Date.now() >= window.__eliteFieldReadyAt.name;
@@ -3262,11 +3048,9 @@ class MultiAccountManager(
                                 setSelectValue(yearSel, birthYear, false);
                                 daySel.dataset.eliteDob = desiredSignature;
                                 dobChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && dobChanged) {
-                                scheduleQuickAutoStep(90);
-                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !dobChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
@@ -3279,11 +3063,9 @@ class MultiAccountManager(
                                 setNativeInput(monthInp, '' + birthMonth);
                                 setNativeInput(yearInp, '' + birthYear);
                                 dobInpChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && dobInpChanged) {
-                                scheduleQuickAutoStep(90);
-                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !dobInpChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
@@ -3295,11 +3077,9 @@ class MultiAccountManager(
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(dateInp, isoDate);
                                 dateChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && dateChanged) {
-                                scheduleQuickAutoStep(90);
-                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !dateChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
@@ -3310,11 +3090,9 @@ class MultiAccountManager(
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(ageInp, targetAge);
                                 ageChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
+                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
                             }
-                            if (!passInput && !phoneInput && ageChanged) {
-                                scheduleQuickAutoStep(90);
-                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && !ageChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 clickButtonByLabels(['next', 'continue', 'use date of birth'], true);
                                 return;
                             }
@@ -3367,7 +3145,7 @@ class MultiAccountManager(
                                 if (!passInput && !phoneInput && !firstInput && !daySel && !dateInp && !ageInp && canRunStep('step_gender')) {
                                     setTimeout(function() {
                                         clickButtonByLabels(['next', 'continue'], true);
-                                    }, 60);
+                                    }, window.__elite2x ? 100 : (clickedGenderEl ? 220 : 150));
                                     return;
                                 }
                             }
@@ -3423,8 +3201,7 @@ class MultiAccountManager(
                                             if (countrySel.selectedIndex !== ci) {
                                                 countrySel.selectedIndex = ci;
                                                 setNativeInput(countrySel, cOpts[ci].value);
-                                                window.__eliteFieldReadyAt.phone = Date.now() + 90;
-                                                scheduleQuickAutoStep(110);
+                                                window.__eliteFieldReadyAt.phone = Date.now() + 360;
                                             }
                                             if (noPlusStr.indexOf(dialStr) === 0 && noPlusStr.length > dialStr.length + 5) {
                                                 valueToType = noPlusStr.slice(dialStr.length);
@@ -3465,19 +3242,16 @@ class MultiAccountManager(
                                     setNativeInput(phoneInput, valueToType);
                                     phoneInput.dataset.eliteFilled = valueToType;
                                     phoneJustTyped = true;
-                                    window.__eliteFieldReadyAt.phone = Date.now() + 85;
+                                    window.__eliteFieldReadyAt.phone = Date.now() + (window.__elite2x ? 260 : 420);
                                 }
                                 if (phoneConfirmInput && (forceFill || (phoneConfirmInput.value || '').trim() !== valueToType || phoneConfirmInput.dataset.eliteFilled !== valueToType)) {
                                     setNativeInput(phoneConfirmInput, valueToType);
                                     phoneConfirmInput.dataset.eliteFilled = valueToType;
                                     phoneJustTyped = true;
-                                    window.__eliteFieldReadyAt.phone = Date.now() + 85;
+                                    window.__eliteFieldReadyAt.phone = Date.now() + (window.__elite2x ? 260 : 420);
                                 }
                                 var phoneDigitsLen = (phoneInput.value || '').replace(/\D/g, '').length;
                                 var phonePauseOk = !window.__eliteFieldReadyAt.phone || Date.now() >= window.__eliteFieldReadyAt.phone;
-                                if (!passInput && !firstInput && phoneJustTyped) {
-                                    scheduleQuickAutoStep(100);
-                                }
                                 if (!passInput && !firstInput && !phoneJustTyped && phonePauseOk && phoneDigitsLen >= 7 && canRunStep('step_phone')) {
                                     reportPhase('Entering Phone...');
                                     clickButtonByLabels(['next', 'continue'], true);
@@ -3505,8 +3279,7 @@ class MultiAccountManager(
                                 setNativeInput(passInput, password);
                                 passInput.dataset.elitePassFilled = password;
                                 passJustTyped = true;
-                                window.__eliteReadyToSubmitAt = Date.now() + 110;
-                                scheduleQuickAutoStep(130);
+                                window.__eliteReadyToSubmitAt = Date.now() + (window.__elite2x ? 480 : 850);
                             }
                             var submitPausePassed = !window.__eliteReadyToSubmitAt || Date.now() >= window.__eliteReadyToSubmitAt;
                             if (!passJustTyped && submitPausePassed && allVisibleFilled && passInput.value.length >= 6 && canRunStep('step_password')) {
@@ -3533,14 +3306,13 @@ class MultiAccountManager(
                         // 6. Landing / "Get started" or Terms "I agree" / "Save your login info"
                         if (!firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !otpInput) {
                             if (!window.__eliteAgreeReadyAt) {
-                                window.__eliteAgreeReadyAt = Date.now() + 100;
-                                scheduleQuickAutoStep(120);
+                                window.__eliteAgreeReadyAt = Date.now() + (window.__elite2x ? 550 : 950);
                             }
                             if (Date.now() < window.__eliteAgreeReadyAt) return;
 
                             if (agreeVisible && canRunStep('step_agree')) {
                                 reportPhase('Submitting Agreement...');
-                                window.__eliteAgreeReadyAt = Date.now() + 2000;
+                                window.__eliteAgreeReadyAt = Date.now() + 5000;
                                 window.__eliteRegSubmitted = true;
                                 try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 clickButtonByLabels(['i agree', 'agree'], true);
@@ -3548,7 +3320,7 @@ class MultiAccountManager(
                             }
                             if ((bodyText.indexOf('agree to facebook') !== -1 || bodyText.indexOf('agree to meta') !== -1 || bodyText.indexOf('terms and privacy') !== -1 || bodyText.indexOf('privacy policy') !== -1 || bodyText.indexOf('finish signing up') !== -1) && canRunStep('step_agree')) {
                                 reportPhase('Submitting Agreement...');
-                                window.__eliteAgreeReadyAt = Date.now() + 2000;
+                                window.__eliteAgreeReadyAt = Date.now() + 5000;
                                 window.__eliteRegSubmitted = true;
                                 try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 if (!clickButtonByLabels(['i agree', 'agree', 'sign up', 'create account', 'yes, continue', 'continue'], true)) {
@@ -3569,25 +3341,9 @@ class MultiAccountManager(
                     window.__eliteAutoWatcherStarted = true;
                     window.__eliteLastDupText = '';
 
-                    var isOtpOrResendUrl = function() {
-                        var u = (location.href || '').toLowerCase();
-                        return u.indexOf('confirm') !== -1 ||
-                            u.indexOf('resend') !== -1 ||
-                            u.indexOf('send_code') !== -1 ||
-                            u.indexOf('two_step') !== -1 ||
-                            u.indexOf('checkpoint') !== -1 ||
-                            u.indexOf('verify') !== -1 ||
-                            u.indexOf('otp') !== -1;
-                    };
-
                     var checkDupAndAuto = function() {
-                        if (!window.__eliteAutoCreateActive && !window.__eliteFreshCheckActive && !window.__eliteTargetNumber) {
+                        if (window.__eliteCheckRateLimitPage && window.__eliteCheckRateLimitPage()) {
                             return;
-                        }
-                        if (window.__eliteAutoCreateActive || window.__eliteFreshCheckActive) {
-                            if (window.__eliteCheckRateLimitPage && window.__eliteCheckRateLimitPage()) {
-                                return;
-                            }
                         }
                         if (window.__eliteFreshCheckActive) {
                             window.__eliteRunFreshCheck();
@@ -3595,7 +3351,7 @@ class MultiAccountManager(
                         }
                         if (window.__eliteAutoCreateActive) {
                             window.__eliteRunAutoFill(false);
-                        } else if (window.__eliteTargetNumber && !isOtpOrResendUrl()) {
+                        } else if (window.__eliteTargetNumber) {
                             window.__eliteCheckDuplicatePage();
                         }
                     };
@@ -3608,7 +3364,7 @@ class MultiAccountManager(
                             moTimer = setTimeout(function() {
                                 moTimer = null;
                                 checkDupAndAuto();
-                            }, 220);
+                            }, 95);
                         });
                         mo.observe(document.documentElement || document.body, {
                             childList: true,
@@ -3616,7 +3372,7 @@ class MultiAccountManager(
                         });
                     } catch (e) {}
 
-                    setInterval(checkDupAndAuto, 450);
+                    setInterval(checkDupAndAuto, 240);
                 }
             })();
         """.trimIndent()

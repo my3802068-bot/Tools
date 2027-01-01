@@ -114,7 +114,9 @@ class LocalEliteStore(context: Context) {
 
     fun saveCustomPassword(password: String) {
         val cleaned = password.trim().ifBlank { DEFAULT_CUSTOM_PASSWORD }
-        prefs.edit().putString(KEY_CUSTOM_PASSWORD, cleaned).apply()
+        runCatching {
+            prefs.edit().putString(KEY_CUSTOM_PASSWORD, cleaned).apply()
+        }
         _customPassword.value = cleaned
     }
 
@@ -170,12 +172,15 @@ class LocalEliteStore(context: Context) {
         )
         synchronized(this) {
             val updated = (_approvedKeys.value.filterNot { it.deviceKey == cleanKey } + entry)
+                .distinctBy { it.deviceKey }
                 .sortedByDescending { it.approvedAtMs }
             _approvedKeys.value = updated
-            saveApprovedKeys(updated)
+            runCatching { saveApprovedKeys(updated) }
         }
         if (cleanKey == _deviceApiKey.value && !_isAppActivated.value) {
-            prefs.edit().putBoolean(KEY_APP_ACTIVATED, true).commit()
+            runCatching {
+                prefs.edit().putBoolean(KEY_APP_ACTIVATED, true).apply()
+            }
             _isAppActivated.value = true
         }
         return entry
@@ -257,6 +262,14 @@ class LocalEliteStore(context: Context) {
         }
     }
 
+    fun setOverlayBubbleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OVERLAY_BUBBLE_ENABLED, enabled).apply()
+    }
+
+    fun isOverlayBubbleEnabled(): Boolean {
+        return prefs.getBoolean(KEY_OVERLAY_BUBBLE_ENABLED, false)
+    }
+
     private fun loadApprovedKeys(): List<ApprovedKeyEntry> {
         val raw = prefs.getString(KEY_APPROVED_KEYS, null).orEmpty()
         if (raw.isBlank()) return emptyList()
@@ -278,26 +291,29 @@ class LocalEliteStore(context: Context) {
                     )
                 }
             }
-            list.sortedByDescending { it.approvedAtMs }
+            list
                 .distinctBy { it.deviceKey }
+                .sortedByDescending { it.approvedAtMs }
         } catch (_: Throwable) {
             emptyList()
         }
     }
 
     private fun saveApprovedKeys(entries: List<ApprovedKeyEntry>) {
-        val arr = JSONArray()
-        entries.forEach { e ->
-            arr.put(
-                JSONObject().apply {
-                    put("deviceKey", e.deviceKey)
-                    put("approvalCode", e.approvalCode)
-                    put("approvedAtMs", e.approvedAtMs)
-                    put("note", e.note)
-                }
-            )
+        runCatching {
+            val arr = JSONArray()
+            entries.distinctBy { it.deviceKey }.forEach { e ->
+                arr.put(
+                    JSONObject().apply {
+                        put("deviceKey", e.deviceKey)
+                        put("approvalCode", e.approvalCode)
+                        put("approvedAtMs", e.approvedAtMs)
+                        put("note", e.note)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_APPROVED_KEYS, arr.toString()).apply()
         }
-        prefs.edit().putString(KEY_APPROVED_KEYS, arr.toString()).apply()
     }
 
     fun markNumberKnownUsed(numberDigits: String) {
@@ -761,6 +777,7 @@ class LocalEliteStore(context: Context) {
         private const val KEY_INACTIVITY_STAGE_SENT = "inactivity_stage_sent_v1"
         private const val KEY_SENT_NOTIF_TAGS = "sent_daily_holiday_notif_tags_v1"
         private const val KEY_ACTIVE_SELECTED_RANGE = "active_selected_range_v1"
+        private const val KEY_OVERLAY_BUBBLE_ENABLED = "overlay_bubble_enabled_v1"
 
         @Volatile
         private var INSTANCE: LocalEliteStore? = null

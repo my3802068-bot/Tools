@@ -63,7 +63,9 @@ import com.example.ui.ConsoleLogEntry
 import com.example.ui.ConsoleLogLevel
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
@@ -83,6 +85,12 @@ import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubPeach
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 
 @Composable
 fun HomeConsolesPanel(
@@ -179,10 +187,12 @@ fun HomeConsolesPanel(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Creation Console 1",
-                                color = PureWhite,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = TextStyle(
+                                    brush = Brush.horizontalGradient(listOf(TextBrandCyan, TextTitleViolet)),
+                                    fontFamily = BrandFontFamily,
+                                    fontSize = 14.sp,
+                                    letterSpacing = 0.2.sp
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -190,9 +200,10 @@ fun HomeConsolesPanel(
                                 text = selectedRange?.let {
                                     "Active, Failed & Errors • ${it.flagEmoji} ${it.range}"
                                 } ?: "Select Country Range to begin",
-                                color = if (selectedRange != null) ElectricBlueSoft else AmberSoft,
+                                color = if (selectedRange != null) TextTitleTeal else TextTitleGold,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -447,18 +458,21 @@ fun HomeConsolesPanel(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Created Accounts 2",
-                                color = PureWhite,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = TextStyle(
+                                    brush = Brush.horizontalGradient(listOf(TextTitleEmerald, TextBrandCyan)),
+                                    fontFamily = BrandFontFamily,
+                                    fontSize = 14.sp,
+                                    letterSpacing = 0.2.sp
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Name • Num Copy • Pass • OTP",
-                                color = EmeraldBright,
+                                color = TextSubPeach,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

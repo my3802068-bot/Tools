@@ -62,23 +62,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.AquaBright
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.BrandAccentFontFamily
-import com.example.ui.theme.CoralPink
-import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.GradAmberEnd
 import com.example.ui.theme.GradAmberStart
 import com.example.ui.theme.GradCyanEnd
@@ -97,20 +94,25 @@ import com.example.ui.theme.GradVioletEnd
 import com.example.ui.theme.GradVioletStart
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.HairlineSoft
-import com.example.ui.theme.LavenderMist
-import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OrchidPink
-import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseSoft
 import com.example.ui.theme.RoyalIndigo
-import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubLavender
+import com.example.ui.theme.TextSubPeach
+import com.example.ui.theme.TextSubSky
+import com.example.ui.theme.TextTitleCoral
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 
 @Composable
 fun EliteTopBar(
@@ -132,6 +134,8 @@ fun EliteTopBar(
     onOpenLiveConsole: () -> Unit,
     onOpenHistory: () -> Unit,
     onReloadAll: () -> Unit,
+    isFloatingLogoEnabled: Boolean = false,
+    onToggleFloatingLogo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var fbModeMenuExpanded by remember { mutableStateOf(false) }
@@ -229,15 +233,15 @@ fun EliteTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "E",
-                                color = PureWhite,
-                                fontFamily = BrandAccentFontFamily,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
+                                color = TextTitleGold,
+                                fontFamily = BrandFontFamily,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Normal
                             )
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = "E lite Logo",
-                                tint = GoldSpark,
+                                tint = AmberSoft,
                                 modifier = Modifier.size(11.dp)
                             )
                         }
@@ -248,11 +252,15 @@ fun EliteTopBar(
                     Column {
                         Text(
                             text = "E lite",
-                            color = CyanGlow,
-                            fontFamily = BrandAccentFontFamily,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 17.sp,
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(TextBrandCyan, TextTitleViolet, TextTitlePink)
+                                ),
+                                fontFamily = BrandFontFamily,
+                                fontSize = 16.5.sp,
+                                lineHeight = 18.sp,
+                                letterSpacing = 0.4.sp
+                            ),
                             maxLines = 1
                         )
 
@@ -273,15 +281,15 @@ fun EliteTopBar(
                         Text(
                             text = statusText,
                             color = when {
-                                !activeRangeLabel.isNullOrBlank() -> MintNeon
-                                isDesktopSel -> LavenderMist
-                                isRegMode -> GoldSpark
-                                isBasicMode -> SkyIce
-                                else -> PeachWarm
+                                !activeRangeLabel.isNullOrBlank() -> EmeraldBright
+                                isDesktopSel -> SoftVioletBright
+                                isRegMode -> AmberSoft
+                                isBasicMode -> ElectricBlueSoft
+                                else -> AmberSoft
                             },
                             fontFamily = BodyFontFamily,
                             fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             lineHeight = 12.sp
@@ -333,7 +341,7 @@ fun EliteTopBar(
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = "AI",
-                                color = GoldSpark,
+                                color = PureWhite,
                                 fontFamily = DisplayFontFamily,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -429,7 +437,7 @@ fun EliteTopBar(
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = if (idCount > 0) "ID($idCount)" else "ID",
-                                color = GoldSpark,
+                                color = PureWhite,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -502,17 +510,23 @@ fun EliteTopBar(
                                     (option == "Facebook Basic" && facebookMode.equals("Facebook beta", ignoreCase = true))
                                 DropdownMenuItem(
                                     text = {
+                                        val itemColor = when (option) {
+                                            "Facebook Main" -> TextBrandCyan
+                                            "Facebook Registration" -> TextTitleGold
+                                            "Facebook Basic" -> TextTitleTeal
+                                            else -> TextTitleViolet
+                                        }
                                         Column {
                                             Text(
                                                 text = option,
-                                                color = if (selected) MintNeon else SkyIce,
+                                                color = if (selected) TextTitleEmerald else itemColor,
                                                 fontFamily = DisplayFontFamily,
-                                                fontSize = 13.sp,
+                                                fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = urlLabel,
-                                                color = LavenderMist,
+                                                color = TextSubSky.copy(alpha = 0.8f),
                                                 fontFamily = MonoFontFamily,
                                                 fontSize = 10.sp
                                             )
@@ -574,7 +588,7 @@ fun EliteTopBar(
                                 text = {
                                     Text(
                                         text = "Range",
-                                        color = GoldSpark,
+                                        color = TextTitleGold,
                                         fontFamily = DisplayFontFamily,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -584,7 +598,7 @@ fun EliteTopBar(
                                     Icon(
                                         imageVector = Icons.Default.LocalFireDepartment,
                                         contentDescription = "Range",
-                                        tint = PeachWarm,
+                                        tint = AmberSoft,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
@@ -599,7 +613,7 @@ fun EliteTopBar(
                                 text = {
                                     Text(
                                         text = "Live Console",
-                                        color = MintNeon,
+                                        color = TextTitleEmerald,
                                         fontFamily = DisplayFontFamily,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -609,7 +623,7 @@ fun EliteTopBar(
                                     Icon(
                                         imageVector = Icons.Default.Podcasts,
                                         contentDescription = "Live Console",
-                                        tint = AquaBright,
+                                        tint = EmeraldBright,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
@@ -624,7 +638,7 @@ fun EliteTopBar(
                                 text = {
                                     Text(
                                         text = "History",
-                                        color = SkyIce,
+                                        color = TextBrandCyan,
                                         fontFamily = DisplayFontFamily,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -634,7 +648,7 @@ fun EliteTopBar(
                                     Icon(
                                         imageVector = Icons.Default.History,
                                         contentDescription = "History",
-                                        tint = CyanGlow,
+                                        tint = ElectricBlueSoft,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
@@ -647,9 +661,71 @@ fun EliteTopBar(
 
                             DropdownMenuItem(
                                 text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Floating E Logo",
+                                            color = TextTitlePink,
+                                            fontFamily = DisplayFontFamily,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isFloatingLogoEnabled) EmeraldSuccess.copy(alpha = 0.25f) else SlateCard,
+                                            border = BorderStroke(
+                                                0.8.dp,
+                                                if (isFloatingLogoEnabled) EmeraldBright else HairlineBorder
+                                            )
+                                        ) {
+                                            Text(
+                                                text = if (isFloatingLogoEnabled) "ON" else "OFF",
+                                                color = if (isFloatingLogoEnabled) TextTitleEmerald else TextTitleCoral,
+                                                fontFamily = MonoFontFamily,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(GradCyanStart, GradVioletEnd)
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "E",
+                                            color = TextTitleGold,
+                                            fontFamily = BrandFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Normal
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    settingsMenuExpanded = false
+                                    onToggleFloatingLogo()
+                                },
+                                modifier = Modifier.testTag("settings_floating_logo_item")
+                            )
+
+                            DropdownMenuItem(
+                                text = {
                                     Text(
                                         text = "Reload",
-                                        color = OrchidPink,
+                                        color = TextTitleViolet,
                                         fontFamily = DisplayFontFamily,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -659,7 +735,7 @@ fun EliteTopBar(
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
                                         contentDescription = "Reload",
-                                        tint = LavenderMist,
+                                        tint = SoftVioletBright,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
@@ -740,10 +816,11 @@ fun LoginModeTopBar(
 
                 Text(
                     text = "FB Login",
-                    color = CyanGlow,
-                    fontFamily = BrandAccentFontFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(
+                        brush = Brush.horizontalGradient(listOf(TextBrandCyan, TextTitleEmerald)),
+                        fontFamily = BrandFontFamily,
+                        fontSize = 16.sp
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -769,7 +846,7 @@ fun LoginModeTopBar(
                         Icon(
                             imageVector = Icons.Default.Badge,
                             contentDescription = "UID Copy",
-                            tint = GoldSpark,
+                            tint = PureWhite,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -803,13 +880,13 @@ fun LoginModeTopBar(
                         Icon(
                             imageVector = Icons.Default.Cookie,
                             contentDescription = "Cookies Copy",
-                            tint = GoldSpark,
+                            tint = PureWhite,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Cookies Copy",
-                            color = GoldSpark,
+                            color = PureWhite,
                             fontFamily = BodyFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold

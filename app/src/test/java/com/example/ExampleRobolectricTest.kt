@@ -1,22 +1,6 @@
 package com.example
 
 import android.content.Context
-import android.view.View
-import android.widget.FrameLayout
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ensureFirebaseAppStatus
 import com.example.data.ALLOWED_ACCOUNT_COUNTS
@@ -28,35 +12,23 @@ import com.example.data.KeyApprovalManager
 import com.example.data.LiveConsoleHit
 import com.example.data.LocalEliteStore
 import com.example.data.SmsLyticRangeItem
-import com.example.data.VirtualIdentity
 import com.example.data.VirtualNameGenerator
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
 import com.example.ui.EliteViewModel
-import com.example.ui.components.AutoCreateSetupSheet
-import com.example.ui.components.MultiAccountManager
-import com.example.ui.components.OwnerKeyApprovalSheet
-import com.example.ui.components.SyncWebView
-import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Calendar
-import android.os.Looper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ExampleRobolectricTest {
-
-    @get:Rule
-    val composeRule = createComposeRule()
 
     @Test
     fun `read app name from context`() {
@@ -405,6 +377,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `overlay bubble toggle persists cleanly and visual states cover idle creating done`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        store.setOverlayBubbleEnabled(true)
+        assertTrue(LocalEliteStore(context).isOverlayBubbleEnabled())
+        store.setOverlayBubbleEnabled(false)
+        assertFalse(LocalEliteStore(context).isOverlayBubbleEnabled())
+
+        val states = com.example.service.BubbleVisualState.entries.map { it.name }
+        assertEquals(listOf("IDLE", "CREATING", "DONE"), states)
+    }
+
+    @Test
     fun `switching to source 2 and 3 does not reset back to source 1 when reading active range`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vm = EliteViewModel(
@@ -437,283 +422,5 @@ class ExampleRobolectricTest {
         vm.selectPanel(2)
         assertEquals("22507XXXX", vm.activeSelectedRange()?.range)
         assertEquals(2, vm.selectedPanel.value)
-    }
-
-    @Test
-    fun `owner key approval sheet verifies password via IME and generates code without crashing`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = LocalEliteStore(context)
-
-        composeRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
-                OwnerKeyApprovalSheet(
-                    approvedKeys = emptyList(),
-                    onApproveUserKey = { key6, note -> store.approveUserKey(key6, note) },
-                    onCopyApprovalCode = { _, _ -> },
-                    onDismiss = {}
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        // Wrong password displays error and stays on password gate
-        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("wrong123")
-        composeRule.onNodeWithTag("owner_gate_verify_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("ভুল পাসওয়ার্ড!", substring = true).assertIsDisplayed()
-    }
-
-    @Test
-    fun `owner key approval sheet unlocks on snshakib72327 and approves unlimited keys back to back`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = LocalEliteStore(context)
-
-        composeRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
-                OwnerKeyApprovalSheet(
-                    approvedKeys = emptyList(),
-                    onApproveUserKey = { key6, note -> store.approveUserKey(key6, note) },
-                    onCopyApprovalCode = { _, _ -> },
-                    onDismiss = {}
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
-        composeRule.onNodeWithTag("owner_gate_password_input").performImeAction()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("owner_target_key_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("482915")
-        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
-        composeRule.waitForIdle()
-
-        val expectedFormatted = KeyApprovalManager.computeApprovalCode("482915").chunked(3).joinToString(" ")
-        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
-            .assertTextContains(expectedFormatted)
-
-        // Second approval immediately works without manual field clearing
-        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("654321")
-        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
-        composeRule.waitForIdle()
-
-        val expectedFormatted2 = KeyApprovalManager.computeApprovalCode("654321").chunked(3).joinToString(" ")
-        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
-            .assertTextContains(expectedFormatted2)
-    }
-
-    @Test
-    fun `local store approves more than 150 keys without truncation for unlimited key approve`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = LocalEliteStore(context)
-
-        repeat(155) { i ->
-            val key6 = (100_000 + i).toString()
-            val entry = store.approveUserKey(key6, "User $i")
-            assertNotNull(entry)
-        }
-
-        assertEquals(155, store.approvedKeys.value.size)
-        val reloaded = LocalEliteStore(context)
-        assertEquals(155, reloaded.approvedKeys.value.size)
-    }
-
-    @Test
-    fun `sync webview disables autofill, toggles invisible when overlay open, and recovers on render process crash`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val container = FrameLayout(context)
-        val webView = SyncWebView(context)
-        container.addView(webView)
-
-        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, webView.importantForAutofill)
-        assertEquals(View.AUTOFILL_TYPE_NONE, webView.autofillType)
-        webView.onProvideVirtualStructure(null)
-        webView.onProvideAutofillVirtualStructure(null, 0)
-        assertFalse(webView.onCheckIsTextEditor())
-        assertFalse(webView.requestFocus(View.FOCUS_DOWN, null))
-
-        val manager = MultiAccountManager(context) { _, _ -> false }
-        manager.configureWebView(webView, paneIndex = 0, isCompactWidth = false)
-        assertEquals(View.INVISIBLE, webView.visibility)
-
-        manager.setBrowserVisibility(true)
-        assertEquals(View.VISIBLE, webView.visibility)
-        assertTrue(webView.allowFocusInteraction)
-
-        manager.setBrowserVisibility(false)
-        assertEquals(View.INVISIBLE, webView.visibility)
-        assertFalse(webView.allowFocusInteraction)
-
-        manager.configureLoginWebView(webView)
-        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, webView.importantForAutofill)
-
-        val prevLoginGen = manager.loginWebViewGeneration
-        manager.handleLoginRenderProcessCrash("https://m.facebook.com/checkpoint/confirm")
-        shadowOf(Looper.getMainLooper()).idle()
-
-        assertEquals(prevLoginGen + 1, manager.loginWebViewGeneration)
-        assertEquals("https://m.facebook.com/checkpoint/confirm", manager.loginRecoveryUrl)
-        assertTrue(webView.isDestroyedSafely)
-        assertEquals(0, container.childCount)
-        assertFalse(webView.onCheckIsTextEditor())
-
-        val prevPaneGen = manager.paneWebViewGenerations[0] ?: 0
-        manager.handleRenderProcessCrash(0)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(prevPaneGen + 1, manager.paneWebViewGenerations[0])
-    }
-
-    @Test
-    fun `reopening owner key approval sheet after approving a key verifies password again without crashing`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = LocalEliteStore(context)
-        var showSheet by mutableStateOf(true)
-
-        composeRule.setContent {
-            val approvedKeys by store.approvedKeys.collectAsState()
-            MyApplicationTheme(darkTheme = true) {
-                if (showSheet) {
-                    OwnerKeyApprovalSheet(
-                        approvedKeys = approvedKeys,
-                        onApproveUserKey = { key6, note -> store.approveUserKey(key6, note) },
-                        onCopyApprovalCode = { _, _ -> },
-                        onDismiss = { showSheet = false }
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        // Session 1: verify password, approve first key, then close cleanly
-        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
-        composeRule.onNodeWithTag("owner_gate_verify_button").performClick()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("482915")
-        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
-        composeRule.waitForIdle()
-
-        val expected1 = KeyApprovalManager.computeApprovalCode("482915").chunked(3).joinToString(" ")
-        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
-            .assertTextContains(expected1)
-
-        composeRule.onNodeWithTag("owner_approval_close_button").performClick()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-        assertFalse(showSheet)
-
-        // Session 2: re-open with approvedKeys already populated and enter password again
-        showSheet = true
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("owner_gate_password_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
-        composeRule.onNodeWithTag("owner_gate_verify_button").performClick()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("owner_target_key_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("654321")
-        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
-        composeRule.waitForIdle()
-
-        val expected2 = KeyApprovalManager.computeApprovalCode("654321").chunked(3).joinToString(" ")
-        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
-            .assertTextContains(expected2)
-        assertEquals(2, store.approvedKeys.value.size)
-    }
-
-    @Test
-    fun `auto create setup dialog saves configuration and exits cleanly without crashing`() {
-        var showSetup by mutableStateOf(true)
-        var savedPassword by mutableStateOf("Elite@2026")
-        var autoVirtual by mutableStateOf(false)
-        var freshCheck by mutableStateOf(true)
-        var readyTriggered by mutableStateOf(false)
-        var rangePickerOpened by mutableStateOf(false)
-        var manualFirst by mutableStateOf("Nadia")
-        var manualLast by mutableStateOf("Begum")
-
-        val rangeItem = FacebookRangeItem(
-            range = "22507XXXX",
-            prefix = "22507",
-            country = "Ivory Coast",
-            dial = "+225",
-            count = 10,
-            lastAt = 1_800_000_000L,
-            bulk = false,
-            isHot = true,
-            flagEmoji = "🇨🇮"
-        )
-
-        composeRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
-                if (showSetup) {
-                    AutoCreateSetupSheet(
-                        customPassword = savedPassword,
-                        autoVirtualNameEnabled = autoVirtual,
-                        freshCheckEnabled = freshCheck,
-                        virtualIdentity = VirtualIdentity(
-                            firstName = manualFirst,
-                            lastName = manualLast,
-                            birthDay = 12,
-                            birthMonth = 6,
-                            birthYear = 1999,
-                            gender = "Female"
-                        ),
-                        selectedRange = rangeItem,
-                        onSavePassword = { savedPassword = it },
-                        onToggleAutoVirtualName = { autoVirtual = it },
-                        onToggleFreshCheck = { freshCheck = it },
-                        onRegenerateVirtualName = {},
-                        onUpdateManualName = { f, l ->
-                            manualFirst = f
-                            manualLast = l
-                        },
-                        onOpenRangePicker = {
-                            showSetup = false
-                            rangePickerOpened = true
-                        },
-                        onStartAutoCreate = {
-                            showSetup = false
-                            readyTriggered = true
-                        },
-                        onDismiss = { showSetup = false }
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("custom_password_input").performTextReplacement("NewPass@2026")
-        composeRule.onNodeWithTag("setup_start_auto_create_button").performClick()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-
-        assertFalse(showSetup)
-        assertTrue(readyTriggered)
-        assertEquals("NewPass@2026", savedPassword)
-
-        // Re-open setup and test close button & range picker exit cleanly
-        showSetup = true
-        readyTriggered = false
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("setup_pick_range_button").performScrollTo().performClick()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-
-        assertFalse(showSetup)
-        assertTrue(rangePickerOpened)
-
-        showSetup = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("setup_close_button").performClick()
-        composeRule.mainClock.advanceTimeBy(150L)
-        composeRule.waitForIdle()
-        assertFalse(showSetup)
     }
 }

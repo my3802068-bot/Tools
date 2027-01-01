@@ -55,7 +55,9 @@ import com.example.data.LiveConsoleHit
 import com.example.ui.ConsoleUiState
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
+import androidx.compose.ui.text.TextStyle
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
@@ -76,6 +78,11 @@ import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubSky
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitleTeal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -172,10 +179,12 @@ fun LiveConsoleSheet(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "FB Live Console",
-                                color = PureWhite,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.Bold
+                                style = TextStyle(
+                                    brush = Brush.horizontalGradient(listOf(TextTitleEmerald, TextBrandCyan)),
+                                    fontFamily = BrandFontFamily,
+                                    fontSize = 17.5.sp,
+                                    letterSpacing = 0.2.sp
+                                )
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(
@@ -192,7 +201,7 @@ fun LiveConsoleSheet(
                             ) {
                                 Text(
                                     text = if (currentState.isLivePolling) "● LIVE" else "PAUSED",
-                                    color = if (currentState.isLivePolling) EmeraldBright else AmberSoft,
+                                    color = if (currentState.isLivePolling) TextTitleEmerald else TextTitleGold,
                                     fontFamily = MonoFontFamily,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
@@ -202,9 +211,10 @@ fun LiveConsoleSheet(
                         }
                         Text(
                             text = "Facebook-only live panel feed (${currentState.totalHits} hits)",
-                            color = SoftGray,
+                            color = TextSubSky,
                             fontFamily = BodyFontFamily,
-                            fontSize = 11.5.sp
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }

@@ -20,8 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,8 +50,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,9 +60,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,42 +73,45 @@ import com.example.data.FacebookRangeItem
 import com.example.data.VirtualIdentity
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.AquaBright
 import com.example.ui.theme.BodyFontFamily
-import com.example.ui.theme.BrandAccentFontFamily
-import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.BrandFontFamily
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
-import com.example.ui.theme.HairlineSoft
-import com.example.ui.theme.LavenderMist
-import com.example.ui.theme.MintNeon
+import com.example.ui.theme.MidnightBg
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.OrchidPink
-import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalIndigo
-import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.SoftVioletBright
+import com.example.ui.theme.TextBrandCyan
+import com.example.ui.theme.TextSubLavender
+import com.example.ui.theme.TextSubMint
+import com.example.ui.theme.TextSubPeach
+import com.example.ui.theme.TextSubSky
+import com.example.ui.theme.TextTitleCoral
+import com.example.ui.theme.TextTitleEmerald
+import com.example.ui.theme.TextTitleGold
+import com.example.ui.theme.TextTitlePink
+import com.example.ui.theme.TextTitleTeal
+import com.example.ui.theme.TextTitleViolet
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private enum class PendingSetupAction {
-    Dismiss,
-    OpenRangePicker,
-    SaveAndReady
-}
-
+/**
+ * In-window Setup Sheet overlay (replaces separate ModalBottomSheet Dialog window)
+ * so typing/saving a custom password and closing Setup never detaches an active IME window,
+ * crashes, or leaks a back press to MainActivity.moveTaskToBack(true).
+ */
 @Composable
 fun AutoCreateSetupSheet(
     customPassword: String,
@@ -123,159 +126,186 @@ fun AutoCreateSetupSheet(
     onUpdateManualName: (firstName: String, lastName: String) -> Unit,
     onOpenRangePicker: () -> Unit,
     onStartAutoCreate: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    onDismiss: () -> Unit
 ) {
-    var passwordDraft by remember(customPassword) { mutableStateOf(customPassword) }
-    var showPassword by remember { mutableStateOf(false) }
-    var firstNameDraft by remember(virtualIdentity) { mutableStateOf(virtualIdentity.firstName) }
-    var lastNameDraft by remember(virtualIdentity) { mutableStateOf(virtualIdentity.lastName) }
-    var pendingAction by remember { mutableStateOf<PendingSetupAction?>(null) }
-    val maskTransformation = remember { BulletMaskVisualTransformation() }
-
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
 
-    // Wait for IME InputConnection teardown before removing TextFields / closing Setup overlay
-    LaunchedEffect(pendingAction) {
-        val action = pendingAction ?: return@LaunchedEffect
+    // Keep draft decoupled from StateFlow updates so saving/randomizing never jerks focus mid-edit.
+    var passwordDraft by remember { mutableStateOf(customPassword) }
+    var passwordSavedFlash by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+    var firstNameDraft by remember(virtualIdentity.firstName) { mutableStateOf(virtualIdentity.firstName) }
+    var lastNameDraft by remember(virtualIdentity.lastName) { mutableStateOf(virtualIdentity.lastName) }
+    var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(passwordSavedFlash) {
+        if (passwordSavedFlash) {
+            delay(2000L)
+            passwordSavedFlash = false
+        }
+    }
+
+    fun clearInputFocus() {
         runCatching { focusManager.clearFocus(force = true) }
         runCatching { keyboardController?.hide() }
-        withFrameNanos { }
-        delay(90L)
-        pendingAction = null
-        when (action) {
-            PendingSetupAction.Dismiss -> onDismiss()
-            PendingSetupAction.OpenRangePicker -> onOpenRangePicker()
-            PendingSetupAction.SaveAndReady -> onStartAutoCreate()
+    }
+
+    // Clear focus and hide IME first, then unmount on the next beat to avoid IME detach crashes.
+    fun closeSafely(afterClose: () -> Unit = onDismiss) {
+        if (isClosing) return
+        isClosing = true
+        clearInputFocus()
+        scope.launch {
+            delay(100L)
+            isClosing = false
+            afterClose()
         }
     }
 
-    val triggerSafeAction: (PendingSetupAction) -> Unit = { action ->
-        if (pendingAction == null) {
-            runCatching { focusManager.clearFocus(force = true) }
-            runCatching { keyboardController?.hide() }
-            pendingAction = action
-        }
-    }
-
+    // Intercept system back button / swipe-back gesture directly inside the Activity window.
     BackHandler(enabled = true) {
-        triggerSafeAction(PendingSetupAction.Dismiss)
+        closeSafely(onDismiss)
     }
 
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .zIndex(20f)
-            .background(Color.Black.copy(alpha = 0.72f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { triggerSafeAction(PendingSetupAction.Dismiss) }
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        contentAlignment = Alignment.BottomCenter
+            .zIndex(28f)
     ) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = ObsidianSurface,
-                border = BorderStroke(1.dp, HairlineBorder),
-                shadowElevation = 18.dp,
-                modifier = Modifier
-                    .widthIn(max = 540.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = 680.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-            ) {
+        // Dimmed backdrop scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    closeSafely(onDismiss)
+                }
+        )
+
+        // Bottom Sheet Card anchored directly inside the main Activity window
+        Surface(
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            color = MidnightBg,
+            contentColor = PureWhite,
+            border = BorderStroke(1.dp, ElectricBlueBright.copy(alpha = 0.35f)),
+            shadowElevation = 24.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 24.dp)
+                .heightIn(max = 700.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { /* Consume taps on card so scrim doesn't close unintentionally */ }
+        ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .navigationBarsPadding()
+                        .imePadding()
                 ) {
-                    // Header
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    // Drag handle bar
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(ElectricBlueBright, RoyalIndigo, SoftViolet)
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bolt,
-                                    contentDescription = "Auto Create Setup",
-                                    tint = AmberSoft,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Auto Create Setup",
-                                    color = CyanGlow,
-                                    fontFamily = BrandAccentFontFamily,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Configure Password, Virtual Identity & Country Range",
-                                    color = LavenderMist,
-                                    fontFamily = BodyFontFamily,
-                                    fontSize = 11.5.sp
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { triggerSafeAction(PendingSetupAction.Dismiss) },
-                            enabled = pendingAction == null,
+                        Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("setup_close_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close Setup",
-                                tint = SoftGray
-                            )
-                        }
+                                .width(42.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(ElectricBlueSoft.copy(alpha = 0.45f))
+                        )
                     }
 
-                    HorizontalDivider(color = HairlineSoft)
-
-                    // Regular scrollable Column (never LazyColumn) so TextFields stay attached safely during IME hide
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp)
+                            .padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        // Header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(ElectricBlueBright, RoyalIndigo, SoftViolet)
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bolt,
+                                        contentDescription = "Auto Create Setup",
+                                        tint = AmberSoft,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Auto Create Setup",
+                                        style = TextStyle(
+                                            brush = Brush.horizontalGradient(
+                                                listOf(TextBrandCyan, TextTitleViolet, TextTitlePink)
+                                            ),
+                                            fontFamily = BrandFontFamily,
+                                            fontSize = 19.sp,
+                                            letterSpacing = 0.3.sp
+                                        )
+                                    )
+                                    Text(
+                                        text = "Configure Password, Virtual Identity & Country Range",
+                                        color = TextSubSky,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { closeSafely(onDismiss) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("setup_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close Setup",
+                                    tint = TextTitleCoral,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
                         // 1. Custom Password Card
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = SlateCard.copy(alpha = 0.6f),
-                            border = BorderStroke(1.dp, HairlineBorder),
+                            color = ObsidianSurface,
+                            border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -305,13 +335,13 @@ fun AutoCreateSetupSheet(
                                         Spacer(modifier = Modifier.width(9.dp))
                                         Text(
                                             text = "Custom Account Password",
-                                            color = GoldSpark,
+                                            color = TextTitleGold,
                                             fontFamily = DisplayFontFamily,
-                                            fontSize = 14.sp,
+                                            fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    if (passwordDraft.trim().length >= 6) {
+                                    if (passwordSavedFlash || passwordDraft.trim().length >= 6) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = EmeraldSuccess.copy(alpha = 0.18f),
@@ -329,8 +359,8 @@ fun AutoCreateSetupSheet(
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
-                                                    text = "Ready",
-                                                    color = EmeraldBright,
+                                                    text = if (passwordSavedFlash) "Saved!" else "Ready",
+                                                    color = TextTitleEmerald,
                                                     fontFamily = BodyFontFamily,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold
@@ -343,31 +373,34 @@ fun AutoCreateSetupSheet(
                                 OutlinedTextField(
                                     value = passwordDraft,
                                     onValueChange = { passwordDraft = it },
-                                    enabled = pendingAction == null,
+                                    textStyle = TextStyle(
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextTitleGold
+                                    ),
                                     placeholder = {
                                         Text(
                                             "Enter custom password (min 6 chars)",
-                                            color = MutedSlate,
+                                            color = TextSubPeach.copy(alpha = 0.7f),
                                             fontFamily = BodyFontFamily,
-                                            fontSize = 13.sp
+                                            fontSize = 12.5.sp
                                         )
                                     },
                                     singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Ascii,
-                                        autoCorrectEnabled = false,
-                                        imeAction = ImeAction.Done
-                                    ),
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                     keyboardActions = KeyboardActions(
                                         onDone = {
-                                            if (passwordDraft.trim().length >= 6) {
-                                                onSavePassword(passwordDraft)
+                                            val clean = passwordDraft.trim()
+                                            if (clean.length >= 6) {
+                                                passwordDraft = clean
+                                                runCatching { onSavePassword(clean) }
+                                                passwordSavedFlash = true
                                             }
-                                            runCatching { focusManager.clearFocus(force = true) }
-                                            runCatching { keyboardController?.hide() }
+                                            clearInputFocus()
                                         }
                                     ),
-                                    visualTransformation = if (showPassword) VisualTransformation.None else maskTransformation,
                                     trailingIcon = {
                                         IconButton(
                                             onClick = { showPassword = !showPassword },
@@ -376,15 +409,16 @@ fun AutoCreateSetupSheet(
                                             Icon(
                                                 imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                                 contentDescription = if (showPassword) "Hide password" else "Show password",
-                                                tint = ElectricBlueSoft
+                                                tint = TextBrandCyan
                                             )
                                         }
                                     },
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = ElectricBlueBright,
+                                        focusedBorderColor = AmberSoft,
                                         unfocusedBorderColor = HairlineBorder,
-                                        focusedTextColor = PureWhite,
-                                        unfocusedTextColor = PureWhite,
+                                        focusedTextColor = TextTitleGold,
+                                        unfocusedTextColor = TextTitleGold,
+                                        cursorColor = AmberSoft,
                                         focusedContainerColor = SlateCard,
                                         unfocusedContainerColor = SlateCard
                                     ),
@@ -407,10 +441,9 @@ fun AutoCreateSetupSheet(
                                             }
                                             passwordDraft = generated
                                             onSavePassword(generated)
-                                            runCatching { focusManager.clearFocus(force = true) }
-                                            runCatching { keyboardController?.hide() }
+                                            passwordSavedFlash = true
+                                            clearInputFocus()
                                         },
-                                        enabled = pendingAction == null,
                                         shape = RoundedCornerShape(12.dp),
                                         color = Color.Transparent,
                                         border = BorderStroke(1.dp, SoftVioletBright.copy(alpha = 0.7f)),
@@ -435,26 +468,28 @@ fun AutoCreateSetupSheet(
                                             Icon(
                                                 imageVector = Icons.Default.Casino,
                                                 contentDescription = null,
-                                                tint = PureWhite,
+                                                tint = AmberSoft,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
                                                 "Random",
-                                                color = PureWhite,
-                                                fontFamily = BodyFontFamily,
-                                                fontSize = 12.sp,
+                                                color = TextTitleGold,
+                                                fontFamily = DisplayFontFamily,
+                                                fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
 
-                                    val canSavePass = passwordDraft.trim().length >= 6 && pendingAction == null
+                                    val canSavePass = passwordDraft.trim().length >= 6
                                     Surface(
                                         onClick = {
-                                            onSavePassword(passwordDraft)
-                                            runCatching { focusManager.clearFocus(force = true) }
-                                            runCatching { keyboardController?.hide() }
+                                            val clean = passwordDraft.trim()
+                                            passwordDraft = clean
+                                            onSavePassword(clean)
+                                            passwordSavedFlash = true
+                                            clearInputFocus()
                                         },
                                         enabled = canSavePass,
                                         shape = RoundedCornerShape(12.dp),
@@ -481,10 +516,10 @@ fun AutoCreateSetupSheet(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = "Save Pass",
+                                                text = if (passwordSavedFlash) "Saved ✓" else "Save Pass",
                                                 color = if (canSavePass) PureWhite else SoftGray,
-                                                fontFamily = BodyFontFamily,
-                                                fontSize = 12.5.sp,
+                                                fontFamily = DisplayFontFamily,
+                                                fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -496,8 +531,8 @@ fun AutoCreateSetupSheet(
                         // 2. Auto Virtual Name Card
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = SlateCard.copy(alpha = 0.6f),
-                            border = BorderStroke(1.dp, HairlineBorder),
+                            color = ObsidianSurface,
+                            border = BorderStroke(1.dp, SoftVioletBright.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -517,13 +552,13 @@ fun AutoCreateSetupSheet(
                                             modifier = Modifier
                                                 .size(30.dp)
                                                 .clip(RoundedCornerShape(9.dp))
-                                                .background(ElectricBlue.copy(alpha = 0.16f)),
+                                                .background(SoftViolet.copy(alpha = 0.18f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Person,
                                                 contentDescription = null,
-                                                tint = ElectricBlueSoft,
+                                                tint = TextTitleViolet,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -531,18 +566,14 @@ fun AutoCreateSetupSheet(
                                         Column {
                                             Text(
                                                 text = "Auto Virtual Name",
-                                                color = SkyIce,
+                                                color = TextTitleViolet,
                                                 fontFamily = DisplayFontFamily,
-                                                fontSize = 14.sp,
+                                                fontSize = 14.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = if (autoVirtualNameEnabled) {
-                                                    "Auto-generates fresh identity every account"
-                                                } else {
-                                                    "Using manual virtual name below"
-                                                },
-                                                color = LavenderMist,
+                                                text = if (autoVirtualNameEnabled) "Auto-generates fresh identity every account" else "Using manual virtual name below",
+                                                color = TextSubLavender,
                                                 fontFamily = BodyFontFamily,
                                                 fontSize = 11.sp
                                             )
@@ -551,14 +582,10 @@ fun AutoCreateSetupSheet(
 
                                     Switch(
                                         checked = autoVirtualNameEnabled,
-                                        onCheckedChange = { enabled ->
-                                            runCatching { focusManager.clearFocus(force = true) }
-                                            runCatching { keyboardController?.hide() }
-                                            onToggleAutoVirtualName(enabled)
-                                        },
+                                        onCheckedChange = onToggleAutoVirtualName,
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = PureWhite,
-                                            checkedTrackColor = ElectricBlue,
+                                            checkedTrackColor = SoftViolet,
                                             uncheckedThumbColor = SoftGray,
                                             uncheckedTrackColor = SlateElevated
                                         ),
@@ -583,14 +610,14 @@ fun AutoCreateSetupSheet(
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = virtualIdentity.fullName,
-                                                    color = OrchidPink,
+                                                    color = TextTitlePink,
                                                     fontFamily = DisplayFontFamily,
-                                                    fontSize = 15.sp,
+                                                    fontSize = 15.5.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
                                                     text = "${virtualIdentity.gender} • DOB: ${virtualIdentity.birthDay}/${virtualIdentity.birthMonth}/${virtualIdentity.birthYear}",
-                                                    color = AquaBright,
+                                                    color = TextBrandCyan,
                                                     fontFamily = MonoFontFamily,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium
@@ -605,7 +632,8 @@ fun AutoCreateSetupSheet(
                                                 Icon(
                                                     imageVector = Icons.Default.Casino,
                                                     contentDescription = "New Virtual Name",
-                                                    tint = AmberSoft
+                                                    tint = AmberSoft,
+                                                    modifier = Modifier.size(22.dp)
                                                 )
                                             }
                                         }
@@ -621,32 +649,30 @@ fun AutoCreateSetupSheet(
                                                 firstNameDraft = it
                                                 onUpdateManualName(it, lastNameDraft)
                                             },
-                                            enabled = pendingAction == null,
-                                            label = { Text("First Name", fontFamily = BodyFontFamily, fontSize = 11.sp) },
+                                            textStyle = TextStyle(
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 13.5.sp,
+                                                color = TextTitlePink
+                                            ),
+                                            label = {
+                                                Text(
+                                                    "First Name",
+                                                    color = TextSubLavender,
+                                                    fontFamily = BodyFontFamily,
+                                                    fontSize = 11.sp
+                                                )
+                                            },
                                             singleLine = true,
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Ascii,
-                                                autoCorrectEnabled = false,
-                                                imeAction = ImeAction.Done
-                                            ),
-                                            keyboardActions = KeyboardActions(
-                                                onDone = {
-                                                    runCatching { focusManager.clearFocus(force = true) }
-                                                    runCatching { keyboardController?.hide() }
-                                                }
-                                            ),
                                             colors = OutlinedTextFieldDefaults.colors(
-                                                focusedBorderColor = ElectricBlueBright,
+                                                focusedBorderColor = SoftVioletBright,
                                                 unfocusedBorderColor = HairlineBorder,
-                                                focusedTextColor = PureWhite,
-                                                unfocusedTextColor = PureWhite,
+                                                focusedTextColor = TextTitlePink,
+                                                unfocusedTextColor = TextTitlePink,
                                                 focusedContainerColor = SlateCard,
                                                 unfocusedContainerColor = SlateCard
                                             ),
                                             shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("manual_first_name_input")
+                                            modifier = Modifier.weight(1f)
                                         )
                                         OutlinedTextField(
                                             value = lastNameDraft,
@@ -654,32 +680,30 @@ fun AutoCreateSetupSheet(
                                                 lastNameDraft = it
                                                 onUpdateManualName(firstNameDraft, it)
                                             },
-                                            enabled = pendingAction == null,
-                                            label = { Text("Last Name", fontFamily = BodyFontFamily, fontSize = 11.sp) },
+                                            textStyle = TextStyle(
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 13.5.sp,
+                                                color = TextBrandCyan
+                                            ),
+                                            label = {
+                                                Text(
+                                                    "Last Name",
+                                                    color = TextSubSky,
+                                                    fontFamily = BodyFontFamily,
+                                                    fontSize = 11.sp
+                                                )
+                                            },
                                             singleLine = true,
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Ascii,
-                                                autoCorrectEnabled = false,
-                                                imeAction = ImeAction.Done
-                                            ),
-                                            keyboardActions = KeyboardActions(
-                                                onDone = {
-                                                    runCatching { focusManager.clearFocus(force = true) }
-                                                    runCatching { keyboardController?.hide() }
-                                                }
-                                            ),
                                             colors = OutlinedTextFieldDefaults.colors(
                                                 focusedBorderColor = ElectricBlueBright,
                                                 unfocusedBorderColor = HairlineBorder,
-                                                focusedTextColor = PureWhite,
-                                                unfocusedTextColor = PureWhite,
+                                                focusedTextColor = TextBrandCyan,
+                                                unfocusedTextColor = TextBrandCyan,
                                                 focusedContainerColor = SlateCard,
                                                 unfocusedContainerColor = SlateCard
                                             ),
                                             shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("manual_last_name_input")
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
@@ -689,7 +713,7 @@ fun AutoCreateSetupSheet(
                         // 3. Fresh Number Check Card
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = SlateCard.copy(alpha = 0.6f),
+                            color = ObsidianSurface,
                             border = BorderStroke(
                                 1.dp,
                                 if (freshCheckEnabled) EmeraldSuccess.copy(alpha = 0.5f) else HairlineBorder
@@ -727,9 +751,9 @@ fun AutoCreateSetupSheet(
                                     Column {
                                         Text(
                                             text = "Fresh Number Check",
-                                            color = MintNeon,
+                                            color = if (freshCheckEnabled) TextTitleEmerald else TextSubSky,
                                             fontFamily = DisplayFontFamily,
-                                            fontSize = 14.sp,
+                                            fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
@@ -738,7 +762,7 @@ fun AutoCreateSetupSheet(
                                             } else {
                                                 "Off — creates directly without pre-checking number"
                                             },
-                                            color = if (freshCheckEnabled) AquaBright else PeachWarm,
+                                            color = if (freshCheckEnabled) TextSubMint else SoftGray,
                                             fontFamily = BodyFontFamily,
                                             fontSize = 11.sp
                                         )
@@ -770,21 +794,12 @@ fun AutoCreateSetupSheet(
                         } ?: "No Country Range Selected"
 
                         Surface(
-                            onClick = {
-                                if (passwordDraft.trim().length >= 6) {
-                                    onSavePassword(passwordDraft)
-                                }
-                                if (!autoVirtualNameEnabled) {
-                                    onUpdateManualName(firstNameDraft, lastNameDraft)
-                                }
-                                triggerSafeAction(PendingSetupAction.OpenRangePicker)
-                            },
-                            enabled = pendingAction == null,
+                            onClick = { closeSafely(onOpenRangePicker) },
                             shape = RoundedCornerShape(16.dp),
-                            color = SlateCard.copy(alpha = 0.6f),
+                            color = ObsidianSurface,
                             border = BorderStroke(
                                 1.dp,
-                                if (selectedRange == null) AmberGold.copy(alpha = 0.65f) else ElectricBlueBright.copy(alpha = 0.55f)
+                                if (selectedRange == null) AmberGold.copy(alpha = 0.65f) else TextTitleTeal.copy(alpha = 0.55f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -813,7 +828,7 @@ fun AutoCreateSetupSheet(
                                         Icon(
                                             imageVector = Icons.Default.Public,
                                             contentDescription = null,
-                                            tint = if (selectedRange == null) AmberSoft else ElectricBlueSoft,
+                                            tint = if (selectedRange == null) AmberSoft else TextTitleTeal,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -821,14 +836,14 @@ fun AutoCreateSetupSheet(
                                     Column {
                                         Text(
                                             text = resolvedTitle,
-                                            color = if (selectedRange == null) PeachWarm else CyanGlow,
+                                            color = if (selectedRange == null) TextSubPeach else TextTitleTeal,
                                             fontFamily = DisplayFontFamily,
-                                            fontSize = 13.5.sp,
+                                            fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = selectedRange?.range ?: "Required • Tap to select country range",
-                                            color = if (selectedRange == null) GoldSpark else MintNeon,
+                                            color = if (selectedRange == null) AmberSoft else TextTitleEmerald,
                                             fontFamily = MonoFontFamily,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium
@@ -843,8 +858,8 @@ fun AutoCreateSetupSheet(
                                     Text(
                                         text = if (selectedRange == null) "Select" else "Change",
                                         color = PureWhite,
-                                        fontFamily = BodyFontFamily,
-                                        fontSize = 11.5.sp,
+                                        fontFamily = DisplayFontFamily,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .background(
@@ -858,76 +873,70 @@ fun AutoCreateSetupSheet(
                                 }
                             }
                         }
-                    }
 
-                    // Sticky Bottom CTA: Save configuration safely after IME teardown
-                    Surface(
-                        onClick = {
-                            if (pendingAction == null) {
-                                onSavePassword(passwordDraft)
+                        // Bottom CTA: Save configuration & close safely without exiting app
+                        Surface(
+                            onClick = {
+                                val cleanPass = passwordDraft.trim()
+                                if (cleanPass.isNotBlank()) {
+                                    onSavePassword(cleanPass)
+                                }
                                 if (!autoVirtualNameEnabled) {
                                     onUpdateManualName(firstNameDraft, lastNameDraft)
                                 }
-                                triggerSafeAction(
-                                    if (selectedRange == null) {
-                                        PendingSetupAction.OpenRangePicker
-                                    } else {
-                                        PendingSetupAction.SaveAndReady
-                                    }
-                                )
-                            }
-                        },
-                        enabled = pendingAction == null,
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(
-                            1.dp,
-                            PureWhite.copy(alpha = 0.6f)
-                        ),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("setup_start_auto_create_button")
-                    ) {
-                        Row(
+                                if (selectedRange == null) {
+                                    closeSafely(onOpenRangePicker)
+                                } else {
+                                    closeSafely(onStartAutoCreate)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.6f)),
+                            shadowElevation = 4.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = if (selectedRange == null) {
-                                            listOf(AmberGold, Color(0xFFEA580C))
-                                        } else {
-                                            listOf(EmeraldSuccess, Color(0xFF059669), ElectricBlue)
-                                        }
-                                    )
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                                .height(52.dp)
+                                .testTag("setup_start_auto_create_button")
                         ) {
-                            Icon(
-                                imageVector = if (selectedRange == null) Icons.Default.Public else Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = PureWhite,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (pendingAction != null) {
-                                    "Saving Setup..."
-                                } else if (selectedRange == null) {
-                                    "Select Country Range"
-                                } else {
-                                    "Save & Ready (Tap Start)"
-                                },
-                                color = PureWhite,
-                                fontFamily = DisplayFontFamily,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = if (selectedRange == null) {
+                                                listOf(AmberGold, Color(0xFFEA580C))
+                                            } else {
+                                                listOf(EmeraldSuccess, Color(0xFF059669), ElectricBlue)
+                                            }
+                                        )
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (selectedRange == null) Icons.Default.Public else Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = AmberSoft,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (selectedRange == null) {
+                                        "Select Country Range"
+                                    } else {
+                                        "Save & Ready (Tap Start)"
+                                    },
+                                    color = PureWhite,
+                                    fontFamily = DisplayFontFamily,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.2.sp
+                                )
+                            }
                         }
                     }
-            }
+                }
         }
     }
 }
