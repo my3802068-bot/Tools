@@ -297,11 +297,11 @@ jobs:
           apk = '$EXPECTED_APK'
           with zipfile.ZipFile(apk) as z:
               arsc = z.read('resources.arsc')
-              missing = [k for k in (b'google_app_id', b'google_api_key', b'project_id') if k not in arsc]
+              missing = [k for k in (b'google_app_id', b'google_api_key', b'project_id', b'recaptcha_site_key') if k not in arsc]
               if missing:
-                  print('ERROR: APK is missing Firebase resources:', [m.decode() for m in missing])
+                  print('ERROR: APK is missing Firebase/App Check resources:', [m.decode() for m in missing])
                   sys.exit(1)
-              print('Firebase resources verified inside APK (google_app_id, google_api_key, project_id).')
+              print('Firebase & App Check resources verified inside APK (google_app_id, google_api_key, project_id, recaptcha_site_key).')
           "
           echo "APK verified successfully: $EXPECTED_APK"
 

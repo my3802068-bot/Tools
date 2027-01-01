@@ -180,8 +180,14 @@ class EliteAiRepository(
         return when {
             error is TimeoutCancellationException || error is RequestTimeoutException ->
                 "E lite AI-এর উত্তর আসতে সময় বেশি লেগেছে। ইন্টারনেট চেক করে আবার চেষ্টা করুন।"
-            "app check" in lower || "403" in lower ->
-                "Firebase App Check ভেরিফিকেশন ব্যর্থ হয়েছে (403)। অনুগ্রহ করে AI Studio থেকে বিল্ড করা আপডেটেড APK ব্যবহার করুন।"
+            "app check" in lower || "403" in lower -> {
+                val detail = buildString {
+                    if (raw.isNotBlank()) append(raw.take(180))
+                    append(" | mode=")
+                    append(lastAppCheckDiagnostic)
+                }
+                "Firebase App Check ভেরিফিকেশন ব্যর্থ হয়েছে (403)। অনুগ্রহ করে AI Studio থেকে বিল্ড করা আপডেটেড APK ব্যবহার করুন।\n[$detail]"
+            }
             "quota" in lower || "429" in lower || "resource_exhausted" in lower ->
                 "এই মুহূর্তে AI কোটা লিমিট পূর্ণ হয়েছে (429)। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
             "unknownhost" in lower || "unable to resolve host" in lower || "network" in lower || "socket" in lower ->

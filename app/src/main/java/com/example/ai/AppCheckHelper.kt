@@ -25,6 +25,10 @@ data class FirebaseInitStatus(
     val diagnostic: String
 )
 
+@Volatile
+var lastAppCheckDiagnostic: String = "not_initialized"
+    private set
+
 private fun readFirebaseStringResource(context: Context, name: String): String {
     val packagesToCheck = linkedSetOf(
         context.packageName,
@@ -104,6 +108,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val status = ensureFirebaseAppStatus(context)
         if (!status.ready) {
+            lastAppCheckDiagnostic = "firebase_not_ready:${status.diagnostic}"
             Log.e(TAG, "Skipping App Check setup because FirebaseApp is not ready: ${status.diagnostic}")
             return
         }
@@ -136,7 +141,12 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                Log.d(TAG, "DebugAppCheckProviderFactory installed (injectedToken=$hasInjectedDebugToken).")
+                lastAppCheckDiagnostic = if (hasInjectedDebugToken) {
+                    "debug_provider_injected"
+                } else {
+                    "debug_provider_missing_recaptcha_key"
+                }
+                Log.d(TAG, "DebugAppCheckProviderFactory installed (injectedToken=$hasInjectedDebugToken, siteKeyPresent=${siteKey.isNotBlank()}).")
             } else {
                 // On physical devices running a sideloaded debug APK without an injected debug token,
                 // DebugAppCheckProviderFactory generates an unregistered UUID and fails with HTTP 403.
@@ -144,6 +154,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
+                lastAppCheckDiagnostic = "recaptcha_debug_sideloaded"
                 Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for sideloaded debug APK.")
             }
         } else {
@@ -151,12 +162,15 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
+                lastAppCheckDiagnostic = "recaptcha_release"
                 Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
             } else {
+                lastAppCheckDiagnostic = "release_missing_recaptcha_key"
                 Log.e(TAG, "recaptcha_site_key string resource is blank or missing.")
             }
         }
     } catch (e: Exception) {
+        lastAppCheckDiagnostic = "init_error:${e.javaClass.simpleName}:${e.message.orEmpty().take(60)}"
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
