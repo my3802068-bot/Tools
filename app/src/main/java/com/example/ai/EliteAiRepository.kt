@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "EliteAiRepository"
-private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val PRIMARY_TIMEOUT_MS = 20_000L
 private const val FALLBACK_TIMEOUT_MS = 25_000L
 private const val MAX_HISTORY_MESSAGES = 14
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -46,13 +46,15 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 class EliteAiRepository(
     private val context: Context? = null
 ) {
-    // Latency-sensitive interactive chat: ultra-fast Flash-Lite primary with Hydrogen failover.
-    private val primaryModelName = "gemini-3.5-flash-lite"
-    private val fallbackModelName = "gemini-4-hydrogen"
+    // Flagship fast model primary with ultra-fast Flash-Lite failover on transient errors only.
+    private val primaryModelName = "gemini-4-hydrogen"
+    private val fallbackModelName = "gemini-3.5-flash-lite"
 
     private val conversationHistory = mutableListOf<Content>()
     @Volatile
     private var latestTopRangesContext: String = ""
+    @Volatile
+    private var latestBriefingContext: String = ""
     @Volatile
     private var cachedModelsKey: String? = null
     @Volatile
@@ -70,6 +72,11 @@ class EliteAiRepository(
     private fun buildSystemInstruction(): Content {
         val liveRangesBlock = if (latestTopRangesContext.isNotBlank()) {
             "\n\nCurrent Active Top Ranges Across Source 1, Source 2, Source 3 on Live Console:\n$latestTopRangesContext"
+        } else {
+            ""
+        }
+        val briefingBlock = if (latestBriefingContext.isNotBlank()) {
+            "\n\nLatest Startup Briefing Already Shown to User:\n$latestBriefingContext"
         } else {
             ""
         }
@@ -101,14 +108,14 @@ class EliteAiRepository(
                    - Music: Background audio player.
                    - ID Vault: Stores accounts created on this device with live OTP watcher, Num Copy, Pass Copy, and FB Login (with UID & Cookies Copy).
                    - FB Mode Dropdown: Main (m.facebook), Reg (limited.facebook/reg), Basic (mbasic), Desktop.
-                   - Settings Menu: Dropdown containing strictly Range, Live Console, History, and Reload.$liveRangesBlock
+                   - Settings Menu: Dropdown containing strictly Range, Live Console, History, and Reload.$liveRangesBlock$briefingBlock
                 """.trimIndent()
             )
         }
     }
 
     private fun getOrCreateModel(modelName: String, thinkingLevel: ThinkingLevel): GenerativeModel {
-        val key = latestTopRangesContext
+        val key = "$latestTopRangesContext||$latestBriefingContext"
         if (cachedModelsKey != key) {
             synchronized(this) {
                 if (cachedModelsKey != key) {
@@ -148,7 +155,8 @@ class EliteAiRepository(
     }
 
     private fun startModelChat(model: GenerativeModel): Chat {
-        return model.startChat(history = conversationHistory.toList())
+        val safeHistory = sanitizeHistoryForGemini(conversationHistory)
+        return model.startChat(history = safeHistory)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -166,6 +174,25 @@ class EliteAiRepository(
         return false
     }
 
+    private fun formatUserFacingAiError(error: Throwable?): String {
+        val raw = error?.message.orEmpty().trim()
+        val lower = raw.lowercase()
+        return when {
+            error is TimeoutCancellationException || error is RequestTimeoutException ->
+                "E lite AI-এর উত্তর আসতে সময় বেশি লেগেছে। ইন্টারনেট চেক করে আবার চেষ্টা করুন।"
+            "app check" in lower || "403" in lower ->
+                "Firebase App Check ভেরিফিকেশন ব্যর্থ হয়েছে (403)। অনুগ্রহ করে AI Studio থেকে বিল্ড করা আপডেটেড APK ব্যবহার করুন।"
+            "quota" in lower || "429" in lower || "resource_exhausted" in lower ->
+                "এই মুহূর্তে AI কোটা লিমিট পূর্ণ হয়েছে (429)। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
+            "unknownhost" in lower || "unable to resolve host" in lower || "network" in lower || "socket" in lower ->
+                "ইন্টারনেট সংযোগ পাওয়া যায়নি। নেট চালু করে আবার প্রশ্ন করুন।"
+            raw.isNotBlank() ->
+                "E lite AI উত্তর দিতে পারেনি: ${raw.take(180)}"
+            else ->
+                "E lite AI থেকে এই মুহূর্তে উত্তর পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।"
+        }
+    }
+
     private fun ensureFirebaseReady() {
         val ctx = context?.applicationContext ?: context
         if (ctx != null) {
@@ -176,7 +203,6 @@ class EliteAiRepository(
                 )
             }
         } else {
-            // Best-effort check when no Context was supplied
             FirebaseApp.getInstance()
         }
     }
@@ -200,8 +226,8 @@ class EliteAiRepository(
         var lastError: Throwable? = null
 
         val attempts = listOf(
-            Triple(primaryModelName, ThinkingLevel.MINIMAL, PRIMARY_TIMEOUT_MS),
-            Triple(fallbackModelName, ThinkingLevel.LOW, FALLBACK_TIMEOUT_MS)
+            Triple(primaryModelName, ThinkingLevel.LOW, PRIMARY_TIMEOUT_MS),
+            Triple(fallbackModelName, ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
         )
 
         for ((index, attempt) in attempts.withIndex()) {
@@ -241,34 +267,61 @@ class EliteAiRepository(
                 lastError = e
                 if (assistantAccumulator.isNotEmpty()) {
                     succeeded = true
-                } else if (!hasNextAttempt) {
-                    // Try emergency non-streaming fallback or emit friendly Bengali explanation
+                } else if (!isTransientAiFailure(e)) {
+                    // Do not fail over on non-transient errors (e.g. HTTP 400, 401, 403 App Check)
+                    break
+                } else if (hasNextAttempt) {
+                    Log.w(TAG, "Model $modelName hit transient error; falling back to $fallbackModelName", e)
                 }
             }
         }
 
         if (!succeeded || assistantAccumulator.isEmpty()) {
-            val fallbackText = "E lite AI এই মুহূর্তে সার্ভার ব্যস্ত থাকায় সরাসরি উত্তর দিতে পারছে না। তবে আপনি Home বাটন থেকে 'Range' বাটন চাপ দিয়ে Source 1, Source 2 বা Source 3 থেকে যেকোনো Hot Range সিলেক্ট করে সরাসরি অ্যাকাউন্ট তৈরি শুরু করতে পারেন।"
-            emit(fallbackText)
-            assistantAccumulator.append(fallbackText)
-            succeeded = true
+            throw IllegalStateException(formatUserFacingAiError(lastError), lastError)
         }
 
         conversationHistory.add(content(role = "user") { text(cleanPrompt) })
         conversationHistory.add(content(role = "model") { text(assistantAccumulator.toString()) })
-        while (conversationHistory.size > MAX_HISTORY_MESSAGES) {
-            conversationHistory.removeAt(0)
-        }
+        val trimmed = sanitizeHistoryForGemini(conversationHistory).takeLast(MAX_HISTORY_MESSAGES)
+        val finalSafe = sanitizeHistoryForGemini(trimmed)
+        conversationHistory.clear()
+        conversationHistory.addAll(finalSafe)
     }
 
+    /**
+     * Store the startup briefing in systemInstruction instead of conversationHistory.
+     * Gemini startChat(history) rejects any history starting with role="model" (HTTP 400).
+     */
     fun seedBriefingToHistory(briefingText: String) {
         if (briefingText.isBlank()) return
-        if (conversationHistory.none { it.role == "model" }) {
-            conversationHistory.add(content(role = "model") { text(briefingText) })
-        }
+        latestBriefingContext = briefingText.trim()
     }
 
     fun clearHistory() {
         conversationHistory.clear()
+    }
+
+    companion object {
+        /**
+         * Ensures chat history strictly starts with "user", alternates user/model,
+         * and ends with "model" so Gemini startChat(history) never throws HTTP 400.
+         */
+        fun sanitizeHistoryForGemini(raw: List<Content>): List<Content> {
+            val cleaned = mutableListOf<Content>()
+            for (item in raw) {
+                val role = item.role
+                if (cleaned.isEmpty()) {
+                    if (role == "user") {
+                        cleaned.add(item)
+                    }
+                } else if (cleaned.last().role != role && (role == "user" || role == "model")) {
+                    cleaned.add(item)
+                }
+            }
+            if (cleaned.isNotEmpty() && cleaned.last().role == "user") {
+                cleaned.removeAt(cleaned.lastIndex)
+            }
+            return cleaned
+        }
     }
 }

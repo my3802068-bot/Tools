@@ -21,6 +21,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -361,9 +362,15 @@ class MultiAccountManager(
     private fun destroyWebViewSafely(view: SyncWebView?) {
         if (view == null) return
         runCatching {
+            view.clearFocus()
             view.stopLoading()
+            view.onDragTouchEvent = null
+            view.onUserInteractStart = null
             view.webChromeClient = null
+            view.webViewClient = WebViewClient()
             view.removeJavascriptInterface("EliteBridge")
+            (view.parent as? ViewGroup)?.removeView(view)
+            runCatching { view.loadUrl("about:blank") }
             view.destroy()
         }
     }
@@ -826,17 +833,21 @@ class MultiAccountManager(
     @SuppressLint("SetJavaScriptEnabled")
     fun configureLoginWebView(webView: SyncWebView) {
         loginWebView = webView
+        var usingIsolatedLoginProfile = false
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                val profileCache = java.io.File(context.cacheDir, "WebView/$LOGIN_PROFILE_NAME/HTTP Cache/Code Cache")
-                java.io.File(profileCache, "js").mkdirs()
-                java.io.File(profileCache, "wasm").mkdirs()
-                WebViewCompat.setProfile(webView, LOGIN_PROFILE_NAME)
-                val profile = ProfileStore.getInstance().getProfile(LOGIN_PROFILE_NAME)
-                val cm = profile?.cookieManager ?: CookieManager.getInstance()
-                cm.setAcceptCookie(true)
-                cm.setAcceptThirdPartyCookies(webView, true)
-            } else {
+                try {
+                    WebViewCompat.setProfile(webView, LOGIN_PROFILE_NAME)
+                    val profile = ProfileStore.getInstance().getProfile(LOGIN_PROFILE_NAME)
+                    val cm = profile?.cookieManager ?: CookieManager.getInstance()
+                    cm.setAcceptCookie(true)
+                    cm.setAcceptThirdPartyCookies(webView, true)
+                    usingIsolatedLoginProfile = true
+                } catch (_: Throwable) {
+                    usingIsolatedLoginProfile = false
+                }
+            }
+            if (!usingIsolatedLoginProfile) {
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)
                 cm.setAcceptThirdPartyCookies(webView, true)
@@ -845,7 +856,9 @@ class MultiAccountManager(
 
         defaultUserAgents[LOGIN_PANE_INDEX] =
             runCatching { webView.settings.userAgentString }.getOrDefault(MODERN_MOBILE_USER_AGENT)
-        applyViewSettings(webView, paneIndex = LOGIN_PANE_INDEX, isCompactWidth = false, desktopMode = false)
+        runCatching {
+            applyViewSettings(webView, paneIndex = LOGIN_PANE_INDEX, isCompactWidth = false, desktopMode = false)
+        }
         applyFocusInteractionFlags(webView, true)
         runCatching {
             webView.onResume()
@@ -858,8 +871,9 @@ class MultiAccountManager(
     }
 
     fun unregisterLoginWebView() {
-        destroyWebViewSafely(loginWebView)
+        val oldView = loginWebView
         loginWebView = null
+        destroyWebViewSafely(oldView)
         defaultUserAgents.remove(LOGIN_PANE_INDEX)
         loginLoadingProgress = 100
         loginError = null
@@ -897,43 +911,45 @@ class MultiAccountManager(
 
     fun injectLoginCredentialsJs(view: WebView?, numberOrEmail: String, password: String) {
         if (view == null || numberOrEmail.isBlank()) return
-        val qNum = JSONObject.quote(numberOrEmail.trim())
-        val qPass = JSONObject.quote(password)
-        val js = """
-            (function() {
-                var targetNum = $qNum;
-                var targetPass = $qPass;
-                var attempts = 0;
-                function setVal(el, v) {
-                    if (!el || !v) return;
-                    var proto = HTMLInputElement.prototype;
-                    var desc = Object.getOwnPropertyDescriptor(proto, 'value');
-                    if (desc && desc.set) desc.set.call(el, v); else el.value = v;
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
-                }
-                function tryFill() {
-                    try {
-                        attempts++;
-                        var emailEl = document.querySelector('input[name="email"], input[id="m_login_email"], input[type="tel"], input[type="text"]');
-                        var passEl = document.querySelector('input[name="pass"], input[id="m_login_password"], input[type="password"]');
-                        if (emailEl && !emailEl.dataset.elitePrefilled) {
-                            setVal(emailEl, targetNum);
-                            emailEl.dataset.elitePrefilled = '1';
-                        }
-                        if (passEl && targetPass && !passEl.dataset.elitePrefilled) {
-                            setVal(passEl, targetPass);
-                            passEl.dataset.elitePrefilled = '1';
-                        }
-                        if ((!emailEl || (targetPass && !passEl)) && attempts < 12) {
-                            setTimeout(tryFill, 250);
-                        }
-                    } catch (e) {}
-                }
-                tryFill();
-            })();
-        """.trimIndent()
-        evalJsSafely(view, js)
+        runCatching {
+            val qNum = JSONObject.quote(numberOrEmail.trim())
+            val qPass = JSONObject.quote(password)
+            val js = """
+                (function() {
+                    var targetNum = $qNum;
+                    var targetPass = $qPass;
+                    var attempts = 0;
+                    function setVal(el, v) {
+                        if (!el || !v) return;
+                        var proto = HTMLInputElement.prototype;
+                        var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                        if (desc && desc.set) desc.set.call(el, v); else el.value = v;
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    function tryFill() {
+                        try {
+                            attempts++;
+                            var emailEl = document.querySelector('input[name="email"], input[id="m_login_email"], input[type="tel"], input[type="text"]');
+                            var passEl = document.querySelector('input[name="pass"], input[id="m_login_password"], input[type="password"]');
+                            if (emailEl && !emailEl.dataset.elitePrefilled) {
+                                setVal(emailEl, targetNum);
+                                emailEl.dataset.elitePrefilled = '1';
+                            }
+                            if (passEl && targetPass && !passEl.dataset.elitePrefilled) {
+                                setVal(passEl, targetPass);
+                                passEl.dataset.elitePrefilled = '1';
+                            }
+                            if ((!emailEl || (targetPass && !passEl)) && attempts < 12) {
+                                setTimeout(tryFill, 250);
+                            }
+                        } catch (e) {}
+                    }
+                    tryFill();
+                })();
+            """.trimIndent()
+            evalJsSafely(view, js)
+        }
     }
 
     fun resolveLoginFacebookUrl(rawUrl: String?): String? {
@@ -957,7 +973,7 @@ class MultiAccountManager(
         }
     }
 
-    fun clearLoginSessionData(onComplete: () -> Unit) {
+    fun clearLoginSessionData(reloadAfter: Boolean = true, onComplete: () -> Unit) {
         loginError = null
         runCatching {
             loginWebView?.apply {
@@ -971,7 +987,9 @@ class MultiAccountManager(
         val finishOnce = {
             if (invoked.compareAndSet(false, true)) {
                 mainHandler.post {
-                    runCatching { loginWebView?.loadUrl("https://m.facebook.com/login/") }
+                    if (reloadAfter) {
+                        runCatching { loginWebView?.loadUrl("https://m.facebook.com/login/") }
+                    }
                     refreshLoginBackState()
                     onComplete()
                 }
