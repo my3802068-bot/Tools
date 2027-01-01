@@ -171,7 +171,6 @@ class LocalEliteStore(context: Context) {
         synchronized(this) {
             val updated = (_approvedKeys.value.filterNot { it.deviceKey == cleanKey } + entry)
                 .sortedByDescending { it.approvedAtMs }
-                .take(100)
             _approvedKeys.value = updated
             saveApprovedKeys(updated)
         }
@@ -288,6 +287,7 @@ class LocalEliteStore(context: Context) {
                 }
             }
             list.sortedByDescending { it.approvedAtMs }
+                .distinctBy { it.deviceKey }
         } catch (_: Throwable) {
             emptyList()
         }
@@ -305,7 +305,7 @@ class LocalEliteStore(context: Context) {
                 }
             )
         }
-        prefs.edit().putString(KEY_APPROVED_KEYS, arr.toString()).commit()
+        prefs.edit().putString(KEY_APPROVED_KEYS, arr.toString()).apply()
     }
 
     fun markNumberKnownUsed(numberDigits: String) {

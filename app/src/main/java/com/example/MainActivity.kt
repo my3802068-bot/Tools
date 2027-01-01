@@ -13,8 +13,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -174,12 +176,32 @@ class MainActivity : ComponentActivity() {
         extractNotificationOtp(intent)
         ensureWebViewCacheDirs()
         enableEdgeToEdge()
+        disableSystemCaptureAndHandwriting(window.decorView)
         setContent {
             MyApplicationTheme(darkTheme = true) {
                 EliteRootApp(
                     notificationOtp = notificationOtpState.value,
                     onNotificationOtpHandled = { notificationOtpState.value = null }
                 )
+            }
+        }
+    }
+
+    private fun disableSystemCaptureAndHandwriting(root: View?) {
+        root ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                root.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                root.isAutoHandwritingEnabled = false
             }
         }
     }
@@ -422,7 +444,7 @@ fun EliteWorkspace(
     var showHistorySheet by remember { mutableStateOf(false) }
     var showMusicSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
-    var showOwnerApprovalSheet by remember { mutableStateOf(false) }
+    var showOwnerApprovalSheet by rememberSaveable { mutableStateOf(false) }
     var isIdVaultOpen by rememberSaveable { mutableStateOf(false) }
     var isLoginMode by rememberSaveable { mutableStateOf(false) }
     var loginPrefillAccount by remember { mutableStateOf<CreatedAccountRecord?>(null) }
@@ -521,11 +543,19 @@ fun EliteWorkspace(
     val hasBlockingOverlay = isLoginMode || isIdVaultOpen || showOwnerApprovalSheet ||
         showAiSheet || showAutoSetupSheet || showRangesSheet ||
         showConsoleSheet || showHistorySheet || showMusicSheet
-    LaunchedEffect(hasBlockingOverlay) {
+    val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
+    LaunchedEffect(hasBlockingOverlay, isCreationActiveNow) {
         manager.setBrowserVisibility(!hasBlockingOverlay)
         if (hasBlockingOverlay) {
             runCatching { focusManager.clearFocus(force = true) }
-            runCatching { keyboardController?.hide() }
+            if (!showOwnerApprovalSheet) {
+                runCatching { keyboardController?.hide() }
+            }
+            if (!isCreationActiveNow) {
+                manager.pauseBackgroundWebViewsIfIdle()
+            }
+        } else {
+            manager.resumeAllBackgroundWebViews()
         }
     }
 
@@ -613,7 +643,6 @@ fun EliteWorkspace(
     }
 
     // Auto-copy OTP received while app was backgrounded/exited, track 2h reminder & keep WebViews alive
-    val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
     DisposableEffect(lifecycleOwner, manager, eliteViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -823,8 +852,7 @@ fun EliteWorkspace(
                 .fillMaxSize()
                 .background(MidnightBg)
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
+                .navigationBarsPadding(),
             contentWindowInsets = WindowInsets(0.dp),
             containerColor = MidnightBg
         ) { innerPadding ->
@@ -839,6 +867,7 @@ fun EliteWorkspace(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(if (!hasBlockingOverlay) Modifier.imePadding() else Modifier)
                         .zIndex(if (isLoginMode || isIdVaultOpen) 0f else 1f)
                 ) {
                     EliteTopBar(
@@ -1496,6 +1525,7 @@ private fun LoginModeOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(MidnightBg)
+            .imePadding()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1576,6 +1606,31 @@ private fun LoginModeOverlay(
                                     return true
                                 }
 
+                                override fun onJsBeforeUnload(
+                                    view: WebView?,
+                                    url: String?,
+                                    message: String?,
+                                    result: JsResult?
+                                ): Boolean {
+                                    result?.confirm()
+                                    return true
+                                }
+
+                                override fun onPermissionRequest(request: PermissionRequest?) {
+                                    runCatching { request?.deny() }
+                                }
+
+                                override fun onGeolocationPermissionsShowPrompt(
+                                    origin: String?,
+                                    callback: GeolocationPermissions.Callback?
+                                ) {
+                                    runCatching { callback?.invoke(origin, false, false) }
+                                }
+
+                                override fun onCloseWindow(window: WebView?) {
+                                    // Keep login WebView safely attached
+                                }
+
                                 override fun onCreateWindow(
                                     view: WebView?,
                                     isDialog: Boolean,
@@ -1609,7 +1664,29 @@ private fun LoginModeOverlay(
                                         }
                                         return true
                                     }
+                                    if (urlStr.startsWith("intent://")) {
+                                        try {
+                                            val intent = Intent.parseUri(urlStr, Intent.URI_INTENT_SCHEME)
+                                            val fallback = intent.getStringExtra("browser_fallback_url")
+                                            if (!fallback.isNullOrBlank() &&
+                                                (fallback.startsWith("http://") || fallback.startsWith("https://"))
+                                            ) {
+                                                runCatching { view?.loadUrl(fallback) }
+                                            }
+                                        } catch (_: Throwable) {
+                                        }
+                                        return true
+                                    }
+                                    // Block external sms:/whatsapp:/tel:/market: schemes cleanly inside E lite
                                     return true
+                                }
+
+                                override fun onFormResubmission(
+                                    view: WebView?,
+                                    dontResend: android.os.Message?,
+                                    resend: android.os.Message?
+                                ) {
+                                    runCatching { dontResend?.sendToTarget() }
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

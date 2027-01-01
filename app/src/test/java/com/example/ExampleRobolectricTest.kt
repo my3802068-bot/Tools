@@ -3,6 +3,10 @@ package com.example
 import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -469,7 +473,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `owner key approval sheet unlocks on snshakib72327 and approves 6 digit user key`() {
+    fun `owner key approval sheet unlocks on snshakib72327 and approves unlimited keys back to back`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = LocalEliteStore(context)
 
@@ -487,6 +491,7 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
         composeRule.onNodeWithTag("owner_gate_password_input").performImeAction()
+        composeRule.mainClock.advanceTimeBy(150L)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("owner_target_key_input").assertIsDisplayed()
@@ -497,10 +502,35 @@ class ExampleRobolectricTest {
         val expectedFormatted = KeyApprovalManager.computeApprovalCode("482915").chunked(3).joinToString(" ")
         composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
             .assertTextContains(expectedFormatted)
+
+        // Second approval immediately works without manual field clearing
+        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("654321")
+        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
+        composeRule.waitForIdle()
+
+        val expectedFormatted2 = KeyApprovalManager.computeApprovalCode("654321").chunked(3).joinToString(" ")
+        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
+            .assertTextContains(expectedFormatted2)
     }
 
     @Test
-    fun `sync webview disables autofill and safely recovers on render process crash`() {
+    fun `local store approves more than 150 keys without truncation for unlimited key approve`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+
+        repeat(155) { i ->
+            val key6 = (100_000 + i).toString()
+            val entry = store.approveUserKey(key6, "User $i")
+            assertNotNull(entry)
+        }
+
+        assertEquals(155, store.approvedKeys.value.size)
+        val reloaded = LocalEliteStore(context)
+        assertEquals(155, reloaded.approvedKeys.value.size)
+    }
+
+    @Test
+    fun `sync webview disables autofill, toggles invisible when overlay open, and recovers on render process crash`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val container = FrameLayout(context)
         val webView = SyncWebView(context)
@@ -511,6 +541,17 @@ class ExampleRobolectricTest {
         assertFalse(webView.requestFocus(View.FOCUS_DOWN, null))
 
         val manager = MultiAccountManager(context) { _, _ -> false }
+        manager.configureWebView(webView, paneIndex = 0, isCompactWidth = false)
+        assertEquals(View.INVISIBLE, webView.visibility)
+
+        manager.setBrowserVisibility(true)
+        assertEquals(View.VISIBLE, webView.visibility)
+        assertTrue(webView.allowFocusInteraction)
+
+        manager.setBrowserVisibility(false)
+        assertEquals(View.INVISIBLE, webView.visibility)
+        assertFalse(webView.allowFocusInteraction)
+
         manager.configureLoginWebView(webView)
         assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, webView.importantForAutofill)
 
@@ -528,5 +569,66 @@ class ExampleRobolectricTest {
         manager.handleRenderProcessCrash(0)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(prevPaneGen + 1, manager.paneWebViewGenerations[0])
+    }
+
+    @Test
+    fun `reopening owner key approval sheet after approving a key verifies password again without crashing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        var showSheet by mutableStateOf(true)
+
+        composeRule.setContent {
+            val approvedKeys by store.approvedKeys.collectAsState()
+            MyApplicationTheme(darkTheme = true) {
+                if (showSheet) {
+                    OwnerKeyApprovalSheet(
+                        approvedKeys = approvedKeys,
+                        onApproveUserKey = { key6, note -> store.approveUserKey(key6, note) },
+                        onCopyApprovalCode = { _, _ -> },
+                        onDismiss = { showSheet = false }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Session 1: verify password, approve first key, then close cleanly
+        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
+        composeRule.onNodeWithTag("owner_gate_verify_button").performClick()
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("482915")
+        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
+        composeRule.waitForIdle()
+
+        val expected1 = KeyApprovalManager.computeApprovalCode("482915").chunked(3).joinToString(" ")
+        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
+            .assertTextContains(expected1)
+
+        composeRule.onNodeWithTag("owner_approval_close_button").performClick()
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.waitForIdle()
+        assertFalse(showSheet)
+
+        // Session 2: re-open with approvedKeys already populated and enter password again
+        showSheet = true
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("owner_gate_password_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("owner_gate_password_input").performTextInput("snshakib72327")
+        composeRule.onNodeWithTag("owner_gate_verify_button").performClick()
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("owner_target_key_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("owner_target_key_input").performTextInput("654321")
+        composeRule.onNodeWithTag("owner_approve_key_button").performClick()
+        composeRule.waitForIdle()
+
+        val expected2 = KeyApprovalManager.computeApprovalCode("654321").chunked(3).joinToString(" ")
+        composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
+            .assertTextContains(expected2)
+        assertEquals(2, store.approvedKeys.value.size)
     }
 }

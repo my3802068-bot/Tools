@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,11 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bolt
@@ -45,20 +46,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -89,6 +95,7 @@ import com.example.ui.theme.MutedInk
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.RoyalIndigo
+import kotlinx.coroutines.delay
 
 @Composable
 fun ActivationLockScreen(
@@ -99,103 +106,140 @@ fun ActivationLockScreen(
     onTryApprovalCodeUnlock: (String) -> Boolean,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Password Login, 1 = Approval Code
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Password Login, 1 = Approval Code
     var passwordInput by remember { mutableStateOf("") }
     var approvalCodeInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
+    var pendingPasswordUnlock by remember { mutableStateOf<String?>(null) }
+    var pendingCodeUnlock by remember { mutableStateOf<String?>(null) }
+    val maskTransformation = remember { BulletMaskVisualTransformation() }
 
-    Box(
+    // Wait 1 frame + 50ms after clearing IME focus so OutlinedTextField InputConnection shuts down cleanly
+    LaunchedEffect(pendingPasswordUnlock) {
+        val candidate = pendingPasswordUnlock ?: return@LaunchedEffect
+        runCatching { focusManager.clearFocus(force = true) }
+        runCatching { keyboardController?.hide() }
+        withFrameNanos { }
+        delay(50L)
+        pendingPasswordUnlock = null
+        val ok = onTryPasswordUnlock(candidate)
+        if (!ok) {
+            errorMsg = "ভুল পাসওয়ার্ড! সঠিক পাসওয়ার্ড দিন অথবা Owner থেকে Key Approve করিয়ে নিন।"
+        }
+    }
+
+    LaunchedEffect(pendingCodeUnlock) {
+        val candidate = pendingCodeUnlock ?: return@LaunchedEffect
+        runCatching { focusManager.clearFocus(force = true) }
+        runCatching { keyboardController?.hide() }
+        withFrameNanos { }
+        delay(50L)
+        pendingCodeUnlock = null
+        val ok = onTryApprovalCodeUnlock(candidate)
+        if (!ok) {
+            errorMsg = "ভুল Approval Code! Owner-কে আপনার Key ($deviceKey) পাঠিয়ে সঠিক Code নিন।"
+        }
+    }
+
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(LightScreenBg)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        contentAlignment = Alignment.Center
+            .imePadding(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 430.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Emblem + Header
-            Box(
+        item(key = "activation_header") {
+            Column(
                 modifier = Modifier
-                    .size(74.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                GradVioletStart.copy(alpha = 0.20f),
-                                GradCyanStart.copy(alpha = 0.08f),
-                                Color.Transparent
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .widthIn(max = 430.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .size(74.dp)
+                        .clip(CircleShape)
                         .background(
-                            Brush.linearGradient(
-                                colors = listOf(GradMagentaStart, GradVioletEnd)
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    GradVioletStart.copy(alpha = 0.20f),
+                                    GradCyanStart.copy(alpha = 0.08f),
+                                    Color.Transparent
+                                )
                             )
-                        )
-                        .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "E",
-                            color = PureWhite,
-                            fontFamily = DisplayFontFamily,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = AmberSoft,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(GradMagentaStart, GradVioletEnd)
+                                )
+                            )
+                            .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "E",
+                                color = PureWhite,
+                                fontFamily = DisplayFontFamily,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = AmberSoft,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "E lite Activation",
-                    color = DarkInk,
-                    fontFamily = DisplayFontFamily,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "অ্যাপ চালু করতে পাসওয়ার্ড দিয়ে লগইন করুন অথবা Owner থেকে আপনার ৬-ডিজিট Key Approve করিয়ে নিন",
-                    color = MutedInk,
-                    fontFamily = BodyFontFamily,
-                    fontSize = 12.5.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 18.sp
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "E lite Activation",
+                        color = DarkInk,
+                        fontFamily = DisplayFontFamily,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "অ্যাপ চালু করতে পাসওয়ার্ড দিয়ে লগইন করুন অথবা Owner থেকে আপনার ৬-ডিজিট Key Approve করিয়ে নিন",
+                        color = MutedInk,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.5.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 18.sp
+                    )
+                }
             }
+        }
 
-            // Card 1: Clean White / Light Elevated 6-Digit Device API Key Card
+        item(key = "activation_key_card") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = LightCardBg,
                 border = BorderStroke(1.2.dp, LightBorder),
                 shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 430.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -224,7 +268,6 @@ fun ActivationLockScreen(
                         )
                     }
 
-                    // Key Display Box + Gradient Copy Button
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = LightScreenBg,
@@ -303,7 +346,6 @@ fun ActivationLockScreen(
                         textAlign = TextAlign.Center
                     )
 
-                    // Gradient Telegram Owner Button
                     Surface(
                         onClick = { onMessageOwnerTelegram(deviceKey) },
                         shape = RoundedCornerShape(14.dp),
@@ -344,14 +386,18 @@ fun ActivationLockScreen(
                     }
                 }
             }
+        }
 
-            // Card 2: Login Mode (Password OR Approval Code) on Crisp White Surface
+        item(key = "activation_login_card") {
+            val isTransitioning = pendingPasswordUnlock != null || pendingCodeUnlock != null
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = LightCardBg,
                 border = BorderStroke(1.2.dp, LightBorder),
                 shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 430.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -359,7 +405,6 @@ fun ActivationLockScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Colorful Gradient Tab Switcher
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -376,6 +421,8 @@ fun ActivationLockScreen(
                             }
                             Surface(
                                 onClick = {
+                                    runCatching { focusManager.clearFocus(force = true) }
+                                    runCatching { keyboardController?.hide() }
                                     selectedTab = idx
                                     errorMsg = null
                                 },
@@ -413,9 +460,22 @@ fun ActivationLockScreen(
                                 passwordInput = it
                                 errorMsg = null
                             },
+                            enabled = !isTransitioning,
                             label = { Text("Enter Access Password", fontFamily = BodyFontFamily) },
                             placeholder = { Text("Password দিন...", fontFamily = BodyFontFamily) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (!isTransitioning) {
+                                        pendingPasswordUnlock = passwordInput
+                                    }
+                                }
+                            ),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Lock,
@@ -435,7 +495,7 @@ fun ActivationLockScreen(
                                     )
                                 }
                             },
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            visualTransformation = if (showPassword) VisualTransformation.None else maskTransformation,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = DarkInk,
                                 unfocusedTextColor = DarkInk,
@@ -455,11 +515,11 @@ fun ActivationLockScreen(
 
                         Surface(
                             onClick = {
-                                val ok = onTryPasswordUnlock(passwordInput)
-                                if (!ok) {
-                                    errorMsg = "ভুল পাসওয়ার্ড! সঠিক পাসওয়ার্ড দিন অথবা Owner থেকে Key Approve করিয়ে নিন।"
+                                if (!isTransitioning) {
+                                    pendingPasswordUnlock = passwordInput
                                 }
                             },
+                            enabled = !isTransitioning,
                             shape = RoundedCornerShape(14.dp),
                             color = Color.Transparent,
                             shadowElevation = 4.dp,
@@ -502,10 +562,22 @@ fun ActivationLockScreen(
                                 approvalCodeInput = KeyApprovalManager.normalizeSixDigits(raw)
                                 errorMsg = null
                             },
+                            enabled = !isTransitioning,
                             label = { Text("Owner 6-Digit Approval Code", fontFamily = BodyFontFamily) },
                             placeholder = { Text("e.g. 482915", fontFamily = MonoFontFamily) },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (!isTransitioning && approvalCodeInput.length == 6) {
+                                        pendingCodeUnlock = approvalCodeInput
+                                    }
+                                }
+                            ),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Key,
@@ -530,12 +602,11 @@ fun ActivationLockScreen(
                                 .testTag("lock_approval_code_input")
                         )
 
-                        val canVerify = approvalCodeInput.length == 6
+                        val canVerify = approvalCodeInput.length == 6 && !isTransitioning
                         Surface(
                             onClick = {
-                                val ok = onTryApprovalCodeUnlock(approvalCodeInput)
-                                if (!ok) {
-                                    errorMsg = "ভুল Approval Code! Owner-কে আপনার Key ($deviceKey) পাঠিয়ে সঠিক Code নিন।"
+                                if (canVerify) {
+                                    pendingCodeUnlock = approvalCodeInput
                                 }
                             },
                             enabled = canVerify,

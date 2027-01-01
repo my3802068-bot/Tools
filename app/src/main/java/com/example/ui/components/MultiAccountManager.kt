@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.SparseArray
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -66,6 +67,12 @@ class SyncWebView(context: Context) : WebView(context) {
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { isAutoHandwritingEnabled = false }
         }
     }
 
@@ -129,6 +136,26 @@ class SyncWebView(context: Context) : WebView(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (isDestroyedSafely || !allowFocusInteraction) return null
         return runCatching { super.onCreateInputConnection(outAttrs) }.getOrNull()
+    }
+
+    override fun checkInputConnectionProxy(view: View?): Boolean {
+        if (isDestroyedSafely || !allowFocusInteraction) return false
+        return runCatching { super.checkInputConnectionProxy(view) }.getOrDefault(false)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+        if (isDestroyedSafely || !allowFocusInteraction) return false
+        return runCatching { super.dispatchKeyEvent(event) }.getOrDefault(false)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (isDestroyedSafely) return
+        runCatching { super.onWindowFocusChanged(hasWindowFocus) }
+    }
+
+    override fun onProvideVirtualStructure(structure: ViewStructure?) {
+        if (isDestroyedSafely) return
+        runCatching { super.onProvideVirtualStructure(structure) }
     }
 
     override fun onProvideAutofillVirtualStructure(structure: ViewStructure?, flags: Int) {
@@ -258,9 +285,21 @@ class MultiAccountManager(
 
     fun resumeAllBackgroundWebViews() {
         webViews.values.forEach { view ->
-            runCatching {
-                view.onResume()
-                view.resumeTimers()
+            if (!view.isDestroyedSafely) {
+                runCatching {
+                    view.onResume()
+                    view.resumeTimers()
+                }
+            }
+        }
+    }
+
+    fun pauseBackgroundWebViewsIfIdle() {
+        webViews.entries.forEach { (paneIdx, view) ->
+            val target = targetFor(paneIdx)
+            val isRunning = target.isAutoCreateRunning || target.isFreshCheckRunning
+            if (!isRunning && !view.isDestroyedSafely) {
+                runCatching { view.onPause() }
             }
         }
     }
@@ -276,6 +315,7 @@ class MultiAccountManager(
     private fun applyFocusInteractionFlags(webView: SyncWebView, visible: Boolean) {
         if (webView.isDestroyedSafely) return
         runCatching {
+            webView.visibility = if (visible) View.VISIBLE else View.INVISIBLE
             webView.allowFocusInteraction = visible
             webView.isFocusable = visible
             webView.isFocusableInTouchMode = visible
@@ -287,6 +327,12 @@ class MultiAccountManager(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 // Keep Autofill disabled on embedded WebViews to avoid AutofillManager crashes on OTP resend fields
                 webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                webView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching { webView.isAutoHandwritingEnabled = false }
             }
             if (!visible) {
                 webView.clearFocus()
@@ -805,6 +851,9 @@ class MultiAccountManager(
             setSupportZoom(desktopMode)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
+            @Suppress("DEPRECATION")
+            saveFormData = false
+            setGeolocationEnabled(false)
 
             if (desktopMode) {
                 userAgentString = DESKTOP_USER_AGENT
@@ -812,6 +861,14 @@ class MultiAccountManager(
             } else {
                 userAgentString = effectiveMobileUa
                 textZoom = if (isCompactWidth) 88 else 100
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                if (paneIndex == LOGIN_PANE_INDEX || paneIndex == lastActivePane) {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                }
             }
         }
 
@@ -1597,7 +1654,7 @@ class MultiAccountManager(
         target.isFreshCheckRunning = false
         evalJsSafely(
             webViews[paneIndex],
-            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false;"
+            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false; window.__eliteTargetNumber = '';"
         )
     }
 
@@ -3433,8 +3490,10 @@ class MultiAccountManager(
                     window.__eliteLastDupText = '';
 
                     var checkDupAndAuto = function() {
-                        if (window.__eliteCheckRateLimitPage && window.__eliteCheckRateLimitPage()) {
-                            return;
+                        if (window.__eliteAutoCreateActive || window.__eliteFreshCheckActive) {
+                            if (window.__eliteCheckRateLimitPage && window.__eliteCheckRateLimitPage()) {
+                                return;
+                            }
                         }
                         if (window.__eliteFreshCheckActive) {
                             window.__eliteRunFreshCheck();

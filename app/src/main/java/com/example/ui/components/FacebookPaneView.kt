@@ -264,6 +264,31 @@ fun FacebookPaneView(
                                         return true
                                     }
 
+                                    override fun onJsBeforeUnload(
+                                        view: WebView?,
+                                        url: String?,
+                                        message: String?,
+                                        result: android.webkit.JsResult?
+                                    ): Boolean {
+                                        result?.confirm()
+                                        return true
+                                    }
+
+                                    override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                                        runCatching { request?.deny() }
+                                    }
+
+                                    override fun onGeolocationPermissionsShowPrompt(
+                                        origin: String?,
+                                        callback: android.webkit.GeolocationPermissions.Callback?
+                                    ) {
+                                        runCatching { callback?.invoke(origin, false, false) }
+                                    }
+
+                                    override fun onCloseWindow(window: WebView?) {
+                                        // Keep embedded pane WebView attached safely
+                                    }
+
                                     override fun onCreateWindow(
                                         view: WebView?,
                                         isDialog: Boolean,
@@ -315,8 +340,16 @@ fun FacebookPaneView(
                                             }
                                             return true
                                         }
-                                        // Keep everything inside E lite without leaving the app
+                                        // Keep everything inside E lite without leaving the app (blocks sms:, whatsapp:, tel:, etc.)
                                         return true
+                                    }
+
+                                    override fun onFormResubmission(
+                                        view: WebView?,
+                                        dontResend: android.os.Message?,
+                                        resend: android.os.Message?
+                                    ) {
+                                        runCatching { dontResend?.sendToTarget() }
                                     }
 
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
