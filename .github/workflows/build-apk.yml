@@ -146,6 +146,103 @@ jobs:
             exit 1
           fi
 
+      - name: Ensure bundled fonts exist
+        run: |
+          python3 - <<'PY'
+          import os, re, shutil, urllib.request
+
+          font_dir = "app/src/main/res/font"
+          os.makedirs(font_dir, exist_ok=True)
+
+          REQUIRED = [
+              (
+                  "righteous.ttf",
+                  "https://fonts.googleapis.com/css2?family=Righteous&display=swap",
+                  "https://raw.githubusercontent.com/google/fonts/main/ofl/righteous/Righteous-Regular.ttf",
+                  "space_grotesk.ttf",
+              ),
+              (
+                  "outfit.ttf",
+                  "https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap",
+                  "https://raw.githubusercontent.com/google/fonts/main/ofl/outfit/Outfit%5Bwght%5D.ttf",
+                  "space_grotesk.ttf",
+              ),
+              (
+                  "poppins.ttf",
+                  "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap",
+                  "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Regular.ttf",
+                  "plus_jakarta_sans.ttf",
+              ),
+              (
+                  "jetbrains_mono.ttf",
+                  "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap",
+                  "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf",
+                  "plus_jakarta_sans.ttf",
+              ),
+          ]
+
+          VALID_MAGIC = (b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1")
+
+          def is_valid_ttf(path):
+              if not os.path.isfile(path) or os.path.getsize(path) < 4096:
+                  return False
+              with open(path, "rb") as f:
+                  return f.read(4) in VALID_MAGIC
+
+          def fetch_bytes(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "AndroidFontFetcher/1.0"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return resp.read()
+
+          for filename, css_url, raw_url, fallback_name in REQUIRED:
+              dest = os.path.join(font_dir, filename)
+              if is_valid_ttf(dest):
+                  print(f"OK (present): {dest} ({os.path.getsize(dest)} bytes)")
+                  continue
+
+              print(f"Missing or invalid font {dest}, fetching...")
+              fetched = False
+
+              # 1) Try Google Fonts CSS API (returns direct .ttf URL for non-woff2 UA)
+              try:
+                  css = fetch_bytes(css_url).decode("utf-8", errors="ignore")
+                  urls = re.findall(r"url\((https://fonts\.gstatic\.com/[^)]+\.ttf)\)", css)
+                  if urls:
+                      data = fetch_bytes(urls[0])
+                      if len(data) >= 4096 and data[:4] in VALID_MAGIC:
+                          with open(dest, "wb") as f:
+                              f.write(data)
+                          print(f"Downloaded from Google Fonts CSS: {dest} ({len(data)} bytes)")
+                          fetched = True
+              except Exception as exc:
+                  print(f"Google Fonts CSS fetch failed for {filename}: {exc}")
+
+              # 2) Fallback: official google/fonts GitHub repository
+              if not fetched:
+                  try:
+                      data = fetch_bytes(raw_url)
+                      if len(data) >= 4096 and data[:4] in VALID_MAGIC:
+                          with open(dest, "wb") as f:
+                              f.write(data)
+                          print(f"Downloaded from google/fonts GitHub: {dest} ({len(data)} bytes)")
+                          fetched = True
+                  except Exception as exc:
+                      print(f"GitHub raw fetch failed for {filename}: {exc}")
+
+              # 3) Last-resort fallback to bundled template font so compilation never breaks
+              if not fetched:
+                  fb = os.path.join(font_dir, fallback_name)
+                  if is_valid_ttf(fb):
+                      shutil.copyfile(fb, dest)
+                      print(f"WARNING: Copied fallback {fb} -> {dest}")
+                  else:
+                      raise SystemExit(f"ERROR: Could not obtain font {dest}")
+
+          print("All required fonts verified in", font_dir)
+          ls_files = sorted(os.listdir(font_dir))
+          print("Font files:", ls_files)
+          PY
+
       - name: Build debug APK
         run: |
           set +e
