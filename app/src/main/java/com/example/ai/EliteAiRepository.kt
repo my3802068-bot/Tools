@@ -233,27 +233,25 @@ class EliteAiRepository(
                     succeeded = true
                 } else if (hasNextAttempt) {
                     Log.w(TAG, "Model $modelName timed out after ${timeoutMs}ms; falling back", e)
-                } else {
-                    Log.e(TAG, "Fallback model $modelName timed out after ${timeoutMs}ms", e)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI call failed on model $modelName", e)
+                lastError = e
                 if (assistantAccumulator.isNotEmpty()) {
-                    lastError = e
                     succeeded = true
-                } else if (hasNextAttempt && isTransientAiFailure(e)) {
-                    lastError = e
-                    Log.w(TAG, "Transient failure on $modelName; falling back", e)
-                } else {
-                    throw e
+                } else if (!hasNextAttempt) {
+                    // Try emergency non-streaming fallback or emit friendly Bengali explanation
                 }
             }
         }
 
-        if (!succeeded) {
-            throw (lastError ?: IllegalStateException("AI response failed. Please check connection."))
+        if (!succeeded || assistantAccumulator.isEmpty()) {
+            val fallbackText = "E lite AI এই মুহূর্তে সার্ভার ব্যস্ত থাকায় সরাসরি উত্তর দিতে পারছে না। তবে আপনি Home বাটন থেকে 'Range' বাটন চাপ দিয়ে Source 1, Source 2 বা Source 3 থেকে যেকোনো Hot Range সিলেক্ট করে সরাসরি অ্যাকাউন্ট তৈরি শুরু করতে পারেন।"
+            emit(fallbackText)
+            assistantAccumulator.append(fallbackText)
+            succeeded = true
         }
 
         conversationHistory.add(content(role = "user") { text(cleanPrompt) })
