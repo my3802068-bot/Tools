@@ -79,20 +79,29 @@ import com.example.data.FacebookRangeItem
 import com.example.data.VirtualIdentity
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.AquaBright
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandAccentFontFamily
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.HairlineSoft
+import com.example.ui.theme.LavenderMist
+import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.OrchidPink
+import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalIndigo
+import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
@@ -255,14 +264,14 @@ fun AutoCreateSetupSheet(
                             Column {
                                 Text(
                                     text = "Auto Create Setup",
-                                    color = PureWhite,
-                                    fontFamily = DisplayFontFamily,
-                                    fontSize = 17.5.sp,
+                                    color = CyanGlow,
+                                    fontFamily = BrandAccentFontFamily,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = "Configure Password, Virtual Identity & Country Range",
-                                    color = SoftGray,
+                                    color = LavenderMist,
                                     fontFamily = BodyFontFamily,
                                     fontSize = 11.5.sp
                                 )
@@ -328,7 +337,7 @@ fun AutoCreateSetupSheet(
                                         Spacer(modifier = Modifier.width(9.dp))
                                         Text(
                                             text = "Custom Account Password",
-                                            color = PureWhite,
+                                            color = GoldSpark,
                                             fontFamily = DisplayFontFamily,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
@@ -554,7 +563,7 @@ fun AutoCreateSetupSheet(
                                         Column {
                                             Text(
                                                 text = "Auto Virtual Name",
-                                                color = PureWhite,
+                                                color = SkyIce,
                                                 fontFamily = DisplayFontFamily,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold
@@ -565,7 +574,7 @@ fun AutoCreateSetupSheet(
                                                 } else {
                                                     "Using manual virtual name below"
                                                 },
-                                                color = SoftGray,
+                                                color = LavenderMist,
                                                 fontFamily = BodyFontFamily,
                                                 fontSize = 11.sp
                                             )
@@ -606,14 +615,14 @@ fun AutoCreateSetupSheet(
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = virtualIdentity.fullName,
-                                                    color = PureWhite,
+                                                    color = OrchidPink,
                                                     fontFamily = DisplayFontFamily,
                                                     fontSize = 15.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
                                                     text = "${virtualIdentity.gender} • DOB: ${virtualIdentity.birthDay}/${virtualIdentity.birthMonth}/${virtualIdentity.birthYear}",
-                                                    color = ElectricBlueSoft,
+                                                    color = AquaBright,
                                                     fontFamily = MonoFontFamily,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium
@@ -750,7 +759,7 @@ fun AutoCreateSetupSheet(
                                     Column {
                                         Text(
                                             text = "Fresh Number Check",
-                                            color = PureWhite,
+                                            color = MintNeon,
                                             fontFamily = DisplayFontFamily,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
@@ -761,7 +770,7 @@ fun AutoCreateSetupSheet(
                                             } else {
                                                 "Off — creates directly without pre-checking number"
                                             },
-                                            color = if (freshCheckEnabled) EmeraldBright else SoftGray,
+                                            color = if (freshCheckEnabled) AquaBright else PeachWarm,
                                             fontFamily = BodyFontFamily,
                                             fontSize = 11.sp
                                         )
@@ -844,14 +853,14 @@ fun AutoCreateSetupSheet(
                                     Column {
                                         Text(
                                             text = resolvedTitle,
-                                            color = PureWhite,
+                                            color = if (selectedRange == null) PeachWarm else CyanGlow,
                                             fontFamily = DisplayFontFamily,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = selectedRange?.range ?: "Required • Tap to select country range",
-                                            color = if (selectedRange == null) AmberSoft else EmeraldBright,
+                                            color = if (selectedRange == null) GoldSpark else MintNeon,
                                             fontFamily = MonoFontFamily,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium

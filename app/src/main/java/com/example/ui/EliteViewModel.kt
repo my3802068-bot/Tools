@@ -144,6 +144,7 @@ class EliteViewModel(
     val autoVirtualNameEnabled: StateFlow<Boolean> = localStore.autoVirtualNameEnabled
     val freshNumberCheckEnabled: StateFlow<Boolean> = localStore.freshNumberCheckEnabled
     val batchAccountCount: StateFlow<Int> = localStore.batchAccountCount
+    val isOverlayBubbleEnabled: StateFlow<Boolean> = localStore.isOverlayBubbleEnabled
     val createdAccounts: StateFlow<List<CreatedAccountRecord>> = localStore.createdAccounts
     val deviceApiKey: StateFlow<String> = localStore.deviceApiKey
     val isAppActivated: StateFlow<Boolean> = localStore.isAppActivated
@@ -178,6 +179,10 @@ class EliteViewModel(
 
     fun setBatchAccountCount(count: Int) {
         localStore.setBatchAccountCount(sanitizeAccountCount(count))
+    }
+
+    fun setOverlayBubbleEnabled(enabled: Boolean) {
+        localStore.setOverlayBubbleEnabled(enabled)
     }
 
     fun clearCreatedAccountsConsole() {
@@ -1201,6 +1206,32 @@ class EliteViewModel(
         )
     }
 
+    fun startSingleFromFloatingBubble(
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
+        onFallbackError: (String) -> Unit
+    ) {
+        activeSlotOtpCallback = onSlotOtpReceived
+        val chosenPair = activeSelectedPanelAndRange()
+        if (chosenPair == null) {
+            onFallbackError("Please select a Country Range first!")
+            return
+        }
+        val (chosenPanel, chosen) = chosenPair
+        if (chosenPanel == 0 && !arzenApi.isApiKeyConfigured()) {
+            onFallbackError("ARZEN_SMS_API_KEY missing in Secrets panel")
+            return
+        }
+        startMultiAccountBatch(
+            rangeItem = chosen,
+            sourcePanel = chosenPanel,
+            runAutomation = true,
+            batchCountOverride = sanitizeAccountCount(localStore.batchAccountCount.value),
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived
+        )
+    }
+
     fun startAutoCreate(
         onResumeExisting: () -> Unit,
         onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
@@ -1693,138 +1724,165 @@ class EliteViewModel(
 
         otpPollingJob = viewModelScope.launch(vmExceptionHandler) {
             try {
+                val batchMutex = Mutex()
                 val usedBatchNumbers = mutableSetOf<String>()
                 val shouldCheckFresh = false
 
-                for (slotIdx in 0 until batchCount) {
-                    if (!isActive) break
-                    if (slotIdx > 0) {
-                        delay(220L)
-                    }
-                    val slotIdentity = identities[slotIdx]
-                    val excludedSnapshot = usedBatchNumbers.toSet()
-                    val allocResult = allocateDistinctNumberForSlot(
-                        rangeItem = rangeItem,
-                        sourcePanel = sourcePanel,
-                        excludedNumbers = excludedSnapshot,
-                        onAttemptStatus = { status ->
-                            _accountSlots.update { list ->
-                                list.map { s -> if (s.slotIndex == slotIdx) s.copy(statusText = status) else s }
+                coroutineScope {
+                    (0 until batchCount).map { slotIdx ->
+                        async {
+                            if (!isActive) return@async
+                            if (slotIdx > 0) {
+                                delay(slotIdx * 30L)
                             }
-                        }
-                    )
+                            val slotIdentity = identities[slotIdx]
+                            var allocated: ArzenNumberData? = null
+                            var lastErr: Throwable? = null
+                            var cleanDigits = ""
 
-                    val allocated = allocResult.getOrNull()
-                    val cleanDigits = allocated?.noPlusNumber?.filter { it.isDigit() }.orEmpty()
-                    if (allocated == null || cleanDigits.isBlank() || cleanDigits in usedBatchNumbers) {
-                        val errMsg = allocResult.exceptionOrNull()?.message
-                            ?: if (cleanDigits in usedBatchNumbers) "Duplicate number skipped — try another range" else "Number allocation failed"
-                        appendConsoleLog(
-                            slotIndex = slotIdx,
-                            flagEmoji = resolvedFlag,
-                            title = "Account #${slotIdx + 1} Failed • No Number",
-                            detail = errMsg,
-                            level = ConsoleLogLevel.ERROR
-                        )
-                        _accountSlots.update { list ->
-                            list.map { s ->
-                                if (s.slotIndex == slotIdx) {
-                                    s.copy(isAllocating = false, isPollingOtp = false, statusText = "Failed", error = errMsg)
-                                } else s
-                            }
-                        }
-                        if (slotIdx == 0) {
-                            _autoCreateState.update {
-                                it.copy(
-                                    isAllocating = false,
-                                    statusText = "Slot #1 failed to get number",
-                                    error = errMsg
+                            for (dedupAttempt in 0 until 3) {
+                                val excludedSnapshot = batchMutex.withLock { usedBatchNumbers.toSet() }
+                                val allocResult = allocateDistinctNumberForSlot(
+                                    rangeItem = rangeItem,
+                                    sourcePanel = sourcePanel,
+                                    excludedNumbers = excludedSnapshot,
+                                    onAttemptStatus = { status ->
+                                        _accountSlots.update { list ->
+                                            list.map { s -> if (s.slotIndex == slotIdx) s.copy(statusText = status) else s }
+                                        }
+                                    }
                                 )
-                            }
-                        }
-                        continue
-                    }
-
-                    usedBatchNumbers.add(cleanDigits)
-                    recordToHistory(allocated, sourcePanel = sourcePanel)
-
-                    val slotCountry = CountryFlagHelper.countryNameFor(
-                        allocated.country.ifBlank { rangeItem.country },
-                        allocated.noPlusNumber.ifBlank { rangeItem.range }
-                    )
-                    val slotDial = allocated.dial.takeIf { it.isNotBlank() }?.let {
-                        if (it.startsWith("+")) it else "+$it"
-                    } ?: CountryFlagHelper.dialCodeFor(slotCountry, allocated.noPlusNumber.ifBlank { rangeItem.range })
-                    val slotFlag = CountryFlagHelper.flagFor(slotCountry, slotDial.ifBlank { allocated.noPlusNumber })
-
-                    appendConsoleLog(
-                        slotIndex = slotIdx,
-                        number = allocated.fullNumber,
-                        flagEmoji = slotFlag,
-                        title = "Creating Account #${slotIdx + 1} on ${allocated.fullNumber}",
-                        detail = "${slotIdentity.fullName} ($slotCountry) • Simultaneous pane #${slotIdx + 1}",
-                        level = ConsoleLogLevel.INFO
-                    )
-
-                    val effectiveAuto = runAutomation
-                    _accountSlots.update { list ->
-                        list.map { s ->
-                            if (s.slotIndex == slotIdx) {
-                                s.copy(
-                                    number = allocated,
-                                    countryName = slotCountry,
-                                    dialCode = slotDial,
-                                    flagEmoji = slotFlag,
-                                    otpCode = allocated.otp,
-                                    fullSmsMessage = allocated.message,
-                                    isAllocating = false,
-                                    isSwapping = false,
-                                    isPollingOtp = true,
-                                    isCheckingFresh = shouldCheckFresh,
-                                    isFreshVerified = false,
-                                    statusText = if (effectiveAuto) "Auto creating..." else "Ready • Manual",
-                                    error = null
-                                )
-                            } else s
-                        }
-                    }
-
-                    if (slotIdx == 0 || _autoCreateState.value.currentNumber == null) {
-                        _autoCreateState.update {
-                            it.copy(
-                                isAllocating = false,
-                                isSwapping = false,
-                                isAutoLoopActive = effectiveAuto,
-                                isCheckingFresh = shouldCheckFresh,
-                                isFreshVerified = false,
-                                currentNumber = allocated,
-                                virtualIdentity = slotIdentity,
-                                passwordUsed = password,
-                                otpCode = allocated.otp,
-                                fullSmsMessage = allocated.message,
-                                attemptNumber = 1,
-                                statusText = if (batchCount > 1) {
-                                    "Running $batchCount accounts simultaneously..."
-                                } else if (effectiveAuto) {
-                                    "Auto-filling ${slotIdentity.fullName}..."
+                                val candidate = allocResult.getOrNull()
+                                lastErr = allocResult.exceptionOrNull()
+                                val candidateDigits = candidate?.noPlusNumber?.filter { it.isDigit() }.orEmpty()
+                                if (candidate != null && candidateDigits.isNotBlank()) {
+                                    val claimed = batchMutex.withLock {
+                                        if (candidateDigits !in usedBatchNumbers) {
+                                            usedBatchNumbers.add(candidateDigits)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    if (claimed) {
+                                        allocated = candidate
+                                        cleanDigits = candidateDigits
+                                        break
+                                    }
                                 } else {
-                                    "Manual mode • ${allocated.fullNumber}"
-                                },
-                                isPollingOtp = true,
-                                error = null
+                                    break
+                                }
+                            }
+
+                            if (allocated == null || cleanDigits.isBlank()) {
+                                val errMsg = lastErr?.message ?: "Number allocation failed"
+                                appendConsoleLog(
+                                    slotIndex = slotIdx,
+                                    flagEmoji = resolvedFlag,
+                                    title = "Account #${slotIdx + 1} Failed • No Number",
+                                    detail = errMsg,
+                                    level = ConsoleLogLevel.ERROR
+                                )
+                                _accountSlots.update { list ->
+                                    list.map { s ->
+                                        if (s.slotIndex == slotIdx) {
+                                            s.copy(isAllocating = false, isPollingOtp = false, statusText = "Failed", error = errMsg)
+                                        } else s
+                                    }
+                                }
+                                if (slotIdx == 0) {
+                                    _autoCreateState.update {
+                                        it.copy(
+                                            isAllocating = false,
+                                            statusText = "Slot #1 failed to get number",
+                                            error = errMsg
+                                        )
+                                    }
+                                }
+                                return@async
+                            }
+
+                            recordToHistory(allocated, sourcePanel = sourcePanel)
+
+                            val slotCountry = CountryFlagHelper.countryNameFor(
+                                allocated.country.ifBlank { rangeItem.country },
+                                allocated.noPlusNumber.ifBlank { rangeItem.range }
+                            )
+                            val slotDial = allocated.dial.takeIf { it.isNotBlank() }?.let {
+                                if (it.startsWith("+")) it else "+$it"
+                            } ?: CountryFlagHelper.dialCodeFor(slotCountry, allocated.noPlusNumber.ifBlank { rangeItem.range })
+                            val slotFlag = CountryFlagHelper.flagFor(slotCountry, slotDial.ifBlank { allocated.noPlusNumber })
+
+                            appendConsoleLog(
+                                slotIndex = slotIdx,
+                                number = allocated.fullNumber,
+                                flagEmoji = slotFlag,
+                                title = "Creating Account #${slotIdx + 1} on ${allocated.fullNumber}",
+                                detail = "${slotIdentity.fullName} ($slotCountry) • Simultaneous pane #${slotIdx + 1}",
+                                level = ConsoleLogLevel.INFO
+                            )
+
+                            val effectiveAuto = runAutomation
+                            _accountSlots.update { list ->
+                                list.map { s ->
+                                    if (s.slotIndex == slotIdx) {
+                                        s.copy(
+                                            number = allocated,
+                                            countryName = slotCountry,
+                                            dialCode = slotDial,
+                                            flagEmoji = slotFlag,
+                                            otpCode = allocated.otp,
+                                            fullSmsMessage = allocated.message,
+                                            isAllocating = false,
+                                            isSwapping = false,
+                                            isPollingOtp = true,
+                                            isCheckingFresh = shouldCheckFresh,
+                                            isFreshVerified = false,
+                                            statusText = if (effectiveAuto) "Auto creating..." else "Ready • Manual",
+                                            error = null
+                                        )
+                                    } else s
+                                }
+                            }
+
+                            if (slotIdx == 0 || _autoCreateState.value.currentNumber == null) {
+                                _autoCreateState.update {
+                                    it.copy(
+                                        isAllocating = false,
+                                        isSwapping = false,
+                                        isAutoLoopActive = effectiveAuto,
+                                        isCheckingFresh = shouldCheckFresh,
+                                        isFreshVerified = false,
+                                        currentNumber = allocated,
+                                        virtualIdentity = slotIdentity,
+                                        passwordUsed = password,
+                                        otpCode = allocated.otp,
+                                        fullSmsMessage = allocated.message,
+                                        attemptNumber = 1,
+                                        statusText = if (batchCount > 1) {
+                                            "Running $batchCount accounts simultaneously..."
+                                        } else if (effectiveAuto) {
+                                            "Auto-filling ${slotIdentity.fullName}..."
+                                        } else {
+                                            "Manual mode • ${allocated.fullNumber}"
+                                        },
+                                        isPollingOtp = true,
+                                        error = null
+                                    )
+                                }
+                            }
+
+                            // Immediately launch this slot's WebView & OTP watcher in parallel
+                            onSlotSessionReady(slotIdx, allocated, slotIdentity, password, effectiveAuto, shouldCheckFresh)
+                            startSlotOtpWatcher(
+                                slotIndex = slotIdx,
+                                allocated = allocated,
+                                sourcePanel = sourcePanel,
+                                keepExisting = true,
+                                onSlotOtpReceived = onSlotOtpReceived
                             )
                         }
-                    }
-
-                    // Immediately launch this slot's WebView & OTP watcher in parallel while remaining slots allocate
-                    onSlotSessionReady(slotIdx, allocated, slotIdentity, password, effectiveAuto, shouldCheckFresh)
-                    startSlotOtpWatcher(
-                        slotIndex = slotIdx,
-                        allocated = allocated,
-                        sourcePanel = sourcePanel,
-                        keepExisting = true,
-                        onSlotOtpReceived = onSlotOtpReceived
-                    )
+                    }.awaitAll()
                 }
 
                 batchAllocationComplete = true
@@ -1867,19 +1925,19 @@ class EliteViewModel(
                     val res = smsLyticApi.requestNumber(rangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
-                        delay(160L + (retryIdx * 60L).coerceAtMost(360L))
+                        delay(50L + (retryIdx * 40L).coerceAtMost(200L))
                         continue
                     }
                     val slNum = res.getOrNull() ?: continue
                     val cleanNoPlus = slNum.noPlusNumber.filter { it.isDigit() }
                     if (cleanNoPlus in excludedNumbers && retryIdx < 6) {
                         onAttemptStatus("Retrying distinct number (${retryIdx + 1})...")
-                        delay(120L)
+                        delay(30L)
                         continue
                     }
                     if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 5) {
                         onAttemptStatus("Skipping used ${slNum.fullNumber}...")
-                        delay(120L)
+                        delay(30L)
                         continue
                     }
                     return Result.success(
@@ -1906,19 +1964,19 @@ class EliteViewModel(
                     val res = cloud2009Api.requestNumber(rangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
-                        delay(160L + (retryIdx * 60L).coerceAtMost(360L))
+                        delay(50L + (retryIdx * 40L).coerceAtMost(200L))
                         continue
                     }
                     val slNum = res.getOrNull() ?: continue
                     val cleanNoPlus = slNum.noPlusNumber.filter { it.isDigit() }
                     if (cleanNoPlus in excludedNumbers && retryIdx < 6) {
                         onAttemptStatus("Retrying distinct number (${retryIdx + 1})...")
-                        delay(120L)
+                        delay(30L)
                         continue
                     }
                     if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 5) {
                         onAttemptStatus("Skipping used ${slNum.fullNumber}...")
-                        delay(120L)
+                        delay(30L)
                         continue
                     }
                     return Result.success(
@@ -1945,7 +2003,7 @@ class EliteViewModel(
                     val res = arzenApi.requestFacebookNumber(rangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
-                        delay(160L + (retryIdx * 60L).coerceAtMost(360L))
+                        delay(50L + (retryIdx * 40L).coerceAtMost(200L))
                         continue
                     }
                     val cand = res.getOrNull() ?: continue
@@ -1953,13 +2011,13 @@ class EliteViewModel(
                     if (cleanNoPlus in excludedNumbers && retryIdx < 6) {
                         onAttemptStatus("Retrying distinct number (${retryIdx + 1})...")
                         arzenApi.cancelNumber(cand.id)
-                        delay(120L)
+                        delay(30L)
                         continue
                     }
                     if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 5) {
                         onAttemptStatus("Skipping used ${cand.fullNumber}...")
                         arzenApi.cancelNumber(cand.id)
-                        delay(120L)
+                        delay(30L)
                         continue
                     }
                     return Result.success(cand)

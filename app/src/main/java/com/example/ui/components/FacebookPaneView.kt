@@ -58,16 +58,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.CoralPink
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MintNeon
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SoftGray
 
 @SuppressLint("ClickableViewAccessibility")
@@ -146,7 +153,7 @@ fun FacebookPaneView(
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "FB #${paneIndex + 1}",
-                            color = if (isLastActive) PureWhite else SoftGray,
+                            color = if (isLastActive) GoldSpark else SkyIce,
                             fontFamily = DisplayFontFamily,
                             fontSize = if (totalPanes >= 4) 10.sp else 11.sp,
                             fontWeight = if (isLastActive) FontWeight.Bold else FontWeight.Medium
@@ -155,7 +162,7 @@ fun FacebookPaneView(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (isMultiSyncEnabled) "SYNC" else "ACTIVE",
-                                color = if (isMultiSyncEnabled) EmeraldBright else ElectricBlueSoft,
+                                color = if (isMultiSyncEnabled) MintNeon else CyanGlow,
                                 fontFamily = BodyFontFamily,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -229,7 +236,7 @@ fun FacebookPaneView(
                                         if ((view as? SyncWebView)?.isDestroyedSafely == true) return
                                         val prev = manager.paneLoadingProgress[paneIndex] ?: 100
                                         manager.paneLoadingProgress[paneIndex] = newProgress
-                                        if (view != null && prev < 85 && newProgress >= 85) {
+                                        if (view != null && ((prev < 45 && newProgress >= 45) || (prev < 85 && newProgress >= 85))) {
                                             manager.injectAppAndSyncScripts(view)
                                         }
                                     }
@@ -384,6 +391,15 @@ fun FacebookPaneView(
                                         manager.refreshBackState()
                                     }
 
+                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                        super.onPageCommitVisible(view, url)
+                                        if ((view as? SyncWebView)?.isDestroyedSafely == true) return
+                                        if (view != null) {
+                                            manager.injectAppAndSyncScripts(view)
+                                        }
+                                        manager.onPaneNavigated(paneIndex, url)
+                                    }
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
                                         if ((view as? SyncWebView)?.isDestroyedSafely == true) return
@@ -507,7 +523,7 @@ fun FacebookPaneView(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Connection failed",
-                            color = PureWhite,
+                            color = CoralPink,
                             fontFamily = DisplayFontFamily,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
@@ -515,7 +531,7 @@ fun FacebookPaneView(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = errorText,
-                            color = SoftGray,
+                            color = PeachWarm,
                             fontFamily = BodyFontFamily,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center

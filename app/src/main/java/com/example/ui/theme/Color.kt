@@ -18,10 +18,19 @@ val RoyalIndigo = Color(0xFF4F46E5)
 val SoftViolet = Color(0xFF8B5CF6)
 val SoftVioletBright = Color(0xFFA78BFA)
 
-// Typography Hierarchy
+// Typography Hierarchy & Vibrant Multi-Color Text Tokens
 val PureWhite = Color(0xFFF8FAFC)
 val SoftGray = Color(0xFF94A3B8)
 val MutedSlate = Color(0xFF64748B)
+val CyanGlow = Color(0xFF22D3EE)
+val SkyIce = Color(0xFF7DD3FC)
+val MintNeon = Color(0xFF4ADE80)
+val GoldSpark = Color(0xFFFDE047)
+val LavenderMist = Color(0xFFC4B5FD)
+val CoralPink = Color(0xFFFB7185)
+val OrchidPink = Color(0xFFF472B6)
+val PeachWarm = Color(0xFFFDBA74)
+val AquaBright = Color(0xFF2DD4BF)
 
 // Semantic Status Accents
 val EmeraldSuccess = Color(0xFF10B981)

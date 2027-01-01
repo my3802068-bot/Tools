@@ -1322,39 +1322,45 @@ class MultiAccountManager(
             """.trimIndent()
         )
         val launchDelayMs = when {
-            accountCount >= 4 -> idx * 240L
-            accountCount > 1 -> idx * 180L
+            accountCount >= 4 -> idx * 45L
+            accountCount > 1 -> idx * 30L
             else -> 0L
         }
         if (target.isFreshCheckRunning) {
             runCatching {
                 view.stopLoading()
-                view.loadUrl("about:blank")
             }
             clearPaneWebStorageQuietly(idx)
             clearCookiesQuietly(idx) {
                 if (targetFor(idx).sessionGeneration != launchGeneration) return@clearCookiesQuietly
                 pushAutoFillTargetsToView(view, idx, forceFill = false)
-                mainHandler.postDelayed({
-                    if (targetFor(idx).sessionGeneration == launchGeneration) {
-                        runCatching { view.loadUrl(identifyUrl) }
-                    }
-                }, launchDelayMs)
+                if (launchDelayMs == 0L) {
+                    runCatching { view.loadUrl(identifyUrl) }
+                } else {
+                    mainHandler.postDelayed({
+                        if (targetFor(idx).sessionGeneration == launchGeneration) {
+                            runCatching { view.loadUrl(identifyUrl) }
+                        }
+                    }, launchDelayMs)
+                }
             }
         } else if (target.isAutoCreateRunning) {
             runCatching {
                 view.stopLoading()
-                view.loadUrl("about:blank")
             }
             clearPaneWebStorageQuietly(idx)
             clearCookiesQuietly(idx) {
                 if (targetFor(idx).sessionGeneration != launchGeneration) return@clearCookiesQuietly
                 pushAutoFillTargetsToView(view, idx, forceFill = false)
-                mainHandler.postDelayed({
-                    if (targetFor(idx).sessionGeneration == launchGeneration) {
-                        runCatching { view.loadUrl(signupUrl) }
-                    }
-                }, launchDelayMs)
+                if (launchDelayMs == 0L) {
+                    runCatching { view.loadUrl(signupUrl) }
+                } else {
+                    mainHandler.postDelayed({
+                        if (targetFor(idx).sessionGeneration == launchGeneration) {
+                            runCatching { view.loadUrl(signupUrl) }
+                        }
+                    }, launchDelayMs)
+                }
             }
         } else {
             pushAutoFillTargetsToView(view, idx, forceFill = false)
@@ -1489,9 +1495,8 @@ class MultiAccountManager(
                 mainHandler.post { onDone() }
             }
         }
-        mainHandler.postDelayed(finishOnce, 300L)
+        mainHandler.postDelayed(finishOnce, 80L)
         runCatching {
-            webViews[paneIndex]?.clearCache(true)
             cm.removeAllCookies {
                 runCatching { cm.flush() }
                 finishOnce()
@@ -2702,20 +2707,31 @@ class MultiAccountManager(
                     setNativeInput(sel, strVal);
                 }
 
+                function scheduleQuickAutoStep(delayMs) {
+                    if (!window.__eliteAutoCreateActive) return;
+                    if (window.__eliteQuickStepTimer) clearTimeout(window.__eliteQuickStepTimer);
+                    window.__eliteQuickStepTimer = setTimeout(function() {
+                        window.__eliteQuickStepTimer = null;
+                        if (window.__eliteAutoCreateActive && window.__eliteRunAutoFill) {
+                            window.__eliteRunAutoFill(false);
+                        }
+                    }, delayMs);
+                }
+
                 function canRunStep(stepKey) {
                     window.__eliteStepLast = window.__eliteStepLast || {};
                     var now = Date.now();
                     var screenKey = stepKey + '|' + (location.pathname || '') + '|' + (location.search || '');
-                    var jitter = Math.floor(Math.random() * 180);
+                    var jitter = Math.floor(Math.random() * 40);
                     var baseCd;
                     if (stepKey === 'step_agree' || stepKey === 'step_password') {
-                        baseCd = window.__elite2x ? 3800 : 5200;
+                        baseCd = window.__elite2x ? 1200 : 1400;
                     } else if (stepKey === 'step_save_info' || stepKey === 'invalid_phone_retry') {
-                        baseCd = window.__elite2x ? 1000 : 1400;
+                        baseCd = window.__elite2x ? 450 : 550;
                     } else if (stepKey === 'cookie_banner') {
-                        baseCd = 1600;
+                        baseCd = 650;
                     } else {
-                        baseCd = window.__elite2x ? 1250 : 1850;
+                        baseCd = window.__elite2x ? 500 : 600;
                     }
                     var cooldown = baseCd + jitter;
                     var prev = window.__eliteStepLast[screenKey] || 0;
@@ -3114,7 +3130,8 @@ class MultiAccountManager(
                             window.__eliteRegSubmitted = true;
                             try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                             if (!window.__eliteSaveInfoReadyAt) {
-                                window.__eliteSaveInfoReadyAt = Date.now() + (window.__elite2x ? 250 : 420);
+                                window.__eliteSaveInfoReadyAt = Date.now() + 100;
+                                scheduleQuickAutoStep(120);
                                 return;
                             }
                             if (Date.now() < window.__eliteSaveInfoReadyAt) return;
@@ -3196,8 +3213,11 @@ class MultiAccountManager(
                                 }
                             }
                             if (nameFilledNow) {
-                                window.__eliteFieldReadyAt.name = Date.now() + (window.__elite2x ? 220 : 380);
-                                if (!passInput && !phoneInput) return;
+                                window.__eliteFieldReadyAt.name = Date.now() + 80;
+                                if (!passInput && !phoneInput) {
+                                    scheduleQuickAutoStep(90);
+                                    return;
+                                }
                             }
                             var isMultiStepNameScreen = (firstInput || fullNameInput) && !passInput && !phoneInput;
                             var namePauseOk = !window.__eliteFieldReadyAt.name || Date.now() >= window.__eliteFieldReadyAt.name;
@@ -3234,9 +3254,11 @@ class MultiAccountManager(
                                 setSelectValue(yearSel, birthYear, false);
                                 daySel.dataset.eliteDob = desiredSignature;
                                 dobChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
+                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
                             }
-                            if (!passInput && !phoneInput && !dobChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && dobChanged) {
+                                scheduleQuickAutoStep(90);
+                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
@@ -3249,9 +3271,11 @@ class MultiAccountManager(
                                 setNativeInput(monthInp, '' + birthMonth);
                                 setNativeInput(yearInp, '' + birthYear);
                                 dobInpChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
+                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
                             }
-                            if (!passInput && !phoneInput && !dobInpChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && dobInpChanged) {
+                                scheduleQuickAutoStep(90);
+                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 reportPhase('Setting Birthday...');
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
@@ -3263,9 +3287,11 @@ class MultiAccountManager(
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(dateInp, isoDate);
                                 dateChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
+                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
                             }
-                            if (!passInput && !phoneInput && !dateChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && dateChanged) {
+                                scheduleQuickAutoStep(90);
+                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 clickButtonByLabels(['next', 'continue'], true);
                                 return;
                             }
@@ -3276,9 +3302,11 @@ class MultiAccountManager(
                                 reportPhase('Setting Birthday...');
                                 setNativeInput(ageInp, targetAge);
                                 ageChanged = true;
-                                window.__eliteFieldReadyAt.dob = Date.now() + (window.__elite2x ? 220 : 380);
+                                window.__eliteFieldReadyAt.dob = Date.now() + 80;
                             }
-                            if (!passInput && !phoneInput && !ageChanged && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
+                            if (!passInput && !phoneInput && ageChanged) {
+                                scheduleQuickAutoStep(90);
+                            } else if (!passInput && !phoneInput && (!window.__eliteFieldReadyAt.dob || Date.now() >= window.__eliteFieldReadyAt.dob) && canRunStep('step_dob')) {
                                 clickButtonByLabels(['next', 'continue', 'use date of birth'], true);
                                 return;
                             }
@@ -3331,7 +3359,7 @@ class MultiAccountManager(
                                 if (!passInput && !phoneInput && !firstInput && !daySel && !dateInp && !ageInp && canRunStep('step_gender')) {
                                     setTimeout(function() {
                                         clickButtonByLabels(['next', 'continue'], true);
-                                    }, window.__elite2x ? 100 : (clickedGenderEl ? 220 : 150));
+                                    }, 60);
                                     return;
                                 }
                             }
@@ -3387,7 +3415,8 @@ class MultiAccountManager(
                                             if (countrySel.selectedIndex !== ci) {
                                                 countrySel.selectedIndex = ci;
                                                 setNativeInput(countrySel, cOpts[ci].value);
-                                                window.__eliteFieldReadyAt.phone = Date.now() + 360;
+                                                window.__eliteFieldReadyAt.phone = Date.now() + 90;
+                                                scheduleQuickAutoStep(110);
                                             }
                                             if (noPlusStr.indexOf(dialStr) === 0 && noPlusStr.length > dialStr.length + 5) {
                                                 valueToType = noPlusStr.slice(dialStr.length);
@@ -3428,16 +3457,19 @@ class MultiAccountManager(
                                     setNativeInput(phoneInput, valueToType);
                                     phoneInput.dataset.eliteFilled = valueToType;
                                     phoneJustTyped = true;
-                                    window.__eliteFieldReadyAt.phone = Date.now() + (window.__elite2x ? 260 : 420);
+                                    window.__eliteFieldReadyAt.phone = Date.now() + 85;
                                 }
                                 if (phoneConfirmInput && (forceFill || (phoneConfirmInput.value || '').trim() !== valueToType || phoneConfirmInput.dataset.eliteFilled !== valueToType)) {
                                     setNativeInput(phoneConfirmInput, valueToType);
                                     phoneConfirmInput.dataset.eliteFilled = valueToType;
                                     phoneJustTyped = true;
-                                    window.__eliteFieldReadyAt.phone = Date.now() + (window.__elite2x ? 260 : 420);
+                                    window.__eliteFieldReadyAt.phone = Date.now() + 85;
                                 }
                                 var phoneDigitsLen = (phoneInput.value || '').replace(/\D/g, '').length;
                                 var phonePauseOk = !window.__eliteFieldReadyAt.phone || Date.now() >= window.__eliteFieldReadyAt.phone;
+                                if (!passInput && !firstInput && phoneJustTyped) {
+                                    scheduleQuickAutoStep(100);
+                                }
                                 if (!passInput && !firstInput && !phoneJustTyped && phonePauseOk && phoneDigitsLen >= 7 && canRunStep('step_phone')) {
                                     reportPhase('Entering Phone...');
                                     clickButtonByLabels(['next', 'continue'], true);
@@ -3465,7 +3497,8 @@ class MultiAccountManager(
                                 setNativeInput(passInput, password);
                                 passInput.dataset.elitePassFilled = password;
                                 passJustTyped = true;
-                                window.__eliteReadyToSubmitAt = Date.now() + (window.__elite2x ? 480 : 850);
+                                window.__eliteReadyToSubmitAt = Date.now() + 110;
+                                scheduleQuickAutoStep(130);
                             }
                             var submitPausePassed = !window.__eliteReadyToSubmitAt || Date.now() >= window.__eliteReadyToSubmitAt;
                             if (!passJustTyped && submitPausePassed && allVisibleFilled && passInput.value.length >= 6 && canRunStep('step_password')) {
@@ -3492,13 +3525,14 @@ class MultiAccountManager(
                         // 6. Landing / "Get started" or Terms "I agree" / "Save your login info"
                         if (!firstInput && !lastInput && !fullNameInput && !passInput && !phoneInput && !otpInput) {
                             if (!window.__eliteAgreeReadyAt) {
-                                window.__eliteAgreeReadyAt = Date.now() + (window.__elite2x ? 550 : 950);
+                                window.__eliteAgreeReadyAt = Date.now() + 100;
+                                scheduleQuickAutoStep(120);
                             }
                             if (Date.now() < window.__eliteAgreeReadyAt) return;
 
                             if (agreeVisible && canRunStep('step_agree')) {
                                 reportPhase('Submitting Agreement...');
-                                window.__eliteAgreeReadyAt = Date.now() + 5000;
+                                window.__eliteAgreeReadyAt = Date.now() + 2000;
                                 window.__eliteRegSubmitted = true;
                                 try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 clickButtonByLabels(['i agree', 'agree'], true);
@@ -3506,7 +3540,7 @@ class MultiAccountManager(
                             }
                             if ((bodyText.indexOf('agree to facebook') !== -1 || bodyText.indexOf('agree to meta') !== -1 || bodyText.indexOf('terms and privacy') !== -1 || bodyText.indexOf('privacy policy') !== -1 || bodyText.indexOf('finish signing up') !== -1) && canRunStep('step_agree')) {
                                 reportPhase('Submitting Agreement...');
-                                window.__eliteAgreeReadyAt = Date.now() + 5000;
+                                window.__eliteAgreeReadyAt = Date.now() + 2000;
                                 window.__eliteRegSubmitted = true;
                                 try { EliteBridge.onRegistrationSubmitted(); } catch (err) {}
                                 if (!clickButtonByLabels(['i agree', 'agree', 'sign up', 'create account', 'yes, continue', 'continue'], true)) {
@@ -3552,7 +3586,7 @@ class MultiAccountManager(
                             moTimer = setTimeout(function() {
                                 moTimer = null;
                                 checkDupAndAuto();
-                            }, 95);
+                            }, 30);
                         });
                         mo.observe(document.documentElement || document.body, {
                             childList: true,
@@ -3560,7 +3594,7 @@ class MultiAccountManager(
                         });
                     } catch (e) {}
 
-                    setInterval(checkDupAndAuto, 240);
+                    setInterval(checkDupAndAuto, 100);
                 }
             })();
         """.trimIndent()

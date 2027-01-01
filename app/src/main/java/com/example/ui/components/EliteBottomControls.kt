@@ -58,10 +58,15 @@ import com.example.data.ALLOWED_ACCOUNT_COUNTS
 import com.example.data.FacebookRangeItem
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.AquaBright
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandAccentFontFamily
+import com.example.ui.theme.CyanGlow
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.GradAmberEnd
 import com.example.ui.theme.GradAmberStart
 import com.example.ui.theme.GradCyanEnd
@@ -78,10 +83,14 @@ import com.example.ui.theme.GradTealEnd
 import com.example.ui.theme.GradTealStart
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.HairlineSoft
+import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MintNeon
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseSoft
+import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SoftGray
 import com.example.ui.theme.SoftViolet
@@ -156,6 +165,7 @@ fun EliteBottomControls(
                         listOf(GradEmeraldStart, GradEmeraldEnd)
                     },
                     borderColor = if (selectedRange == null) AmberSoft else EmeraldBright,
+                    textColor = if (selectedRange == null) PureWhite else GoldSpark,
                     onClick = onStartAutoCreate,
                     testTag = "home_start_button",
                     modifier = Modifier.alpha(livePulse)
@@ -171,6 +181,7 @@ fun EliteBottomControls(
                         listOf(Color(0xFFBE123C), Color(0xFF881337))
                     },
                     borderColor = RoseSoft.copy(alpha = 0.7f),
+                    textColor = PeachWarm,
                     onClick = onStopAutoCreate,
                     testTag = "home_stop_button"
                 )
@@ -181,6 +192,7 @@ fun EliteBottomControls(
                     icon = Icons.Default.LocalFireDepartment,
                     gradientColors = listOf(GradAmberStart, GradAmberEnd),
                     borderColor = AmberSoft,
+                    textColor = PureWhite,
                     onClick = onOpenRangesSheet,
                     testTag = "home_range_button"
                 )
@@ -191,6 +203,7 @@ fun EliteBottomControls(
                     icon = Icons.Default.Key,
                     gradientColors = listOf(GradTealStart, GradTealEnd),
                     borderColor = AmberGold.copy(alpha = 0.75f),
+                    textColor = CyanGlow,
                     onClick = onOpenAutoSetup,
                     testTag = "home_setup_button"
                 )
@@ -205,6 +218,7 @@ fun EliteBottomControls(
                         listOf(GradCyanStart, GradCyanEnd)
                     },
                     borderColor = ElectricBlueSoft.copy(alpha = 0.75f),
+                    textColor = if (isDarkMode) LavenderMist else GoldSpark,
                     onClick = { onToggleDarkMode(!isDarkMode) },
                     testTag = "home_dark_button"
                 )
@@ -246,8 +260,8 @@ fun EliteBottomControls(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Count ${batchAccountCount}x",
-                                color = PureWhite,
-                                fontFamily = BodyFontFamily,
+                                color = GoldSpark,
+                                fontFamily = DisplayFontFamily,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -277,14 +291,14 @@ fun EliteBottomControls(
                                     Column {
                                         Text(
                                             text = if (optionCount == 1) "1x • 1 Account" else "${optionCount}x • $optionCount Accounts",
-                                            color = if (selected) EmeraldBright else PureWhite,
-                                            fontFamily = BodyFontFamily,
+                                            color = if (selected) MintNeon else SkyIce,
+                                            fontFamily = DisplayFontFamily,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = if (optionCount == 1) "Single full-screen creation" else "$optionCount parallel screens & accounts",
-                                            color = SoftGray,
+                                            color = if (selected) AquaBright else LavenderMist,
                                             fontFamily = BodyFontFamily,
                                             fontSize = 10.5.sp
                                         )
@@ -336,6 +350,7 @@ private fun HomeLineButton(
     icon: ImageVector,
     gradientColors: List<Color>,
     borderColor: Color,
+    textColor: Color = PureWhite,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
@@ -375,8 +390,8 @@ private fun HomeLineButton(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                color = PureWhite,
-                fontFamily = BodyFontFamily,
+                color = textColor,
+                fontFamily = DisplayFontFamily,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

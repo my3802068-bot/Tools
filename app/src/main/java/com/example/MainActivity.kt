@@ -10,6 +10,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
@@ -124,6 +125,7 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
+import com.example.service.FloatingCreateService
 import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
@@ -145,21 +147,29 @@ import com.example.ui.components.NumberOtpHistorySheet
 import com.example.ui.components.OwnerKeyApprovalSheet
 import com.example.ui.components.SyncWebView
 import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.BrandAccentFontFamily
+import com.example.ui.theme.CoralPink
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueBright
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.GoldSpark
 import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LavenderMist
 import com.example.ui.theme.MidnightBg
+import com.example.ui.theme.MintNeon
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PeachWarm
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.RoseSoft
 import com.example.ui.theme.RoyalIndigo
+import com.example.ui.theme.SkyIce
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
 import com.example.ui.theme.SoftGray
@@ -371,7 +381,7 @@ fun EliteRootApp(
             Surface(
                 shape = RoundedCornerShape(50.dp),
                 color = ObsidianSurface,
-                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.75f)),
+                border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.75f)),
                 shadowElevation = 10.dp
             ) {
                 Row(
@@ -382,14 +392,14 @@ fun EliteRootApp(
                     Icon(
                         imageVector = Icons.Default.NotificationsActive,
                         contentDescription = null,
-                        tint = EmeraldBright,
+                        tint = GoldSpark,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Welcome to E lite",
-                        color = EmeraldBright,
-                        fontFamily = DisplayFontFamily,
-                        fontSize = 13.sp,
+                        color = MintNeon,
+                        fontFamily = BrandAccentFontFamily,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -470,8 +480,26 @@ fun EliteWorkspace(
     val hasUnreadAiMessage by eliteViewModel.hasUnreadAiMessage.collectAsStateWithLifecycle()
     val topThreeRanges by eliteViewModel.topThreeRanges.collectAsStateWithLifecycle()
     val approvedKeys by eliteViewModel.approvedKeys.collectAsStateWithLifecycle()
+    val isFloatingBubbleEnabled by eliteViewModel.isOverlayBubbleEnabled.collectAsStateWithLifecycle()
     val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
     val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
+
+    var pendingEnableFloatingLogo by remember { mutableStateOf(false) }
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (pendingEnableFloatingLogo) {
+            pendingEnableFloatingLogo = false
+            if (FloatingCreateService.canDrawOverlay(context)) {
+                eliteViewModel.setOverlayBubbleEnabled(true)
+                FloatingCreateService.startBubble(context)
+                showBanner("Floating E Logo ON — Tap bubble anytime to Start")
+            } else {
+                eliteViewModel.setOverlayBubbleEnabled(false)
+                showBanner("Overlay permission needed for Floating E Logo")
+            }
+        }
+    }
 
     LaunchedEffect(showAiSheet) {
         eliteViewModel.setAiSheetOpen(showAiSheet)
@@ -636,6 +664,9 @@ fun EliteWorkspace(
                     EliteReminderHelper.recordUsageAndScheduleReminder(context)
                     manager.resumeAllBackgroundWebViews()
                     eliteViewModel.syncPersistedStateFromDisk()
+                    if (eliteViewModel.isOverlayBubbleEnabled.value && FloatingCreateService.canDrawOverlay(context)) {
+                        FloatingCreateService.startBubble(context)
+                    }
                     val pending = eliteViewModel.consumePendingAutoCopyOtp()
                     if (pending != null) {
                         val (pendingOtp, pendingNum) = pending
@@ -721,6 +752,7 @@ fun EliteWorkspace(
             eliteViewModel.onRegistrationSubmitted(slotIdx)
         }
         manager.onOtpScreenReached = { paneIdx ->
+            FloatingCreateService.markCreationSuccess()
             eliteViewModel.onOtpScreenReached(paneIdx)
             showBanner("Account #${paneIdx + 1} created • Saved to ID & waiting OTP")
         }
@@ -729,6 +761,7 @@ fun EliteWorkspace(
             showBanner(msg)
         }
         manager.onRateLimitExhausted = { paneIdx, reason ->
+            FloatingCreateService.markCreationError()
             eliteViewModel.failSlotRateLimit(paneIdx, reason)
             showBanner(reason)
         }
@@ -739,10 +772,30 @@ fun EliteWorkspace(
             showBanner("Copied created number $copiedNum ✓")
         }
         eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
+            FloatingCreateService.markCreationSuccess()
             manager.stopAutoCreateAutomationOnly()
             showBanner(reason)
         }
+        FloatingCreateService.onBubbleTapHandler = {
+            val targetCount = sanitizeAccountCount(eliteViewModel.batchAccountCount.value)
+            if (manager.accountCount != targetCount) {
+                manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
+            }
+            manager.prepareForMultiAccountBatch()
+            FloatingCreateService.markCreationStarted()
+            eliteViewModel.startSingleFromFloatingBubble(
+                onSlotSessionReady = onSlotSessionReadyCallback,
+                onSlotOtpReceived = onSlotOtpReceivedCallback,
+                onFallbackError = { errMsg ->
+                    FloatingCreateService.markCreationError()
+                    eliteViewModel.reportSlotError(0, "Cannot Start", errMsg)
+                    showBanner(errMsg)
+                    showRangesSheet = true
+                }
+            )
+        }
         onDispose {
+            FloatingCreateService.onBubbleTapHandler = null
             manager.onFacebookNumberAlreadyUsed = null
             manager.onNumberFreshVerified = null
             manager.onRegistrationSubmitted = null
@@ -842,6 +895,29 @@ fun EliteWorkspace(
                         isMusicActive = musicState.isActive,
                         isMusicPlaying = musicState.isPlaying,
                         hasUnreadAiMessage = hasUnreadAiMessage,
+                        isFloatingLogoEnabled = isFloatingBubbleEnabled,
+                        onToggleFloatingLogo = {
+                            if (isFloatingBubbleEnabled) {
+                                eliteViewModel.setOverlayBubbleEnabled(false)
+                                FloatingCreateService.stopBubble(context)
+                                showBanner("Floating E Logo OFF")
+                            } else if (FloatingCreateService.canDrawOverlay(context)) {
+                                eliteViewModel.setOverlayBubbleEnabled(true)
+                                FloatingCreateService.startBubble(context)
+                                showBanner("Floating E Logo ON")
+                            } else {
+                                pendingEnableFloatingLogo = true
+                                val permIntent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { overlayPermissionLauncher.launch(permIntent) }
+                                    .onFailure {
+                                        pendingEnableFloatingLogo = false
+                                        showBanner("Enable Draw Over Other Apps in Settings")
+                                    }
+                            }
+                        },
                         onLogoFiveTapped = {
                             runCatching { focusManager.clearFocus(force = true) }
                             runCatching { keyboardController?.hide() }
@@ -910,6 +986,7 @@ fun EliteWorkspace(
                                 manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
                             }
                             manager.prepareForMultiAccountBatch()
+                            FloatingCreateService.markCreationStarted()
                             eliteViewModel.startAutoCreate(
                                 onResumeExisting = {
                                     manager.resumeFacebookAutoCreate()
@@ -918,6 +995,7 @@ fun EliteWorkspace(
                                 onSlotSessionReady = onSlotSessionReadyCallback,
                                 onSlotOtpReceived = onSlotOtpReceivedCallback,
                                 onFallbackError = { errMsg ->
+                                    FloatingCreateService.markCreationError()
                                     eliteViewModel.reportSlotError(0, "Cannot Start", errMsg)
                                     showBanner(errMsg)
                                     showRangesSheet = true
@@ -925,6 +1003,7 @@ fun EliteWorkspace(
                             )
                         },
                         onStopAutoCreate = {
+                            FloatingCreateService.markCreationStopped()
                             eliteViewModel.cancelActiveNumber()
                             manager.clearAutoCreateTargets()
                             showBanner("Stopped creation • Created IDs still receive live OTPs")
@@ -993,7 +1072,11 @@ fun EliteWorkspace(
                                             ) {
                                                 Text(
                                                     text = if (slotOtp.isNotBlank()) "FB #${idx + 1} • $slotOtp" else "FB #${idx + 1}",
-                                                    color = if (slotOtp.isNotBlank()) EmeraldBright else if (selected) PureWhite else SoftGray,
+                                                    color = when {
+                                                        slotOtp.isNotBlank() -> MintNeon
+                                                        selected -> GoldSpark
+                                                        else -> SkyIce
+                                                    },
                                                     fontFamily = MonoFontFamily,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold
@@ -1225,7 +1308,11 @@ fun EliteWorkspace(
                     )
                     Text(
                         text = text,
-                        color = PureWhite,
+                        color = when {
+                            isErr -> PeachWarm
+                            isOk -> MintNeon
+                            else -> SkyIce
+                        },
                         fontFamily = BodyFontFamily,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1759,13 +1846,13 @@ private fun LoginModeOverlay(
                     Icon(
                         imageVector = Icons.Default.WifiOff,
                         contentDescription = "Connection Error",
-                        tint = SoftGray,
+                        tint = CoralPink,
                         modifier = Modifier.size(36.dp)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Connection failed",
-                        color = PureWhite,
+                        color = GoldSpark,
                         fontFamily = DisplayFontFamily,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -1773,7 +1860,7 @@ private fun LoginModeOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = errorText,
-                        color = SoftGray,
+                        color = SkyIce,
                         fontFamily = BodyFontFamily,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
@@ -1787,7 +1874,7 @@ private fun LoginModeOverlay(
                         Text(
                             "Retry",
                             color = PureWhite,
-                            fontFamily = BodyFontFamily,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
