@@ -714,19 +714,22 @@ fun EliteWorkspace(
             eliteViewModel.updateSlotPhase(paneIdx, phase)
         }
         eliteViewModel.onCreatedNumberCopied = { copiedNum ->
+            FloatingCreateService.markCreationDone(copiedNum)
             showBanner("Copied created number $copiedNum ✓")
-            FloatingCreateService.markCreationDone()
         }
-        eliteViewModel.onAutoStoppedAfterCreation = { createdCount, reason ->
+        eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
             manager.stopAutoCreateAutomationOnly()
-            showBanner(reason)
-            if (createdCount > 0) {
-                FloatingCreateService.markCreationDone()
-            } else {
+            if (FloatingCreateService.isCreatingState()) {
                 FloatingCreateService.markCreationIdle()
             }
+            showBanner(reason)
         }
         FloatingCreateService.onBubbleTapHandler = {
+            val targetCount = sanitizeAccountCount(eliteViewModel.batchAccountCount.value)
+            if (manager.accountCount != targetCount) {
+                manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
+            }
+            manager.prepareForMultiAccountBatch()
             eliteViewModel.startSingleFromFloatingBubble(
                 onSlotSessionReady = onSlotSessionReadyCallback,
                 onSlotOtpReceived = onSlotOtpReceivedCallback,

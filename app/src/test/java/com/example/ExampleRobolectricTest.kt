@@ -388,4 +388,39 @@ class ExampleRobolectricTest {
         val states = com.example.service.BubbleVisualState.entries.map { it.name }
         assertEquals(listOf("IDLE", "CREATING", "DONE"), states)
     }
+
+    @Test
+    fun `switching to source 2 and 3 does not reset back to source 1 when reading active range`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = EliteViewModel(
+            localStore = LocalEliteStore(context),
+            arzenApi = com.example.data.ArzenSmsApi(),
+            smsLyticApi = com.example.data.SmsLyticApi(),
+            cloud2009Api = com.example.data.Cloud2009Api(),
+            appContext = context
+        )
+        val source1Range = FacebookRangeItem(
+            range = "22507XXXX",
+            prefix = "22507",
+            country = "Ivory Coast",
+            dial = "+225",
+            count = 10,
+            lastAt = 1_800_000_000L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇨🇮"
+        )
+        vm.selectFacebookRange(0, source1Range)
+        assertEquals(0, vm.selectedPanel.value)
+
+        // Switching to Source 2 and reading activeSelectedRange must stay on Source 2
+        vm.selectPanel(1)
+        assertEquals("22507XXXX", vm.activeSelectedRange()?.range)
+        assertEquals(1, vm.selectedPanel.value)
+
+        // Switching to Source 3 and reading activeSelectedRange must stay on Source 3
+        vm.selectPanel(2)
+        assertEquals("22507XXXX", vm.activeSelectedRange()?.range)
+        assertEquals(2, vm.selectedPanel.value)
+    }
 }

@@ -163,6 +163,7 @@ class EliteViewModel(
 
     private val _selectedPanel = MutableStateFlow(0) // 0 = Source 1, 1 = Source 2, 2 = Source 3
     val selectedPanel: StateFlow<Int> = _selectedPanel.asStateFlow()
+    private var lastSelectedRangePanel: Int = 0
 
     fun selectPanel(panel: Int) {
         _selectedPanel.value = panel.coerceIn(0, 2)
@@ -319,6 +320,16 @@ class EliteViewModel(
     }
 
     init {
+        localStore.loadActiveSelectedRange()?.let { (savedPanel, savedItem) ->
+            val cleanPanel = savedPanel.coerceIn(0, 2)
+            lastSelectedRangePanel = cleanPanel
+            _selectedPanel.value = cleanPanel
+            when (cleanPanel) {
+                1 -> _smsLyticRangesState.update { it.copy(selectedRange = savedItem) }
+                2 -> _cloud2009RangesState.update { it.copy(selectedRange = savedItem) }
+                else -> _rangesState.update { it.copy(selectedRange = savedItem) }
+            }
+        }
         viewModelScope.launch(vmExceptionHandler) {
             runCatching {
                 OtpWatchService.liveOtpEvents.collect { evt ->
@@ -595,6 +606,7 @@ class EliteViewModel(
 
     fun selectFacebookRange(sourcePanel: Int, rangeItem: FacebookRangeItem) {
         val cleanPanel = sourcePanel.coerceIn(0, 2)
+        lastSelectedRangePanel = cleanPanel
         _selectedPanel.value = cleanPanel
         when (cleanPanel) {
             1 -> _smsLyticRangesState.update { it.copy(selectedRange = rangeItem) }
@@ -613,22 +625,20 @@ class EliteViewModel(
         )
     }
 
-    fun activeSelectedRange(): FacebookRangeItem? {
-        val mem = when (_selectedPanel.value) {
+    private fun activeSelectedPanelAndRange(): Pair<Int, FacebookRangeItem>? {
+        val preferred = lastSelectedRangePanel.coerceIn(0, 2)
+        val mem = when (preferred) {
             1 -> _smsLyticRangesState.value.selectedRange
             2 -> _cloud2009RangesState.value.selectedRange
             else -> _rangesState.value.selectedRange
         }
-        if (mem != null) return mem
+        if (mem != null) return preferred to mem
         val saved = localStore.loadActiveSelectedRange() ?: return null
-        val (savedPanel, savedItem) = saved
-        _selectedPanel.value = savedPanel
-        when (savedPanel) {
-            1 -> _smsLyticRangesState.update { it.copy(selectedRange = savedItem) }
-            2 -> _cloud2009RangesState.update { it.copy(selectedRange = savedItem) }
-            else -> _rangesState.update { it.copy(selectedRange = savedItem) }
-        }
-        return savedItem
+        return saved.first.coerceIn(0, 2) to saved.second
+    }
+
+    fun activeSelectedRange(): FacebookRangeItem? {
+        return activeSelectedPanelAndRange()?.second
     }
 
     var onCreatedNumberCopied: ((String) -> Unit)? = null
@@ -1491,8 +1501,8 @@ class EliteViewModel(
         onFallbackError: (String) -> Unit
     ) {
         activeSlotOtpCallback = onSlotOtpReceived
-        val chosen = activeSelectedRange()
-        if (chosen == null) {
+        val chosenPair = activeSelectedPanelAndRange()
+        if (chosenPair == null) {
             _autoCreateState.update {
                 it.copy(
                     isActive = false,
@@ -1512,8 +1522,9 @@ class EliteViewModel(
             onFallbackError("Please select a Country Range first!")
             return
         }
+        val (chosenPanel, chosen) = chosenPair
 
-        when (_selectedPanel.value) {
+        when (chosenPanel) {
             1 -> startSmsLyticAutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
             2 -> startCloud2009AutoCreateWithRange(chosen, runAutomation, onSlotSessionReady, onSlotOtpReceived)
             else -> {
@@ -1531,11 +1542,10 @@ class EliteViewModel(
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
         onFallbackError: (String) -> Unit
     ) {
-        val chosen = activeSelectedRange() ?: run {
+        val (panel, chosen) = activeSelectedPanelAndRange() ?: run {
             onFallbackError("Select a range in E lite first")
             return
         }
-        val panel = _selectedPanel.value.coerceIn(0, 2)
         if (panel == 0 && !arzenApi.isApiKeyConfigured()) {
             onFallbackError("Source 1 API key missing")
             return
@@ -1640,8 +1650,9 @@ class EliteViewModel(
         lastAutoSwapMsBySlot.clear()
         lastSwappedNoPlusBySlot.clear()
         checkLoopActiveBySlot.clear()
-        _selectedPanel.value = sourcePanel
-        localStore.saveActiveSelectedRange(sourcePanel, rangeItem)
+        lastSelectedRangePanel = sourcePanel.coerceIn(0, 2)
+        _selectedPanel.value = sourcePanel.coerceIn(0, 2)
+        localStore.saveActiveSelectedRange(sourcePanel.coerceIn(0, 2), rangeItem)
         activeSlotOtpCallback = onSlotOtpReceived
 
         val batchCount = sanitizeAccountCount(batchCountOverride ?: localStore.batchAccountCount.value)

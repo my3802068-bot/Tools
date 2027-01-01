@@ -33,25 +33,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.ArzenNumberData
-import com.example.data.ArzenSmsApi
-import com.example.data.Cloud2009Api
-import com.example.data.CountryFlagHelper
-import com.example.data.CreatedAccountRecord
 import com.example.data.LocalEliteStore
-import com.example.data.NumberHistoryEntry
-import com.example.data.SmsLyticApi
-import com.example.data.VirtualNameGenerator
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import kotlin.math.abs
@@ -82,18 +72,9 @@ class FloatingCreateService : Service() {
     private var explicitStopRequested = false
 
     private val localStore by lazy { LocalEliteStore.getInstance(applicationContext) }
-    private val arzenApi by lazy { ArzenSmsApi() }
-    private val smsLyticApi by lazy { SmsLyticApi() }
-    private val cloud2009Api by lazy { Cloud2009Api() }
 
     private val hideStatusRunnable = Runnable {
         statusPillView?.visibility = View.GONE
-    }
-
-    private val resetStuckCreatingRunnable = Runnable {
-        if (currentState == BubbleVisualState.CREATING) {
-            applyBubbleStateInternal(BubbleVisualState.IDLE)
-        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -132,10 +113,7 @@ class FloatingCreateService : Service() {
             return START_NOT_STICKY
         }
 
-        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
-        if (!isForegroundActive && startedAsForeground) {
-            startForegroundSafely()
-        } else if (!isForegroundActive) {
+        if (!isForegroundActive) {
             startForegroundSafely()
         }
 
@@ -181,7 +159,6 @@ class FloatingCreateService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep floating E logo alive even if user leaves app or swipes from recents
         if (!explicitStopRequested && canDrawOverlaysCompat(this)) {
             localStore.setOverlayBubbleEnabled(true)
             _isRunning.value = true
@@ -249,7 +226,7 @@ class FloatingCreateService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_elite)
             .setContentTitle("E⚡ Floating Logo Active")
-            .setContentText("Tap logo to create • Toggle off anytime from Settings")
+            .setContentText("Tap bubble to quick-create • Toggle off from Settings")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -484,7 +461,6 @@ class FloatingCreateService : Service() {
     private fun applyBubbleStateInternal(state: BubbleVisualState) {
         currentState = state
         mainHandler.post {
-            mainHandler.removeCallbacks(resetStuckCreatingRunnable)
             val bubble = bubbleView ?: return@post
             val letterTv = letterView ?: return@post
             val boltTv = boltView ?: return@post
@@ -509,7 +485,7 @@ class FloatingCreateService : Service() {
                     boltTv.visibility = View.VISIBLE
                 }
                 BubbleVisualState.CREATING -> {
-                    // Hide any pill so only "Create" and its warm color show right on the logo bubble
+                    // Show "Create" with warm Amber/Orange color directly inside the bubble (NO "Creating..." pill)
                     statusPillView?.visibility = View.GONE
                     mainHandler.removeCallbacks(hideStatusRunnable)
 
@@ -527,12 +503,9 @@ class FloatingCreateService : Service() {
                         letterTv.layoutParams = this
                     }
                     boltTv.visibility = View.GONE
-
-                    // Safety timeout so bubble never stays stuck in Create state on network drop
-                    mainHandler.postDelayed(resetStuckCreatingRunnable, 45_000L)
                 }
                 BubbleVisualState.DONE -> {
-                    // Distinct Emerald Green color when account creation finishes
+                    // Distinct Emerald Green color when creation completes
                     bubble.background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#047857"))
@@ -578,209 +551,22 @@ class FloatingCreateService : Service() {
     }
 
     private fun onBubbleTapped() {
-        val saved = localStore.loadActiveSelectedRange()
-        if (saved == null) {
-            showStatusInternal("Select range first", isHighlight = false, autoHideMs = 3000L)
+        val handler = onBubbleTapHandler
+        if (handler == null) {
+            showStatusInternal("Open E lite once", isHighlight = false, autoHideMs = 3000L)
             return
         }
-        if (currentState == BubbleVisualState.CREATING) {
-            return
-        }
-
-        // Switch logo immediately to "Create" + Amber/Orange color (NO "Creating..." pill text!)
         applyBubbleStateInternal(BubbleVisualState.CREATING)
-
-        val liveHandler = onBubbleTapHandler
-        if (liveHandler != null) {
-            val invokedOk = runCatching {
-                liveHandler.invoke()
-                true
-            }.getOrDefault(false)
-            if (invokedOk) {
-                return
-            }
-        }
-
-        // Background fallback: allocate real number directly, copy to clipboard, turn bubble Green, watch OTP
-        runDirectBackgroundCreate(saved.first, saved.second)
-    }
-
-    private fun runDirectBackgroundCreate(panel: Int, rangeItem: com.example.data.FacebookRangeItem) {
-        val password = localStore.customPassword.value
-        serviceScope.launch {
-            val allocated: ArzenNumberData? = try {
-                when (panel) {
-                    1 -> smsLyticApi.requestNumber(rangeItem.range).getOrNull()?.let { slNum ->
-                        val clean = slNum.noPlusNumber.filter { it.isDigit() }
-                        ArzenNumberData(
-                            id = slNum.id,
-                            number = slNum.number,
-                            fullNumber = slNum.fullNumber,
-                            nationalNumber = clean,
-                            noPlusNumber = clean,
-                            dial = slNum.dialCode,
-                            country = slNum.country,
-                            operator = slNum.operator,
-                            service = "Facebook",
-                            status = slNum.status,
-                            otp = slNum.otp,
-                            message = slNum.message,
-                            range = slNum.range,
-                            createdAt = System.currentTimeMillis() / 1000L,
-                            expiresAt = (System.currentTimeMillis() / 1000L) + 1200L
-                        )
-                    }
-                    2 -> cloud2009Api.requestNumber(rangeItem.range).getOrNull()?.let { slNum ->
-                        val clean = slNum.noPlusNumber.filter { it.isDigit() }
-                        ArzenNumberData(
-                            id = slNum.id,
-                            number = slNum.number,
-                            fullNumber = slNum.fullNumber,
-                            nationalNumber = clean,
-                            noPlusNumber = clean,
-                            dial = slNum.dialCode,
-                            country = slNum.country,
-                            operator = slNum.operator,
-                            service = "Facebook",
-                            status = slNum.status,
-                            otp = slNum.otp,
-                            message = slNum.message,
-                            range = slNum.range,
-                            createdAt = System.currentTimeMillis() / 1000L,
-                            expiresAt = (System.currentTimeMillis() / 1000L) + 1200L
-                        )
-                    }
-                    else -> {
-                        if (!arzenApi.isApiKeyConfigured()) null
-                        else arzenApi.requestFacebookNumber(rangeItem.range).getOrNull()
-                    }
-                }
-            } catch (_: Throwable) {
-                null
-            }
-
-            if (allocated == null || allocated.noPlusNumber.isBlank()) {
-                applyBubbleStateInternal(BubbleVisualState.IDLE)
-                showStatusInternal("No number • Retry", isHighlight = false, autoHideMs = 3000L)
-                return@launch
-            }
-
-            val identity = VirtualNameGenerator.generate(allocated.country.ifBlank { rangeItem.country })
-            val resolvedCountry = CountryFlagHelper.countryNameFor(allocated.country.ifBlank { rangeItem.country }, allocated.noPlusNumber)
-            val resolvedDial = allocated.dial.ifBlank { CountryFlagHelper.dialCodeFor(resolvedCountry, allocated.noPlusNumber) }
-            val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, resolvedDial.ifBlank { allocated.noPlusNumber })
-            val nowSec = System.currentTimeMillis() / 1000L
-
-            localStore.recordNumberHistory(
-                NumberHistoryEntry(
-                    id = "${panel}_${allocated.noPlusNumber}",
-                    number = allocated.fullNumber,
-                    country = resolvedCountry,
-                    dialCode = resolvedDial,
-                    flagEmoji = resolvedFlag,
-                    otp = allocated.otp,
-                    message = allocated.message,
-                    range = allocated.range.ifBlank { rangeItem.range },
-                    sourceLabel = "Source ${panel + 1}",
-                    timestampSec = nowSec
-                )
-            )
-            val dobStr = "%02d/%02d/%04d".format(identity.birthDay, identity.birthMonth, identity.birthYear)
-            localStore.recordCreatedAccount(
-                CreatedAccountRecord(
-                    id = "${panel}_${allocated.noPlusNumber}",
-                    slotNumber = 1,
-                    name = identity.fullName,
-                    dob = dobStr,
-                    gender = identity.gender,
-                    number = allocated.fullNumber,
-                    noPlusNumber = allocated.noPlusNumber,
-                    country = resolvedCountry,
-                    dialCode = resolvedDial,
-                    flagEmoji = resolvedFlag,
-                    password = password,
-                    otp = allocated.otp,
-                    status = "Waiting OTP",
-                    timestampSec = nowSec,
-                    expiresAtSec = nowSec + 1200L,
-                    numberId = allocated.id,
-                    sourcePanel = panel
-                )
-            )
-
-            mainHandler.post {
-                copyToClipboard("Created Account Number", allocated.fullNumber)
-            }
-            applyBubbleStateInternal(BubbleVisualState.DONE)
-
-            val startedWatcher = OtpWatchService.startWatching(
-                context = applicationContext,
-                numberId = allocated.id,
-                fullNumber = allocated.fullNumber,
-                noPlusNumber = allocated.noPlusNumber,
-                sourcePanel = panel,
-                range = allocated.range.ifBlank { rangeItem.range },
-                country = resolvedCountry,
-                dial = resolvedDial,
-                keepExisting = true,
-                expiresAtMs = (nowSec + 1200L) * 1000L,
-                fromForegroundService = true
-            )
-            if (!startedWatcher) {
-                pollOtpInlineFallback(
-                    numberId = allocated.id,
-                    fullNumber = allocated.fullNumber,
-                    noPlusNumber = allocated.noPlusNumber,
-                    sourcePanel = panel,
-                    createdAtSec = nowSec
-                )
-            }
-        }
-    }
-
-    private fun pollOtpInlineFallback(
-        numberId: Long,
-        fullNumber: String,
-        noPlusNumber: String,
-        sourcePanel: Int,
-        createdAtSec: Long
-    ) {
-        serviceScope.launch {
-            val deadlineMs = System.currentTimeMillis() + 1_200_000L
-            val minTs = (createdAtSec - 5L).coerceAtLeast(0L)
-            while (isActive && System.currentTimeMillis() < deadlineMs) {
-                val otpFound: String = try {
-                    when {
-                        sourcePanel == 0 && numberId > 0L -> {
-                            val updated = arzenApi.pollNumberOtp(numberId = numberId, waitSeconds = 6).getOrNull()
-                            updated?.otp?.ifBlank {
-                                Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
-                            }.orEmpty()
-                        }
-                        sourcePanel == 1 -> smsLyticApi.pollNumberOtp(noPlusNumber, waitSeconds = 8, emptySet(), minTs).getOrNull()?.otp.orEmpty()
-                        else -> cloud2009Api.pollNumberOtp(noPlusNumber, waitSeconds = 8, emptySet(), minTs).getOrNull()?.otp.orEmpty()
-                    }
-                } catch (_: Throwable) {
-                    ""
-                }
-                if (otpFound.isNotBlank()) {
-                    localStore.savePendingAutoCopyOtp(otpFound, fullNumber, alreadyCopied = false)
-                    localStore.updateCreatedAccountOtp(noPlusNumber, otpFound, "OTP Ready")
-                    mainHandler.post {
-                        copyToClipboard("Facebook OTP", otpFound)
-                    }
-                    showStatusInternal("OTP $otpFound ✓", isHighlight = true, autoHideMs = 6500L)
-                    return@launch
-                }
-                delay(120L)
-            }
+        runCatching { handler.invoke() }.onFailure {
+            applyBubbleStateInternal(BubbleVisualState.IDLE)
+            showStatusInternal("Tap failed • Retry", isHighlight = false, autoHideMs = 3000L)
         }
     }
 
     private fun observeOtpEvents() {
         serviceScope.launch {
             OtpWatchService.liveOtpEvents.collect { event ->
-                if (event.otp.isNotBlank()) {
+                if (event.otp.isNotBlank() && !isAppForeground(applicationContext)) {
                     mainHandler.post {
                         copyToClipboard("Facebook OTP", event.otp)
                     }
@@ -799,7 +585,6 @@ class FloatingCreateService : Service() {
 
     private fun removeOverlayView() {
         mainHandler.removeCallbacks(hideStatusRunnable)
-        mainHandler.removeCallbacks(resetStuckCreatingRunnable)
         val view = rootContainer
         if (view != null) {
             runCatching { windowManager?.removeView(view) }
@@ -846,13 +631,12 @@ class FloatingCreateService : Service() {
         const val EXTRA_STATUS_HIGHLIGHT = "extra_floating_status_highlight"
         const val EXTRA_CLEAR_BUSY = "extra_floating_clear_busy"
         const val EXTRA_VISUAL_STATE = "extra_floating_visual_state"
-        const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_fg"
-
-        @Volatile
-        var onBubbleTapHandler: (() -> Unit)? = null
 
         @Volatile
         private var activeInstance: WeakReference<FloatingCreateService>? = null
+
+        @Volatile
+        var onBubbleTapHandler: (() -> Unit)? = null
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -874,6 +658,48 @@ class FloatingCreateService : Service() {
             }.getOrDefault(false)
         }
 
+        fun isCreatingState(): Boolean {
+            return activeInstance?.get()?.currentState == BubbleVisualState.CREATING
+        }
+
+        fun markCreationDone(copiedNumber: String = "") {
+            val svc = activeInstance?.get() ?: return
+            svc.applyBubbleStateInternal(BubbleVisualState.DONE)
+            if (copiedNumber.isNotBlank()) {
+                svc.showStatusInternal("Copied $copiedNumber ✓", isHighlight = true, autoHideMs = 4500L)
+            }
+        }
+
+        fun markCreationIdle(statusText: String = "") {
+            val svc = activeInstance?.get() ?: return
+            svc.applyBubbleStateInternal(BubbleVisualState.IDLE)
+            if (statusText.isNotBlank()) {
+                svc.showStatusInternal(statusText, isHighlight = false, autoHideMs = 3500L)
+            }
+        }
+
+        fun setVisualState(context: Context, state: BubbleVisualState, statusText: String = "") {
+            val svc = activeInstance?.get()
+            if (svc != null) {
+                svc.applyBubbleStateInternal(state)
+                if (statusText.isNotBlank()) {
+                    svc.showStatusInternal(statusText, isHighlight = state == BubbleVisualState.DONE, autoHideMs = 4500L)
+                }
+                return
+            }
+            if (!_isRunning.value) return
+            runCatching {
+                val appCtx = context.applicationContext
+                appCtx.startService(
+                    Intent(appCtx, FloatingCreateService::class.java).apply {
+                        action = ACTION_SET_STATE
+                        putExtra(EXTRA_VISUAL_STATE, state.name)
+                        if (statusText.isNotBlank()) putExtra(EXTRA_STATUS_TEXT, statusText)
+                    }
+                )
+            }
+        }
+
         fun start(context: Context): Boolean {
             if (!canDrawOverlaysCompat(context)) return false
             val appCtx = context.applicationContext
@@ -886,10 +712,8 @@ class FloatingCreateService : Service() {
             return runCatching {
                 val intent = Intent(appCtx, FloatingCreateService::class.java).apply {
                     action = ACTION_START
-                    putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
                 }
                 if (isAppForeground(appCtx)) {
-                    // Use startService when Activity is foreground to avoid ForegroundServiceDidNotStartInTimeException
                     appCtx.startService(intent)
                 } else {
                     ContextCompat.startForegroundService(appCtx, intent)
@@ -918,58 +742,6 @@ class FloatingCreateService : Service() {
                     action = ACTION_STOP
                 }
                 appCtx.startService(intent)
-            }
-        }
-
-        fun setBubbleState(
-            state: BubbleVisualState,
-            statusPill: String? = null,
-            isHighlight: Boolean = (state == BubbleVisualState.DONE)
-        ) {
-            val inst = activeInstance?.get() ?: return
-            inst.applyBubbleStateInternal(state)
-            if (!statusPill.isNullOrBlank()) {
-                inst.showStatusInternal(
-                    text = statusPill,
-                    isHighlight = isHighlight,
-                    autoHideMs = if (isHighlight) 5500L else 3500L
-                )
-            }
-        }
-
-        fun markCreationDone() {
-            setBubbleState(BubbleVisualState.DONE)
-        }
-
-        fun markCreationIdle(errorPill: String? = null) {
-            setBubbleState(BubbleVisualState.IDLE, statusPill = errorPill, isHighlight = false)
-        }
-
-        fun updateStatus(
-            context: Context,
-            text: String,
-            isHighlight: Boolean = false,
-            clearBusy: Boolean = false
-        ) {
-            val inst = activeInstance?.get()
-            if (inst != null) {
-                if (clearBusy) {
-                    inst.applyBubbleStateInternal(if (isHighlight) BubbleVisualState.DONE else BubbleVisualState.IDLE)
-                }
-                if (text.isNotBlank()) {
-                    inst.showStatusInternal(text, isHighlight = isHighlight, autoHideMs = if (isHighlight) 5500L else 3500L)
-                }
-                return
-            }
-            if (!_isRunning.value) return
-            runCatching {
-                val intent = Intent(context.applicationContext, FloatingCreateService::class.java).apply {
-                    action = ACTION_UPDATE_STATUS
-                    putExtra(EXTRA_STATUS_TEXT, text)
-                    putExtra(EXTRA_STATUS_HIGHLIGHT, isHighlight)
-                    putExtra(EXTRA_CLEAR_BUSY, clearBusy)
-                }
-                context.applicationContext.startService(intent)
             }
         }
     }
