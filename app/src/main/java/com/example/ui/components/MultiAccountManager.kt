@@ -2451,19 +2451,21 @@ class MultiAccountManager(
                 }
 
                 function clickButtonByLabels(labels, exactOnly) {
-                    var candidates = document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a[role="button"], a, div[tabindex="0"], span[tabindex="0"]');
-                    for (var l = 0; l < labels.length; l++) {
-                        var needle = labels[l].toLowerCase();
-                        for (var i = 0; i < candidates.length; i++) {
-                            var el = candidates[i];
-                            if (!isVisibleEl(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
-                            var txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                            if (!txt) continue;
-                            if (exactOnly ? (txt === needle) : (txt === needle || txt.indexOf(needle) !== -1)) {
-                                return clickElementSafely(el);
+                    try {
+                        var candidates = document.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"], a[role="button"], a, div[tabindex="0"], span[tabindex="0"]');
+                        for (var l = 0; l < labels.length; l++) {
+                            var needle = labels[l].toLowerCase();
+                            for (var i = 0; i < candidates.length; i++) {
+                                var el = candidates[i];
+                                if (!isVisibleEl(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+                                var txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                                if (!txt) continue;
+                                if (exactOnly ? (txt === needle) : (txt === needle || txt.indexOf(needle) !== -1)) {
+                                    return clickElementSafely(el);
+                                }
                             }
                         }
-                    }
+                    } catch (e) {}
                     return false;
                 }
 
