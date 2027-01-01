@@ -2966,16 +2966,18 @@ class MultiAccountManager(
 
                         // 0. If post-submit number confirmation or SMS method prompt is visible, select SMS & continue so OTP is dispatched
                         if (!firstInput && !lastInput && !passInput && !phoneInput && needsSmsTriggerPrompt && canRunStep('step_confirm_sms')) {
-                            reportPhase('Requesting SMS OTP...');
-                            var smsRadio = document.querySelector('input[type="radio"][value*="sms" i], input[type="radio"][value*="phone" i]');
-                            if (smsRadio && !smsRadio.checked) {
-                                smsRadio.checked = true;
-                                clickElementSafely(smsRadio);
-                                smsRadio.dispatchEvent(new Event('change', { bubbles: true }));
-                            } else {
-                                clickButtonByLabels(['text message (sms)', 'send code via sms', 'confirm by sms'], false);
-                            }
-                            clickButtonByLabels(['yes, continue', 'yes', 'send code', 'send sms', 'continue', 'confirm', 'ok'], false);
+                            try {
+                                reportPhase('Requesting SMS OTP...');
+                                var smsRadio = document.querySelector('input[type="radio"][value*="sms" i], input[type="radio"][value*="phone" i], input[type="radio"][id*="sms" i]');
+                                if (smsRadio && !smsRadio.checked) {
+                                    smsRadio.checked = true;
+                                    clickElementSafely(smsRadio);
+                                    try { smsRadio.dispatchEvent(new Event('change', { bubbles: true })); } catch (ce) {}
+                                } else {
+                                    clickButtonByLabels(['text message (sms)', 'send code via sms', 'confirm by sms', 'sms'], false);
+                                }
+                                clickButtonByLabels(['yes, continue', 'yes', 'send code', 'send sms', 'continue', 'confirm', 'ok'], false);
+                            } catch (se) {}
                             return;
                         }
 
