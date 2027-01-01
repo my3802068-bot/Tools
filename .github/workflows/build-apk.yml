@@ -161,6 +161,8 @@ jobs:
           set -e
           if [ "$STATUS" -ne 0 ]; then
             echo "================ FAILURE SUMMARY ================"
+            echo "---------------- KOTLIN ERRORS ------------------"
+            grep -E "^e: |^\s*e: " /tmp/gradle-build.log | head -n 40 || true
             awk '/^\* What went wrong:/,/^\* Try:/' /tmp/gradle-build.log | head -n 40
             echo "---------------- ROOT CAUSES --------------------"
             grep -E "Caused by:|Execution failed for task|ERROR:|Exception:" /tmp/gradle-build.log | head -n 30
@@ -168,6 +170,7 @@ jobs:
             {
               echo "### Build Failure Details"
               echo '```'
+              grep -E "^e: |^\s*e: " /tmp/gradle-build.log | head -n 40 || true
               awk '/^\* What went wrong:/,/^\* Try:/' /tmp/gradle-build.log | head -n 40
               grep -E "Caused by:|Execution failed for task" /tmp/gradle-build.log | head -n 20
               echo '```'
