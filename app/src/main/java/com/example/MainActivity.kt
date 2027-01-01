@@ -614,6 +614,12 @@ fun EliteWorkspace(
                         manager.copyPlainText("Facebook OTP", pendingOtp)
                         showBanner("OTP $pendingOtp auto-copied for $pendingNum")
                     }
+                    if (LocalEliteStore.getInstance(context).isOverlayBubbleEnabled() &&
+                        FloatingCreateService.canDrawOverlaysCompat(context) &&
+                        !FloatingCreateService.isRunning.value
+                    ) {
+                        FloatingCreateService.start(context)
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     if (isCreationActiveNow) {
@@ -709,23 +715,15 @@ fun EliteWorkspace(
         }
         eliteViewModel.onCreatedNumberCopied = { copiedNum ->
             showBanner("Copied created number $copiedNum ✓")
-            FloatingCreateService.updateStatus(
-                context = context,
-                text = "Copied $copiedNum ✓",
-                isHighlight = true,
-                clearBusy = true
-            )
+            FloatingCreateService.markCreationDone()
         }
         eliteViewModel.onAutoStoppedAfterCreation = { createdCount, reason ->
             manager.stopAutoCreateAutomationOnly()
             showBanner(reason)
-            if (createdCount == 0) {
-                FloatingCreateService.updateStatus(
-                    context = context,
-                    text = "Stopped • Try again",
-                    isHighlight = false,
-                    clearBusy = true
-                )
+            if (createdCount > 0) {
+                FloatingCreateService.markCreationDone()
+            } else {
+                FloatingCreateService.markCreationIdle()
             }
         }
         FloatingCreateService.onBubbleTapHandler = {
@@ -733,12 +731,7 @@ fun EliteWorkspace(
                 onSlotSessionReady = onSlotSessionReadyCallback,
                 onSlotOtpReceived = onSlotOtpReceivedCallback,
                 onFallbackError = { errMsg ->
-                    FloatingCreateService.updateStatus(
-                        context = context,
-                        text = errMsg,
-                        isHighlight = false,
-                        clearBusy = true
-                    )
+                    FloatingCreateService.markCreationIdle(errMsg)
                     showBanner(errMsg)
                 }
             )
@@ -887,12 +880,15 @@ fun EliteWorkspace(
                         },
                         isFloatingLogoEnabled = isFloatingLogoRunning,
                         onToggleFloatingLogo = {
-                            if (isFloatingLogoRunning) {
+                            if (FloatingCreateService.isRunning.value) {
                                 FloatingCreateService.stop(context)
-                                showBanner("Floating E⚡ logo hidden")
+                                showBanner("Floating E logo hidden")
                             } else if (FloatingCreateService.canDrawOverlaysCompat(context)) {
-                                FloatingCreateService.start(context)
-                                showBanner("Floating E⚡ logo active — drag anywhere!")
+                                val started = FloatingCreateService.start(context)
+                                showBanner(
+                                    if (started) "Floating E logo ON"
+                                    else "Allow 'Display over other apps' first"
+                                )
                             } else {
                                 val overlayIntent = Intent(
                                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,

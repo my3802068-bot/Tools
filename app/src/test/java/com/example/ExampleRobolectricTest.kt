@@ -375,4 +375,17 @@ class ExampleRobolectricTest {
         assertEquals("88017XXXX", reloaded.second.range)
         assertEquals("Bangladesh", reloaded.second.country)
     }
+
+    @Test
+    fun `overlay bubble toggle persists cleanly and visual states cover idle creating done`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        store.setOverlayBubbleEnabled(true)
+        assertTrue(LocalEliteStore(context).isOverlayBubbleEnabled())
+        store.setOverlayBubbleEnabled(false)
+        assertFalse(LocalEliteStore(context).isOverlayBubbleEnabled())
+
+        val states = com.example.service.BubbleVisualState.entries.map { it.name }
+        assertEquals(listOf("IDLE", "CREATING", "DONE"), states)
+    }
 }

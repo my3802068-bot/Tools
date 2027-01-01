@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -46,11 +47,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 import kotlin.math.abs
+
+enum class BubbleVisualState {
+    IDLE,
+    CREATING,
+    DONE
+}
 
 class FloatingCreateService : Service() {
 
@@ -61,11 +71,15 @@ class FloatingCreateService : Service() {
     private var windowManager: WindowManager? = null
     private var rootContainer: LinearLayout? = null
     private var bubbleView: FrameLayout? = null
+    private var letterView: TextView? = null
+    private var boltView: TextView? = null
     private var statusPillView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isForegroundActive = false
-    private var isCreatingNow = false
+    @Volatile
+    private var currentState: BubbleVisualState = BubbleVisualState.IDLE
     private var isBubbleOnRight = true
+    private var explicitStopRequested = false
 
     private val localStore by lazy { LocalEliteStore.getInstance(applicationContext) }
     private val arzenApi by lazy { ArzenSmsApi() }
@@ -76,64 +90,108 @@ class FloatingCreateService : Service() {
         statusPillView?.visibility = View.GONE
     }
 
+    private val resetStuckCreatingRunnable = Runnable {
+        if (currentState == BubbleVisualState.CREATING) {
+            applyBubbleStateInternal(BubbleVisualState.IDLE)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = WeakReference(this)
+        explicitStopRequested = false
         ensureChannel()
+        if (!canDrawOverlaysCompat(this)) {
+            localStore.setOverlayBubbleEnabled(false)
+            _isRunning.value = false
+            startForegroundSafely()
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
         startForegroundSafely()
+        setupOverlayView()
+        observeOtpEvents()
+        _isRunning.value = true
+        localStore.setOverlayBubbleEnabled(true)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = WeakReference(this)
+        ensureChannel()
+        val action = intent?.action.orEmpty()
+        if (action == ACTION_STOP) {
+            explicitStopRequested = true
+            localStore.setOverlayBubbleEnabled(false)
+            _isRunning.value = false
+            removeOverlayView()
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
+        if (!isForegroundActive && startedAsForeground) {
+            startForegroundSafely()
+        } else if (!isForegroundActive) {
+            startForegroundSafely()
+        }
+
         if (!canDrawOverlaysCompat(this)) {
             localStore.setOverlayBubbleEnabled(false)
             _isRunning.value = false
             stopForegroundCompat()
             stopSelf()
-            return
+            return START_NOT_STICKY
         }
-        setupOverlayView()
-        observeOtpEvents()
-        _isRunning.value = true
-        localStore.setOverlayBubbleEnabled(true)
-        showStatusInternal("Tap E to create", isHighlight = false, autoHideMs = 2800L)
-    }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        if (!isForegroundActive) {
-            startForegroundSafely()
-        }
-        when (intent?.action) {
-            ACTION_STOP -> {
-                localStore.setOverlayBubbleEnabled(false)
-                removeOverlayView()
-                _isRunning.value = false
-                stopForegroundCompat()
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_UPDATE_STATUS -> {
-                val msg = intent.getStringExtra(EXTRA_STATUS_TEXT).orEmpty()
-                val highlight = intent.getBooleanExtra(EXTRA_STATUS_HIGHLIGHT, false)
-                val clearBusy = intent.getBooleanExtra(EXTRA_CLEAR_BUSY, false)
-                if (clearBusy) {
-                    isCreatingNow = false
-                    updateBubbleBadgeVisual(creating = false)
-                }
-                if (msg.isNotBlank()) {
-                    showStatusInternal(msg, isHighlight = highlight, autoHideMs = if (highlight) 6500L else 3800L)
-                }
-                return START_STICKY
-            }
-        }
-        if (rootContainer == null && canDrawOverlaysCompat(this)) {
+        if (rootContainer == null) {
             setupOverlayView()
         }
+
+        when (action) {
+            ACTION_SET_STATE -> {
+                val stateName = intent?.getStringExtra(EXTRA_VISUAL_STATE).orEmpty()
+                val nextState = runCatching { BubbleVisualState.valueOf(stateName) }.getOrNull()
+                    ?: BubbleVisualState.IDLE
+                applyBubbleStateInternal(nextState)
+                val pillMsg = intent?.getStringExtra(EXTRA_STATUS_TEXT).orEmpty()
+                if (pillMsg.isNotBlank()) {
+                    showStatusInternal(pillMsg, isHighlight = nextState == BubbleVisualState.DONE, autoHideMs = 4500L)
+                }
+            }
+            ACTION_UPDATE_STATUS -> {
+                val msg = intent?.getStringExtra(EXTRA_STATUS_TEXT).orEmpty()
+                val highlight = intent?.getBooleanExtra(EXTRA_STATUS_HIGHLIGHT, false) == true
+                val clearBusy = intent?.getBooleanExtra(EXTRA_CLEAR_BUSY, false) == true
+                if (clearBusy) {
+                    applyBubbleStateInternal(if (highlight) BubbleVisualState.DONE else BubbleVisualState.IDLE)
+                }
+                if (msg.isNotBlank()) {
+                    showStatusInternal(msg, isHighlight = highlight, autoHideMs = if (highlight) 5500L else 3500L)
+                }
+            }
+        }
+
         _isRunning.value = true
+        localStore.setOverlayBubbleEnabled(true)
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep floating E logo alive even if user leaves app or swipes from recents
+        if (!explicitStopRequested && canDrawOverlaysCompat(this)) {
+            localStore.setOverlayBubbleEnabled(true)
+            _isRunning.value = true
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun startForegroundSafely() {
         val notification = buildNotification()
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -144,23 +202,32 @@ class FloatingCreateService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             isForegroundActive = true
+        } catch (_: Throwable) {
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+                isForegroundActive = true
+            } catch (_: Throwable) {
+                isForegroundActive = false
+            }
         }
     }
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Floating E Logo Overlay",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps the draggable E⚡ quick-create logo ready over other apps"
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
+            runCatching {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    "Floating E Logo Overlay",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Keeps the draggable E⚡ quick-create logo active over other apps"
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(ch)
             }
-            nm.createNotificationChannel(ch)
         }
     }
 
@@ -182,7 +249,7 @@ class FloatingCreateService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_elite)
             .setContentTitle("E⚡ Floating Logo Active")
-            .setContentText("Tap bubble outside app to create & auto-copy number + OTP")
+            .setContentText("Tap logo to create • Toggle off anytime from Settings")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -203,16 +270,18 @@ class FloatingCreateService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupOverlayView() {
-        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val wm = applicationContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
         removeOverlayView()
 
-        val container = LinearLayout(this).apply {
+        val container = LinearLayout(applicationContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
 
-        val statusTv = TextView(this).apply {
+        val statusTv = TextView(applicationContext).apply {
             visibility = View.GONE
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -222,10 +291,9 @@ class FloatingCreateService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#E6111827"))
-                setStroke(dp(1), Color.parseColor("#8800D2FF"))
+                setColor(Color.parseColor("#F0064E3B"))
+                setStroke(dp(1), Color.parseColor("#FF34D399"))
             }
-            elevation = dp(6).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -235,25 +303,19 @@ class FloatingCreateService : Service() {
             }
         }
 
-        val bubble = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#00C6FF"), Color.parseColor("#7C3AED"))
-            ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(2), Color.parseColor("#E6FFFFFF"))
-            }
-            elevation = dp(10).toFloat()
+        val bubbleSizePx = dp(56)
+        val bubble = FrameLayout(applicationContext).apply {
+            layoutParams = LinearLayout.LayoutParams(bubbleSizePx, bubbleSizePx)
             contentDescription = "Floating E quick create button"
         }
 
-        val letterTv = TextView(this).apply {
+        val letterTv = TextView(applicationContext).apply {
             text = "E"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
+            maxLines = 1
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -262,9 +324,11 @@ class FloatingCreateService : Service() {
             }
         }
 
-        val boltTv = TextView(this).apply {
+        val boltTv = TextView(applicationContext).apply {
             text = "⚡"
+            setTextColor(Color.parseColor("#FDE68A"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -296,12 +360,12 @@ class FloatingCreateService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (screenWidth - dp(62)).coerceAtLeast(0)
-            y = (screenHeight / 3).coerceAtLeast(dp(80))
+            x = (screenWidth - bubbleSizePx - dp(10)).coerceAtLeast(dp(8))
+            y = (screenHeight / 3).coerceIn(dp(72), (screenHeight - dp(160)).coerceAtLeast(dp(72)))
         }
 
         val touchSlop = dp(10)
@@ -310,81 +374,89 @@ class FloatingCreateService : Service() {
         var downRawX = 0f
         var downRawY = 0f
         var moved = false
-        var longPressTriggered = false
-
-        val longPressRunnable = Runnable {
-            if (!moved) {
-                longPressTriggered = true
-                localStore.setOverlayBubbleEnabled(false)
-                removeOverlayView()
-                _isRunning.value = false
-                stopForegroundCompat()
-                stopSelf()
-            }
-        }
 
         bubble.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    moved = false
-                    longPressTriggered = false
-                    bubble.scaleX = 0.93f
-                    bubble.scaleY = 0.93f
-                    mainHandler.postDelayed(longPressRunnable, 950L)
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downRawX).toInt()
-                    val dy = (event.rawY - downRawY).toInt()
-                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
-                        moved = true
-                        mainHandler.removeCallbacks(longPressRunnable)
+            try {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        downRawX = event.rawX
+                        downRawY = event.rawY
+                        moved = false
+                        bubble.scaleX = 0.92f
+                        bubble.scaleY = 0.92f
+                        true
                     }
-                    params.x = (initialX + dx).coerceIn(0, (resources.displayMetrics.widthPixels - dp(54)).coerceAtLeast(0))
-                    params.y = (initialY + dy).coerceIn(dp(24), (resources.displayMetrics.heightPixels - dp(96)).coerceAtLeast(dp(40)))
-                    runCatching { wm.updateViewLayout(container, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    mainHandler.removeCallbacks(longPressRunnable)
-                    bubble.scaleX = 1f
-                    bubble.scaleY = 1f
-                    if (longPressTriggered) {
-                        return@setOnTouchListener true
-                    }
-                    if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
-                        onBubbleTapped()
-                    } else {
-                        val widthNow = resources.displayMetrics.widthPixels
-                        val mid = params.x + dp(27)
-                        isBubbleOnRight = mid >= widthNow / 2
-                        params.x = if (isBubbleOnRight) {
-                            (widthNow - dp(62)).coerceAtLeast(0)
-                        } else {
-                            dp(8)
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downRawX).toInt()
+                        val dy = (event.rawY - downRawY).toInt()
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                            moved = true
                         }
-                        reorderContainerForSide()
+                        val widthNow = resources.displayMetrics.widthPixels
+                        val heightNow = resources.displayMetrics.heightPixels
+                        params.x = (initialX + dx).coerceIn(dp(4), (widthNow - bubbleSizePx - dp(4)).coerceAtLeast(dp(4)))
+                        params.y = (initialY + dy).coerceIn(dp(36), (heightNow - bubbleSizePx - dp(64)).coerceAtLeast(dp(36)))
                         runCatching { wm.updateViewLayout(container, params) }
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_UP -> {
+                        bubble.scaleX = 1f
+                        bubble.scaleY = 1f
+                        if (!moved) {
+                            mainHandler.post { onBubbleTapped() }
+                        } else {
+                            val widthNow = resources.displayMetrics.widthPixels
+                            val newOnRight = (params.x + bubbleSizePx / 2) >= widthNow / 2
+                            val sideChanged = newOnRight != isBubbleOnRight
+                            isBubbleOnRight = newOnRight
+                            params.x = if (isBubbleOnRight) {
+                                (widthNow - bubbleSizePx - dp(10)).coerceAtLeast(dp(8))
+                            } else {
+                                dp(10)
+                            }
+                            runCatching { wm.updateViewLayout(container, params) }
+                            if (sideChanged) {
+                                mainHandler.post { reorderContainerForSide() }
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        bubble.scaleX = 1f
+                        bubble.scaleY = 1f
+                        true
+                    }
+                    else -> false
                 }
-                else -> false
+            } catch (_: Throwable) {
+                bubble.scaleX = 1f
+                bubble.scaleY = 1f
+                false
             }
         }
 
         statusPillView = statusTv
         bubbleView = bubble
+        letterView = letterTv
+        boltView = boltTv
         rootContainer = container
         layoutParams = params
 
-        runCatching {
+        applyBubbleStateInternal(currentState)
+
+        try {
             wm.addView(container, params)
-        }.onFailure {
+        } catch (_: Throwable) {
+            rootContainer = null
+            bubbleView = null
+            letterView = null
+            boltView = null
+            statusPillView = null
+            layoutParams = null
             _isRunning.value = false
+            localStore.setOverlayBubbleEnabled(false)
             stopSelf()
         }
     }
@@ -393,29 +465,92 @@ class FloatingCreateService : Service() {
         val container = rootContainer ?: return
         val statusTv = statusPillView ?: return
         val bubble = bubbleView ?: return
-        container.removeAllViews()
-        if (isBubbleOnRight) {
-            container.addView(statusTv)
-            container.addView(bubble)
-        } else {
-            container.addView(bubble)
-            container.addView(statusTv)
+        val wm = windowManager ?: return
+        val params = layoutParams ?: return
+        runCatching {
+            container.removeView(statusTv)
+            container.removeView(bubble)
+            if (isBubbleOnRight) {
+                container.addView(statusTv)
+                container.addView(bubble)
+            } else {
+                container.addView(bubble)
+                container.addView(statusTv)
+            }
+            wm.updateViewLayout(container, params)
         }
     }
 
-    private fun updateBubbleBadgeVisual(creating: Boolean) {
-        val bubble = bubbleView ?: return
-        val colors = if (creating) {
-            intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EC4899"))
-        } else {
-            intArrayOf(Color.parseColor("#00C6FF"), Color.parseColor("#7C3AED"))
-        }
-        bubble.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            colors
-        ).apply {
-            shape = GradientDrawable.OVAL
-            setStroke(dp(2), Color.parseColor("#E6FFFFFF"))
+    private fun applyBubbleStateInternal(state: BubbleVisualState) {
+        currentState = state
+        mainHandler.post {
+            mainHandler.removeCallbacks(resetStuckCreatingRunnable)
+            val bubble = bubbleView ?: return@post
+            val letterTv = letterView ?: return@post
+            val boltTv = boltView ?: return@post
+
+            when (state) {
+                BubbleVisualState.IDLE -> {
+                    bubble.background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.parseColor("#00C6FF"), Color.parseColor("#7C3AED"))
+                    ).apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(dp(2), Color.parseColor("#EBFFFFFF"))
+                    }
+                    letterTv.text = "E"
+                    letterTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+                    (letterTv.layoutParams as? FrameLayout.LayoutParams)?.apply {
+                        marginEnd = dp(5)
+                        letterTv.layoutParams = this
+                    }
+                    boltTv.text = "⚡"
+                    boltTv.setTextColor(Color.parseColor("#FDE68A"))
+                    boltTv.visibility = View.VISIBLE
+                }
+                BubbleVisualState.CREATING -> {
+                    // Hide any pill so only "Create" and its warm color show right on the logo bubble
+                    statusPillView?.visibility = View.GONE
+                    mainHandler.removeCallbacks(hideStatusRunnable)
+
+                    bubble.background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EA580C"))
+                    ).apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(dp(2), Color.parseColor("#FFFFF3C4"))
+                    }
+                    letterTv.text = "Create"
+                    letterTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    (letterTv.layoutParams as? FrameLayout.LayoutParams)?.apply {
+                        marginEnd = 0
+                        letterTv.layoutParams = this
+                    }
+                    boltTv.visibility = View.GONE
+
+                    // Safety timeout so bubble never stays stuck in Create state on network drop
+                    mainHandler.postDelayed(resetStuckCreatingRunnable, 45_000L)
+                }
+                BubbleVisualState.DONE -> {
+                    // Distinct Emerald Green color when account creation finishes
+                    bubble.background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#047857"))
+                    ).apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(dp(2), Color.parseColor("#D9FFFFFF"))
+                    }
+                    letterTv.text = "E"
+                    letterTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+                    (letterTv.layoutParams as? FrameLayout.LayoutParams)?.apply {
+                        marginEnd = dp(5)
+                        letterTv.layoutParams = this
+                    }
+                    boltTv.text = "✓"
+                    boltTv.setTextColor(Color.parseColor("#D1FAE5"))
+                    boltTv.visibility = View.VISIBLE
+                }
+            }
         }
     }
 
@@ -445,30 +580,33 @@ class FloatingCreateService : Service() {
     private fun onBubbleTapped() {
         val saved = localStore.loadActiveSelectedRange()
         if (saved == null) {
-            showStatusInternal("Select range in E lite first", isHighlight = false, autoHideMs = 4000L)
+            showStatusInternal("Select range first", isHighlight = false, autoHideMs = 3000L)
             return
         }
-        if (isCreatingNow) {
-            showStatusInternal("Creating already...", isHighlight = false, autoHideMs = 2500L)
+        if (currentState == BubbleVisualState.CREATING) {
             return
         }
+
+        // Switch logo immediately to "Create" + Amber/Orange color (NO "Creating..." pill text!)
+        applyBubbleStateInternal(BubbleVisualState.CREATING)
 
         val liveHandler = onBubbleTapHandler
         if (liveHandler != null) {
-            isCreatingNow = true
-            updateBubbleBadgeVisual(creating = true)
-            showStatusInternal("Creating ${saved.second.flagEmoji} ${saved.second.range}...", isHighlight = false, autoHideMs = 0L)
-            liveHandler.invoke()
-            return
+            val invokedOk = runCatching {
+                liveHandler.invoke()
+                true
+            }.getOrDefault(false)
+            if (invokedOk) {
+                return
+            }
         }
 
-        // Fallback when MainActivity was swiped away: still allocate real number, copy it, and watch OTP live!
-        isCreatingNow = true
-        updateBubbleBadgeVisual(creating = true)
-        showStatusInternal("Fetching number...", isHighlight = false, autoHideMs = 0L)
-        val (panel, rangeItem) = saved
-        val password = localStore.customPassword.value
+        // Background fallback: allocate real number directly, copy to clipboard, turn bubble Green, watch OTP
+        runDirectBackgroundCreate(saved.first, saved.second)
+    }
 
+    private fun runDirectBackgroundCreate(panel: Int, rangeItem: com.example.data.FacebookRangeItem) {
+        val password = localStore.customPassword.value
         serviceScope.launch {
             val allocated: ArzenNumberData? = try {
                 when (panel) {
@@ -522,11 +660,8 @@ class FloatingCreateService : Service() {
             }
 
             if (allocated == null || allocated.noPlusNumber.isBlank()) {
-                mainHandler.post {
-                    isCreatingNow = false
-                    updateBubbleBadgeVisual(creating = false)
-                    showStatusInternal("No number • Try again", isHighlight = false, autoHideMs = 4000L)
-                }
+                applyBubbleStateInternal(BubbleVisualState.IDLE)
+                showStatusInternal("No number • Retry", isHighlight = false, autoHideMs = 3000L)
                 return@launch
             }
 
@@ -573,7 +708,12 @@ class FloatingCreateService : Service() {
                 )
             )
 
-            OtpWatchService.startWatching(
+            mainHandler.post {
+                copyToClipboard("Created Account Number", allocated.fullNumber)
+            }
+            applyBubbleStateInternal(BubbleVisualState.DONE)
+
+            val startedWatcher = OtpWatchService.startWatching(
                 context = applicationContext,
                 numberId = allocated.id,
                 fullNumber = allocated.fullNumber,
@@ -586,12 +726,53 @@ class FloatingCreateService : Service() {
                 expiresAtMs = (nowSec + 1200L) * 1000L,
                 fromForegroundService = true
             )
+            if (!startedWatcher) {
+                pollOtpInlineFallback(
+                    numberId = allocated.id,
+                    fullNumber = allocated.fullNumber,
+                    noPlusNumber = allocated.noPlusNumber,
+                    sourcePanel = panel,
+                    createdAtSec = nowSec
+                )
+            }
+        }
+    }
 
-            mainHandler.post {
-                copyToClipboard("Created Account Number", allocated.fullNumber)
-                isCreatingNow = false
-                updateBubbleBadgeVisual(creating = false)
-                showStatusInternal("Copied ${allocated.fullNumber} ✓", isHighlight = true, autoHideMs = 6500L)
+    private fun pollOtpInlineFallback(
+        numberId: Long,
+        fullNumber: String,
+        noPlusNumber: String,
+        sourcePanel: Int,
+        createdAtSec: Long
+    ) {
+        serviceScope.launch {
+            val deadlineMs = System.currentTimeMillis() + 1_200_000L
+            val minTs = (createdAtSec - 5L).coerceAtLeast(0L)
+            while (isActive && System.currentTimeMillis() < deadlineMs) {
+                val otpFound: String = try {
+                    when {
+                        sourcePanel == 0 && numberId > 0L -> {
+                            val updated = arzenApi.pollNumberOtp(numberId = numberId, waitSeconds = 6).getOrNull()
+                            updated?.otp?.ifBlank {
+                                Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
+                            }.orEmpty()
+                        }
+                        sourcePanel == 1 -> smsLyticApi.pollNumberOtp(noPlusNumber, waitSeconds = 8, emptySet(), minTs).getOrNull()?.otp.orEmpty()
+                        else -> cloud2009Api.pollNumberOtp(noPlusNumber, waitSeconds = 8, emptySet(), minTs).getOrNull()?.otp.orEmpty()
+                    }
+                } catch (_: Throwable) {
+                    ""
+                }
+                if (otpFound.isNotBlank()) {
+                    localStore.savePendingAutoCopyOtp(otpFound, fullNumber, alreadyCopied = false)
+                    localStore.updateCreatedAccountOtp(noPlusNumber, otpFound, "OTP Ready")
+                    mainHandler.post {
+                        copyToClipboard("Facebook OTP", otpFound)
+                    }
+                    showStatusInternal("OTP $otpFound ✓", isHighlight = true, autoHideMs = 6500L)
+                    return@launch
+                }
+                delay(120L)
             }
         }
     }
@@ -602,8 +783,8 @@ class FloatingCreateService : Service() {
                 if (event.otp.isNotBlank()) {
                     mainHandler.post {
                         copyToClipboard("Facebook OTP", event.otp)
-                        showStatusInternal("OTP ${event.otp} copied ✓", isHighlight = true, autoHideMs = 8000L)
                     }
+                    showStatusInternal("OTP ${event.otp} ✓", isHighlight = true, autoHideMs = 6500L)
                 }
             }
         }
@@ -618,12 +799,15 @@ class FloatingCreateService : Service() {
 
     private fun removeOverlayView() {
         mainHandler.removeCallbacks(hideStatusRunnable)
+        mainHandler.removeCallbacks(resetStuckCreatingRunnable)
         val view = rootContainer
         if (view != null) {
             runCatching { windowManager?.removeView(view) }
         }
         rootContainer = null
         bubbleView = null
+        letterView = null
+        boltView = null
         statusPillView = null
         layoutParams = null
     }
@@ -643,6 +827,9 @@ class FloatingCreateService : Service() {
     override fun onDestroy() {
         removeOverlayView()
         runCatching { serviceScope.cancel() }
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
         _isRunning.value = false
         super.onDestroy()
     }
@@ -653,13 +840,19 @@ class FloatingCreateService : Service() {
 
         const val ACTION_START = "com.example.action.START_FLOATING_LOGO"
         const val ACTION_STOP = "com.example.action.STOP_FLOATING_LOGO"
+        const val ACTION_SET_STATE = "com.example.action.SET_FLOATING_LOGO_STATE"
         const val ACTION_UPDATE_STATUS = "com.example.action.UPDATE_FLOATING_LOGO_STATUS"
         const val EXTRA_STATUS_TEXT = "extra_floating_status_text"
         const val EXTRA_STATUS_HIGHLIGHT = "extra_floating_status_highlight"
         const val EXTRA_CLEAR_BUSY = "extra_floating_clear_busy"
+        const val EXTRA_VISUAL_STATE = "extra_floating_visual_state"
+        const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_fg"
 
         @Volatile
         var onBubbleTapHandler: (() -> Unit)? = null
+
+        @Volatile
+        private var activeInstance: WeakReference<FloatingCreateService>? = null
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -672,28 +865,84 @@ class FloatingCreateService : Service() {
             }
         }
 
+        private fun isAppForeground(context: Context): Boolean {
+            return runCatching {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val myPid = android.os.Process.myPid()
+                val proc = am?.runningAppProcesses?.firstOrNull { it.pid == myPid }
+                proc?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            }.getOrDefault(false)
+        }
+
         fun start(context: Context): Boolean {
             if (!canDrawOverlaysCompat(context)) return false
+            val appCtx = context.applicationContext
+            LocalEliteStore.getInstance(appCtx).setOverlayBubbleEnabled(true)
+            val existing = activeInstance?.get()
+            if (existing != null && existing.rootContainer != null) {
+                _isRunning.value = true
+                return true
+            }
             return runCatching {
-                val intent = Intent(context.applicationContext, FloatingCreateService::class.java).apply {
+                val intent = Intent(appCtx, FloatingCreateService::class.java).apply {
                     action = ACTION_START
+                    putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
                 }
-                if (_isRunning.value) {
-                    context.applicationContext.startService(intent)
+                if (isAppForeground(appCtx)) {
+                    // Use startService when Activity is foreground to avoid ForegroundServiceDidNotStartInTimeException
+                    appCtx.startService(intent)
                 } else {
-                    ContextCompat.startForegroundService(context.applicationContext, intent)
+                    ContextCompat.startForegroundService(appCtx, intent)
                 }
+                _isRunning.value = true
                 true
             }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
+            val appCtx = context.applicationContext
+            LocalEliteStore.getInstance(appCtx).setOverlayBubbleEnabled(false)
+            _isRunning.value = false
+            val existing = activeInstance?.get()
+            if (existing != null) {
+                existing.explicitStopRequested = true
+                existing.mainHandler.post {
+                    existing.removeOverlayView()
+                    existing.stopForegroundCompat()
+                    existing.stopSelf()
+                }
+                return
+            }
             runCatching {
-                val intent = Intent(context.applicationContext, FloatingCreateService::class.java).apply {
+                val intent = Intent(appCtx, FloatingCreateService::class.java).apply {
                     action = ACTION_STOP
                 }
-                context.applicationContext.startService(intent)
+                appCtx.startService(intent)
             }
+        }
+
+        fun setBubbleState(
+            state: BubbleVisualState,
+            statusPill: String? = null,
+            isHighlight: Boolean = (state == BubbleVisualState.DONE)
+        ) {
+            val inst = activeInstance?.get() ?: return
+            inst.applyBubbleStateInternal(state)
+            if (!statusPill.isNullOrBlank()) {
+                inst.showStatusInternal(
+                    text = statusPill,
+                    isHighlight = isHighlight,
+                    autoHideMs = if (isHighlight) 5500L else 3500L
+                )
+            }
+        }
+
+        fun markCreationDone() {
+            setBubbleState(BubbleVisualState.DONE)
+        }
+
+        fun markCreationIdle(errorPill: String? = null) {
+            setBubbleState(BubbleVisualState.IDLE, statusPill = errorPill, isHighlight = false)
         }
 
         fun updateStatus(
@@ -702,6 +951,16 @@ class FloatingCreateService : Service() {
             isHighlight: Boolean = false,
             clearBusy: Boolean = false
         ) {
+            val inst = activeInstance?.get()
+            if (inst != null) {
+                if (clearBusy) {
+                    inst.applyBubbleStateInternal(if (isHighlight) BubbleVisualState.DONE else BubbleVisualState.IDLE)
+                }
+                if (text.isNotBlank()) {
+                    inst.showStatusInternal(text, isHighlight = isHighlight, autoHideMs = if (isHighlight) 5500L else 3500L)
+                }
+                return
+            }
             if (!_isRunning.value) return
             runCatching {
                 val intent = Intent(context.applicationContext, FloatingCreateService::class.java).apply {

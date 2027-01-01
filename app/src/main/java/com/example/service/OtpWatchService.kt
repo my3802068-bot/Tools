@@ -279,7 +279,7 @@ class OtpWatchService : Service() {
             else -> "E lite Running • Background OTP Active"
         }
         val notification = buildWatchingNotification(title)
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID_WATCH,
@@ -290,6 +290,13 @@ class OtpWatchService : Service() {
                 startForeground(NOTIFICATION_ID_WATCH, notification)
             }
             isForegroundActive = true
+        } catch (_: Throwable) {
+            try {
+                startForeground(NOTIFICATION_ID_WATCH, notification)
+                isForegroundActive = true
+            } catch (_: Throwable) {
+                isForegroundActive = false
+            }
         }
     }
 
@@ -628,9 +635,8 @@ class OtpWatchService : Service() {
                 val myPid = android.os.Process.myPid()
                 val proc = am?.runningAppProcesses?.firstOrNull { it.pid == myPid }
                 val imp = proc?.importance ?: Int.MAX_VALUE
-                imp == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-                    imp == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-            }.getOrDefault(true)
+                imp == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            }.getOrDefault(false)
         }
 
         fun startWatching(
