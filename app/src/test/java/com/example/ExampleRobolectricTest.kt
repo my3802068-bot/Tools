@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ensureFirebaseAppStatus
 import com.example.data.ALLOWED_ACCOUNT_COUNTS
+import com.example.data.ArzenSmsApi
 import com.example.data.CountryFlagHelper
 import com.example.data.DEFAULT_CUSTOM_PASSWORD
 import com.example.data.FacebookRangeItem
@@ -310,5 +311,68 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val status = ensureFirebaseAppStatus(context)
         assertTrue("Expected Firebase ready, got: ${status.diagnostic}", status.ready)
+    }
+
+    @Test
+    fun `range recency tier pins 1 to 3 second hits above older high count ranges`() {
+        val nowSec = 1_800_000_000L
+        assertEquals(4, ArzenSmsApi.rangeRecencyTier(nowSec - 1L, nowSec))
+        assertEquals(4, ArzenSmsApi.rangeRecencyTier(nowSec - 3L, nowSec))
+        assertEquals(3, ArzenSmsApi.rangeRecencyTier(nowSec - 15L, nowSec))
+        assertEquals(2, ArzenSmsApi.rangeRecencyTier(nowSec - 45L, nowSec))
+        assertEquals(1, ArzenSmsApi.rangeRecencyTier(nowSec - 200L, nowSec))
+        assertEquals(0, ArzenSmsApi.rangeRecencyTier(nowSec - 900L, nowSec))
+
+        val staleHigh = FacebookRangeItem(
+            range = "237629XXX",
+            prefix = "237629",
+            country = "Cameroon",
+            dial = "+237",
+            count = 50,
+            lastAt = nowSec - 900L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇨🇲"
+        )
+        val liveTwoSec = FacebookRangeItem(
+            range = "22890XXX",
+            prefix = "22890",
+            country = "Togo",
+            dial = "+228",
+            count = 1,
+            lastAt = nowSec - 2L,
+            bulk = false,
+            isHot = false,
+            flagEmoji = "🇹🇬"
+        )
+        val sorted = listOf(staleHigh, liveTwoSec).sortedWith(
+            compareByDescending<FacebookRangeItem> { ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSec) }
+                .thenByDescending { it.lastAt }
+                .thenByDescending { it.count }
+        )
+        assertEquals("22890XXX", sorted.first().range)
+    }
+
+    @Test
+    fun `local store persists active selected range for floating E logo overlay`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = LocalEliteStore(context)
+        val item = FacebookRangeItem(
+            range = "88017XXXX",
+            prefix = "88017",
+            country = "Bangladesh",
+            dial = "+880",
+            count = 12,
+            lastAt = 1_800_000_000L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇧🇩"
+        )
+        store.saveActiveSelectedRange(sourcePanel = 1, rangeItem = item)
+        val reloaded = LocalEliteStore(context).loadActiveSelectedRange()
+        assertNotNull(reloaded)
+        assertEquals(1, reloaded!!.first)
+        assertEquals("88017XXXX", reloaded.second.range)
+        assertEquals("Bangladesh", reloaded.second.country)
     }
 }

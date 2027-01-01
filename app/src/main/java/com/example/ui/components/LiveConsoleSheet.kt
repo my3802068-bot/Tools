@@ -31,7 +31,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -371,13 +377,26 @@ fun LiveConsoleSheet(
                     )
                 }
             } else {
+                val nowSecState = remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        nowSecState.longValue = System.currentTimeMillis() / 1000L
+                        delay(1000L)
+                    }
+                }
+                val sortedHits = remember(currentState.hits) {
+                    currentState.hits.sortedByDescending { it.ts }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 330.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(currentState.hits, key = { idx, hit -> "${activePanel}_${idx}_${hit.id}_${hit.ts}_${hit.range}" }) { _, hit ->
+                    itemsIndexed(sortedHits, key = { idx, hit -> "${activePanel}_${idx}_${hit.id}_${hit.ts}_${hit.range}" }) { _, hit ->
+                        val ageSec = if (hit.ts > 0L) (nowSecState.longValue - hit.ts).coerceAtLeast(0L) else 0L
+                        val isUltraFresh = hit.ts > 0L && ageSec <= 5L
+                        val isRecent = hit.ts > 0L && ageSec in 6L..20L
                         val dialSeed = hit.dialCode.ifBlank { hit.range }
                         val resolvedCountry = CountryFlagHelper.countryNameFor(hit.country, dialSeed)
                         val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, dialSeed)
@@ -386,10 +405,15 @@ fun LiveConsoleSheet(
 
                         Surface(
                             shape = RoundedCornerShape(15.dp),
-                            color = ObsidianSurface,
+                            color = if (isUltraFresh) Color(0xFF0E231D) else ObsidianSurface,
                             border = BorderStroke(
-                                1.dp,
-                                if (hit.hitCount >= 2) SoftViolet.copy(alpha = 0.6f) else HairlineBorder
+                                if (isUltraFresh) 1.5.dp else 1.dp,
+                                when {
+                                    isUltraFresh -> EmeraldBright
+                                    isRecent -> AmberGold.copy(alpha = 0.75f)
+                                    hit.hitCount >= 2 -> SoftViolet.copy(alpha = 0.6f)
+                                    else -> HairlineBorder
+                                }
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -474,12 +498,33 @@ fun LiveConsoleSheet(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "• Facebook • ${formatUnixTime(hit.ts)}",
-                                                    color = EmeraldBright,
+                                                    text = "• ${formatRelativeAge(hit.ts, nowSecState.longValue)}",
+                                                    color = when {
+                                                        isUltraFresh -> EmeraldBright
+                                                        isRecent -> AmberSoft
+                                                        else -> SoftGray
+                                                    },
                                                     fontFamily = BodyFontFamily,
                                                     fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = if (isUltraFresh || isRecent) FontWeight.Bold else FontWeight.SemiBold
                                                 )
+                                                if (isUltraFresh) {
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = EmeraldSuccess.copy(alpha = 0.25f),
+                                                        border = BorderStroke(0.7.dp, EmeraldBright.copy(alpha = 0.7f))
+                                                    ) {
+                                                        Text(
+                                                            text = "⚡ LIVE",
+                                                            color = EmeraldBright,
+                                                            fontFamily = MonoFontFamily,
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -543,6 +588,18 @@ fun LiveConsoleSheet(
                 }
             }
         }
+    }
+}
+
+private fun formatRelativeAge(tsSeconds: Long, nowSec: Long): String {
+    if (tsSeconds <= 0L) return "just now"
+    val diff = (nowSec - tsSeconds).coerceAtLeast(0L)
+    return when {
+        diff <= 1L -> "⚡ 1s ago"
+        diff <= 5L -> "⚡ ${diff}s ago"
+        diff < 60L -> "${diff}s ago"
+        diff < 3600L -> "${diff / 60L}m ago"
+        else -> formatUnixTime(tsSeconds)
     }
 }
 

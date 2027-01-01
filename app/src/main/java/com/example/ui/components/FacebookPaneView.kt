@@ -348,11 +348,19 @@ fun FacebookPaneView(
                                     val code = error?.errorCode ?: 0
                                     val desc = error?.description?.toString().orEmpty()
                                     if (code == WebViewClient.ERROR_UNKNOWN ||
-                                        desc.contains("ERR_ABORTED", ignoreCase = true)
+                                        desc.contains("ERR_ABORTED", ignoreCase = true) ||
+                                        desc.contains("ERR_CACHE_MISS", ignoreCase = true) ||
+                                        desc.contains("ERR_CONNECTION_ABORTED", ignoreCase = true) ||
+                                        desc.contains("ERR_CONNECTION_RESET", ignoreCase = true)
                                     ) {
                                         return
                                     }
                                     if (request?.isForMainFrame == true) {
+                                        val isBgNetwork = desc.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) ||
+                                            desc.contains("ERR_NETWORK_CHANGED", ignoreCase = true)
+                                        if (isBgNetwork && manager.hasPendingOrActiveSession(paneIndex)) {
+                                            return
+                                        }
                                         val msg = desc.ifBlank { "Unable to connect to Facebook" }
                                         manager.paneErrors[paneIndex] = msg
                                         manager.reportConnectionErrorPhase(paneIndex, msg)

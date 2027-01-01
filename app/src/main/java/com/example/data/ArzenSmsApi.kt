@@ -78,9 +78,17 @@ class ArzenApiException(
 
 class ArzenSmsApi {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val longPollClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -103,7 +111,8 @@ class ArzenSmsApi {
         method: String,
         pathWithQuery: String,
         jsonBody: JSONObject? = null,
-        maxRetries: Int = 3
+        maxRetries: Int = 1,
+        useLongPollClient: Boolean = false
     ): Result<Any> = withContext(Dispatchers.IO) {
         val apiKey = getApiKeyOrNull()
             ?: return@withContext Result.failure(
@@ -113,6 +122,7 @@ class ArzenSmsApi {
                 )
             )
 
+        val httpClient = if (useLongPollClient) longPollClient else client
         var lastError: Exception? = null
         for (attempt in 0..maxRetries) {
             try {
@@ -129,11 +139,11 @@ class ArzenSmsApi {
                     requestBuilder.get()
                 }
 
-                client.newCall(requestBuilder.build()).execute().use { response ->
+                httpClient.newCall(requestBuilder.build()).execute().use { response ->
                     val raw = response.body?.string().orEmpty()
                     if (raw.isBlank()) {
                         if (response.code in listOf(429, 500, 502, 503, 504) && attempt < maxRetries) {
-                            delay((1L shl attempt) * 900L)
+                            delay(280L + attempt * 280L)
                             return@use
                         }
                         return@withContext Result.failure(
@@ -145,7 +155,7 @@ class ArzenSmsApi {
                         JSONObject(raw)
                     } catch (_: Throwable) {
                         if (response.code in listOf(429, 502, 503, 504) && attempt < maxRetries) {
-                            delay((1L shl attempt) * 1000L)
+                            delay(280L + attempt * 280L)
                             return@use
                         }
                         return@withContext Result.failure(
@@ -166,8 +176,8 @@ class ArzenSmsApi {
                     val retryAfter = errObj?.optInt("retry_after", 0) ?: 0
 
                     if (response.code in listOf(429, 500, 502, 503, 504) && attempt < maxRetries) {
-                        val waitSec = if (retryAfter > 0) retryAfter else (1 shl attempt)
-                        delay(waitSec.coerceAtMost(10) * 1000L)
+                        val waitMs = if (retryAfter > 0) (retryAfter.coerceAtMost(4) * 1000L) else 320L
+                        delay(waitMs)
                         return@use
                     }
 
@@ -176,7 +186,7 @@ class ArzenSmsApi {
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < maxRetries) {
-                    delay((1L shl attempt) * 900L)
+                    delay(260L + attempt * 260L)
                 }
             }
         }
@@ -333,10 +343,13 @@ class ArzenSmsApi {
             }
         }
 
-        // Sort: High OTP traffic & Hot ranges first, then by recency
+        // Sort: Ultra-fresh 1-3s / <=30s panel hits ALWAYS on top, then Hot & high traffic + recency
+        val nowSec = System.currentTimeMillis() / 1000L
         val sorted = mergedByPrefix.values.sortedWith(
-            compareByDescending<FacebookRangeItem> { it.count }
+            compareByDescending<FacebookRangeItem> { rangeRecencyTier(it.lastAt, nowSec) }
+                .thenByDescending { if (rangeRecencyTier(it.lastAt, nowSec) >= 2) it.lastAt else 0L }
                 .thenByDescending { it.isHot }
+                .thenByDescending { it.count }
                 .thenByDescending { it.lastAt }
         )
         Result.success(sorted)
@@ -429,8 +442,13 @@ class ArzenSmsApi {
         return Result.success(parsed)
     }
 
-    suspend fun pollNumberOtp(numberId: Long, waitSeconds: Int = 25): Result<ArzenNumberData> {
-        val res = executeCall("GET", "/numbers/$numberId?wait=$waitSeconds")
+    suspend fun pollNumberOtp(numberId: Long, waitSeconds: Int = 6): Result<ArzenNumberData> {
+        val res = executeCall(
+            method = "GET",
+            pathWithQuery = "/numbers/$numberId?wait=$waitSeconds",
+            maxRetries = 1,
+            useLongPollClient = waitSeconds >= 5
+        )
         val obj = res.getOrNull() as? JSONObject
             ?: return Result.failure(res.exceptionOrNull() ?: Exception("Failed to check OTP"))
         return Result.success(parseNumber(obj))
@@ -553,5 +571,17 @@ class ArzenSmsApi {
 
     companion object {
         private const val BASE_URL = "https://arzensms.com/api/v1"
+
+        fun rangeRecencyTier(lastAtSec: Long, nowSec: Long = System.currentTimeMillis() / 1000L): Int {
+            if (lastAtSec <= 0L) return 0
+            val age = (nowSec - lastAtSec).coerceAtLeast(0L)
+            return when {
+                age <= 5L -> 4   // Instant 1-3s (up to 5s buffer) live code
+                age <= 20L -> 3  // Very fresh <=20s live hit
+                age <= 60L -> 2  // Active within last minute
+                age <= 300L -> 1 // Active within last 5 minutes
+                else -> 0
+            }
+        }
     }
 }

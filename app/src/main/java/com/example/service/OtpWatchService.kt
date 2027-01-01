@@ -231,7 +231,7 @@ class OtpWatchService : Service() {
                 }.also { wakeLock = it }
             }
             if (!wl.isHeld) {
-                wl.acquire(1_260_000L)
+                wl.acquire(1_800_000L)
             }
         }
     }
@@ -309,7 +309,7 @@ class OtpWatchService : Service() {
         while (serviceScope.isActive && System.currentTimeMillis() < effectiveDeadlineMs) {
             try {
                 if (sourcePanel == 0 && numberId > 0L) {
-                    val updated = arzenApi.pollNumberOtp(numberId = numberId, waitSeconds = 12).getOrNull()
+                    val updated = arzenApi.pollNumberOtp(numberId = numberId, waitSeconds = 6).getOrNull()
                     if (updated != null) {
                         val extractedOtp = updated.otp.ifBlank {
                             Regex("""\b(\d{4,8})\b""").find(updated.message)?.groupValues?.getOrNull(1).orEmpty()
@@ -346,19 +346,19 @@ class OtpWatchService : Service() {
                             break
                         }
                     }
-                    delay(150L)
+                    delay(60L)
                 } else {
                     val updatedSl = if (sourcePanel == 1) {
                         smsLyticApi.pollNumberOtp(
                             numberWithoutPlus = noPlusNumber,
-                            waitSeconds = 15,
+                            waitSeconds = 8,
                             ignoreKeys = emptySet(),
                             minTimestampSec = minOtpTsSec
                         ).getOrNull()
                     } else {
                         cloud2009Api.pollNumberOtp(
                             numberWithoutPlus = noPlusNumber,
-                            waitSeconds = 15,
+                            waitSeconds = 8,
                             ignoreKeys = emptySet(),
                             minTimestampSec = minOtpTsSec
                         ).getOrNull()
@@ -381,10 +381,10 @@ class OtpWatchService : Service() {
                         )
                         return
                     }
-                    delay(150L)
+                    delay(60L)
                 }
             } catch (_: Throwable) {
-                delay(500L)
+                delay(220L)
             }
         }
         if (System.currentTimeMillis() >= effectiveDeadlineMs) {
@@ -487,12 +487,13 @@ class OtpWatchService : Service() {
                 enableVibration(false)
                 setShowBadge(false)
             }
+            runCatching { nm.deleteNotificationChannel("elite_otp_ready_v2") }
             val readyChannel = NotificationChannel(
                 CHANNEL_READY,
-                "OTP Received (Silent)",
-                NotificationManager.IMPORTANCE_LOW
+                "OTP Received (Instant)",
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Silently notifies and auto-copies your OTP as soon as it arrives"
+                description = "Shows and auto-copies your OTP immediately as soon as it arrives"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(true)
@@ -549,7 +550,7 @@ class OtpWatchService : Service() {
             .setVibrate(null)
             .setContentIntent(pi)
             .addAction(R.drawable.ic_stat_elite, "Copy $otp", pi)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         val notification = builder.build()
 
         runCatching {
@@ -585,7 +586,7 @@ class OtpWatchService : Service() {
 
     companion object {
         private const val CHANNEL_WATCH = "elite_otp_watch_v2"
-        private const val CHANNEL_READY = "elite_otp_ready_v2"
+        private const val CHANNEL_READY = "elite_otp_ready_v3"
         private const val NOTIFICATION_ID_WATCH = 4101
         private const val NOTIFICATION_ID_READY_BASE = 4200
 
@@ -642,9 +643,10 @@ class OtpWatchService : Service() {
             country: String,
             dial: String,
             keepExisting: Boolean = false,
-            expiresAtMs: Long = 0L
+            expiresAtMs: Long = 0L,
+            fromForegroundService: Boolean = false
         ): Boolean {
-            if (!_isRunning.value && !launchRequested && !isAppInForeground(context)) {
+            if (!fromForegroundService && !_isRunning.value && !launchRequested && !isAppInForeground(context)) {
                 return false
             }
             return runCatching {
@@ -672,8 +674,12 @@ class OtpWatchService : Service() {
             }.getOrDefault(false)
         }
 
-        fun startKeepAlive(context: Context, label: String): Boolean {
-            if (!_isRunning.value && !launchRequested && !isAppInForeground(context)) {
+        fun startKeepAlive(
+            context: Context,
+            label: String,
+            fromForegroundService: Boolean = false
+        ): Boolean {
+            if (!fromForegroundService && !_isRunning.value && !launchRequested && !isAppInForeground(context)) {
                 return false
             }
             return runCatching {

@@ -216,6 +216,56 @@ class LocalEliteStore(context: Context) {
         }
     }
 
+    fun saveActiveSelectedRange(sourcePanel: Int, rangeItem: FacebookRangeItem) {
+        val cleanPanel = sourcePanel.coerceIn(0, 2)
+        val obj = JSONObject().apply {
+            put("sourcePanel", cleanPanel)
+            put("range", rangeItem.range)
+            put("prefix", rangeItem.prefix)
+            put("country", rangeItem.country)
+            put("dial", rangeItem.dial)
+            put("count", rangeItem.count)
+            put("lastAt", rangeItem.lastAt)
+            put("bulk", rangeItem.bulk)
+            put("isHot", rangeItem.isHot)
+            put("flagEmoji", rangeItem.flagEmoji)
+        }
+        prefs.edit().putString(KEY_ACTIVE_SELECTED_RANGE, obj.toString()).apply()
+    }
+
+    fun loadActiveSelectedRange(): Pair<Int, FacebookRangeItem>? {
+        val raw = prefs.getString(KEY_ACTIVE_SELECTED_RANGE, null).orEmpty()
+        if (raw.isBlank()) return null
+        return try {
+            val obj = JSONObject(raw)
+            val rangeStr = obj.optString("range", "").trim()
+            if (rangeStr.isBlank()) return null
+            val panel = obj.optInt("sourcePanel", 0).coerceIn(0, 2)
+            val item = FacebookRangeItem(
+                range = rangeStr,
+                prefix = obj.optString("prefix", rangeStr.replace("X", "", ignoreCase = true)),
+                country = obj.optString("country", ""),
+                dial = obj.optString("dial", ""),
+                count = obj.optInt("count", 0),
+                lastAt = obj.optLong("lastAt", 0L),
+                bulk = obj.optBoolean("bulk", false),
+                isHot = obj.optBoolean("isHot", false),
+                flagEmoji = obj.optString("flagEmoji", "")
+            )
+            panel to item
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun setOverlayBubbleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OVERLAY_BUBBLE_ENABLED, enabled).apply()
+    }
+
+    fun isOverlayBubbleEnabled(): Boolean {
+        return prefs.getBoolean(KEY_OVERLAY_BUBBLE_ENABLED, false)
+    }
+
     private fun loadApprovedKeys(): List<ApprovedKeyEntry> {
         val raw = prefs.getString(KEY_APPROVED_KEYS, null).orEmpty()
         if (raw.isBlank()) return emptyList()
@@ -718,6 +768,8 @@ class LocalEliteStore(context: Context) {
         private const val KEY_LAST_USAGE_MS = "last_app_usage_ms_v1"
         private const val KEY_INACTIVITY_STAGE_SENT = "inactivity_stage_sent_v1"
         private const val KEY_SENT_NOTIF_TAGS = "sent_daily_holiday_notif_tags_v1"
+        private const val KEY_ACTIVE_SELECTED_RANGE = "active_selected_range_v1"
+        private const val KEY_OVERLAY_BUBBLE_ENABLED = "overlay_bubble_enabled_v1"
 
         @Volatile
         private var INSTANCE: LocalEliteStore? = null

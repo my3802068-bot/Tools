@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -599,6 +601,7 @@ class EliteViewModel(
             2 -> _cloud2009RangesState.update { it.copy(selectedRange = rangeItem) }
             else -> _rangesState.update { it.copy(selectedRange = rangeItem) }
         }
+        localStore.saveActiveSelectedRange(cleanPanel, rangeItem)
         val resolvedCountry = CountryFlagHelper.countryNameFor(rangeItem.country, rangeItem.dial.ifBlank { rangeItem.prefix })
         val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, rangeItem.dial.ifBlank { rangeItem.prefix })
         appendConsoleLog(
@@ -611,10 +614,99 @@ class EliteViewModel(
     }
 
     fun activeSelectedRange(): FacebookRangeItem? {
-        return when (_selectedPanel.value) {
+        val mem = when (_selectedPanel.value) {
             1 -> _smsLyticRangesState.value.selectedRange
             2 -> _cloud2009RangesState.value.selectedRange
             else -> _rangesState.value.selectedRange
+        }
+        if (mem != null) return mem
+        val saved = localStore.loadActiveSelectedRange() ?: return null
+        val (savedPanel, savedItem) = saved
+        _selectedPanel.value = savedPanel
+        when (savedPanel) {
+            1 -> _smsLyticRangesState.update { it.copy(selectedRange = savedItem) }
+            2 -> _cloud2009RangesState.update { it.copy(selectedRange = savedItem) }
+            else -> _rangesState.update { it.copy(selectedRange = savedItem) }
+        }
+        return savedItem
+    }
+
+    var onCreatedNumberCopied: ((String) -> Unit)? = null
+    private var activeBatchTargetCount: Int = 0
+
+    private fun copyCreatedNumberToClipboard(fullNumber: String) {
+        val clean = fullNumber.trim()
+        if (clean.isBlank()) return
+        appContext?.let { ctx ->
+            runCatching {
+                val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(ClipData.newPlainText("Created Account Number", clean))
+            }
+        }
+        onCreatedNumberCopied?.invoke(clean)
+    }
+
+    private fun sortRangesFreshFirst(list: List<FacebookRangeItem>): List<FacebookRangeItem> {
+        val nowSec = System.currentTimeMillis() / 1000L
+        return list.sortedWith(
+            compareByDescending<FacebookRangeItem> { ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSec) }
+                .thenByDescending { if (ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSec) >= 1) it.lastAt else 0L }
+                .thenByDescending { it.isHot }
+                .thenByDescending { it.count }
+                .thenByDescending { it.lastAt }
+        )
+    }
+
+    private fun mergeLiveConsoleHitsIntoRanges(sourcePanel: Int, hits: List<LiveConsoleHit>) {
+        if (hits.isEmpty()) return
+        val latestByRange = LinkedHashMap<String, LiveConsoleHit>()
+        hits.sortedByDescending { it.ts }.forEach { hit ->
+            val key = hit.range.trim()
+            if (key.isNotBlank() && !latestByRange.containsKey(key)) {
+                latestByRange[key] = hit
+            }
+        }
+        if (latestByRange.isEmpty()) return
+
+        fun applyMerge(stateFlow: MutableStateFlow<RangesUiState>) {
+            stateFlow.update { st ->
+                val byKey = LinkedHashMap<String, FacebookRangeItem>()
+                st.ranges.forEach { byKey[it.range.trim()] = it }
+                latestByRange.forEach { (key, hit) ->
+                    val existing = byKey[key]
+                    val resolvedCountry = CountryFlagHelper.countryNameFor(hit.country, hit.dialCode.ifBlank { key })
+                    val resolvedDial = hit.dialCode.ifBlank { CountryFlagHelper.dialCodeFor(resolvedCountry, key) }
+                    val resolvedFlag = CountryFlagHelper.flagFor(resolvedCountry, resolvedDial.ifBlank { key })
+                    if (existing != null) {
+                        val newestTs = maxOf(existing.lastAt, hit.ts)
+                        byKey[key] = existing.copy(
+                            lastAt = newestTs,
+                            count = maxOf(existing.count, hit.hitCount),
+                            isHot = true,
+                            flagEmoji = existing.flagEmoji.ifBlank { resolvedFlag }
+                        )
+                    } else {
+                        byKey[key] = FacebookRangeItem(
+                            range = key,
+                            prefix = key.replace("X", "", ignoreCase = true),
+                            country = resolvedCountry,
+                            dial = resolvedDial,
+                            count = hit.hitCount.coerceAtLeast(1),
+                            lastAt = hit.ts,
+                            bulk = false,
+                            isHot = true,
+                            flagEmoji = resolvedFlag
+                        )
+                    }
+                }
+                st.copy(ranges = sortRangesFreshFirst(byKey.values.toList()))
+            }
+        }
+
+        when (sourcePanel) {
+            1 -> applyMerge(_smsLyticRangesState)
+            2 -> applyMerge(_cloud2009RangesState)
+            else -> applyMerge(_rangesState)
         }
     }
 
@@ -792,7 +884,7 @@ class EliteViewModel(
             val result = arzenApi.fetchFacebookRanges()
             result.onSuccess { list ->
                 _rangesState.update {
-                    it.copy(isLoading = false, ranges = list, error = null)
+                    it.copy(isLoading = false, ranges = sortRangesFreshFirst(list), error = null)
                 }
             }.onFailure { err ->
                 _rangesState.update {
@@ -807,19 +899,21 @@ class EliteViewModel(
             _smsLyticRangesState.update { it.copy(isLoading = true, error = null) }
             val result = smsLyticApi.fetchActiveRanges()
             result.onSuccess { smsList ->
-                val mapped = smsList.map { sl ->
-                    FacebookRangeItem(
-                        range = sl.range,
-                        prefix = sl.range.replace("X", "", ignoreCase = true),
-                        country = sl.country,
-                        dial = sl.dialCode,
-                        count = sl.hits,
-                        lastAt = sl.lastAt,
-                        bulk = false,
-                        isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
-                        flagEmoji = sl.flagEmoji
-                    )
-                }.sortedWith(compareByDescending<FacebookRangeItem> { it.count }.thenByDescending { it.lastAt })
+                val mapped = sortRangesFreshFirst(
+                    smsList.map { sl ->
+                        FacebookRangeItem(
+                            range = sl.range,
+                            prefix = sl.range.replace("X", "", ignoreCase = true),
+                            country = sl.country,
+                            dial = sl.dialCode,
+                            count = sl.hits,
+                            lastAt = sl.lastAt,
+                            bulk = false,
+                            isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
+                            flagEmoji = sl.flagEmoji
+                        )
+                    }
+                )
                 _smsLyticRangesState.update {
                     it.copy(isLoading = false, ranges = mapped, error = null)
                 }
@@ -835,19 +929,21 @@ class EliteViewModel(
         viewModelScope.launch(vmExceptionHandler) {
             _cloud2009RangesState.update { it.copy(isLoading = true, error = null) }
             cloud2009Api.fetchActiveRanges().onSuccess { list ->
-                val mapped = list.map { sl ->
-                    FacebookRangeItem(
-                        range = sl.range,
-                        prefix = sl.range.replace("X", "", ignoreCase = true),
-                        country = sl.country,
-                        dial = sl.dialCode,
-                        count = sl.hits,
-                        lastAt = sl.lastAt,
-                        bulk = false,
-                        isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
-                        flagEmoji = sl.flagEmoji
-                    )
-                }.sortedWith(compareByDescending<FacebookRangeItem> { it.count }.thenByDescending { it.lastAt })
+                val mapped = sortRangesFreshFirst(
+                    list.map { sl ->
+                        FacebookRangeItem(
+                            range = sl.range,
+                            prefix = sl.range.replace("X", "", ignoreCase = true),
+                            country = sl.country,
+                            dial = sl.dialCode,
+                            count = sl.hits,
+                            lastAt = sl.lastAt,
+                            bulk = false,
+                            isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
+                            flagEmoji = sl.flagEmoji
+                        )
+                    }
+                )
                 _cloud2009RangesState.update { it.copy(isLoading = false, ranges = mapped, error = null) }
             }.onFailure { err ->
                 _cloud2009RangesState.update { it.copy(isLoading = false, error = err.message ?: "Failed to load Source 3 ranges") }
@@ -873,21 +969,23 @@ class EliteViewModel(
                 _consoleState.update { it.copy(isLoading = it.hits.isEmpty()) }
                 val res = arzenApi.fetchFacebookConsole(afterId = 0L)
                 res.onSuccess { snapshot ->
+                    val sortedHits = snapshot.hits.sortedByDescending { it.ts }
                     _consoleState.update {
                         it.copy(
                             isLoading = false,
-                            hits = snapshot.hits,
+                            hits = sortedHits,
                             perMin = snapshot.perMin,
                             totalHits = snapshot.total,
                             error = null
                         )
                     }
+                    mergeLiveConsoleHitsIntoRanges(0, sortedHits)
                 }.onFailure { err ->
                     _consoleState.update {
                         it.copy(isLoading = false, error = err.message ?: "Console fetch failed")
                     }
                 }
-                delay(4500L)
+                delay(1500L)
             }
         }
     }
@@ -902,15 +1000,17 @@ class EliteViewModel(
         viewModelScope.launch(vmExceptionHandler) {
             _consoleState.update { it.copy(isLoading = true, error = null) }
             arzenApi.fetchFacebookConsole(afterId = 0L).onSuccess { snapshot ->
+                val sortedHits = snapshot.hits.sortedByDescending { it.ts }
                 _consoleState.update {
                     it.copy(
                         isLoading = false,
-                        hits = snapshot.hits,
+                        hits = sortedHits,
                         perMin = snapshot.perMin,
                         totalHits = snapshot.total,
                         error = null
                     )
                 }
+                mergeLiveConsoleHitsIntoRanges(0, sortedHits)
             }.onFailure { err ->
                 _consoleState.update {
                     it.copy(isLoading = false, error = err.message ?: "Console refresh failed")
@@ -926,21 +1026,23 @@ class EliteViewModel(
             while (isActive) {
                 _smsLyticConsoleState.update { it.copy(isLoading = it.hits.isEmpty()) }
                 smsLyticApi.fetchLiveConsole().onSuccess { snapshot ->
+                    val sortedHits = snapshot.hits.sortedByDescending { it.ts }
                     _smsLyticConsoleState.update {
                         it.copy(
                             isLoading = false,
-                            hits = snapshot.hits,
+                            hits = sortedHits,
                             perMin = snapshot.perMin,
                             totalHits = snapshot.total,
                             error = null
                         )
                     }
+                    mergeLiveConsoleHitsIntoRanges(1, sortedHits)
                 }.onFailure { err ->
                     _smsLyticConsoleState.update {
                         it.copy(isLoading = false, error = err.message ?: "Source 2 console failed")
                     }
                 }
-                delay(4000L)
+                delay(1500L)
             }
         }
     }
@@ -955,15 +1057,17 @@ class EliteViewModel(
         viewModelScope.launch(vmExceptionHandler) {
             _smsLyticConsoleState.update { it.copy(isLoading = true, error = null) }
             smsLyticApi.fetchLiveConsole().onSuccess { snapshot ->
+                val sortedHits = snapshot.hits.sortedByDescending { it.ts }
                 _smsLyticConsoleState.update {
                     it.copy(
                         isLoading = false,
-                        hits = snapshot.hits,
+                        hits = sortedHits,
                         perMin = snapshot.perMin,
                         totalHits = snapshot.total,
                         error = null
                     )
                 }
+                mergeLiveConsoleHitsIntoRanges(1, sortedHits)
             }.onFailure { err ->
                 _smsLyticConsoleState.update {
                     it.copy(isLoading = false, error = err.message ?: "Source 2 refresh failed")
@@ -979,21 +1083,23 @@ class EliteViewModel(
             while (isActive) {
                 _cloud2009ConsoleState.update { it.copy(isLoading = it.hits.isEmpty()) }
                 cloud2009Api.fetchLiveConsole().onSuccess { snapshot ->
+                    val sortedHits = snapshot.hits.sortedByDescending { it.ts }
                     _cloud2009ConsoleState.update {
                         it.copy(
                             isLoading = false,
-                            hits = snapshot.hits,
+                            hits = sortedHits,
                             perMin = snapshot.perMin,
                             totalHits = snapshot.total,
                             error = null
                         )
                     }
+                    mergeLiveConsoleHitsIntoRanges(2, sortedHits)
                 }.onFailure { err ->
                     _cloud2009ConsoleState.update {
                         it.copy(isLoading = false, error = err.message ?: "Source 3 console failed")
                     }
                 }
-                delay(4000L)
+                delay(1500L)
             }
         }
     }
@@ -1008,15 +1114,17 @@ class EliteViewModel(
         viewModelScope.launch(vmExceptionHandler) {
             _cloud2009ConsoleState.update { it.copy(isLoading = true, error = null) }
             cloud2009Api.fetchLiveConsole().onSuccess { snapshot ->
+                val sortedHits = snapshot.hits.sortedByDescending { it.ts }
                 _cloud2009ConsoleState.update {
                     it.copy(
                         isLoading = false,
-                        hits = snapshot.hits,
+                        hits = sortedHits,
                         perMin = snapshot.perMin,
                         totalHits = snapshot.total,
                         error = null
                     )
                 }
+                mergeLiveConsoleHitsIntoRanges(2, sortedHits)
             }.onFailure { err ->
                 _cloud2009ConsoleState.update {
                     it.copy(isLoading = false, error = err.message ?: "Source 3 refresh failed")
@@ -1278,13 +1386,14 @@ class EliteViewModel(
                 otpOverride = slotObj.otpCode,
                 statusOverride = "Created • Waiting OTP"
             )
+            copyCreatedNumberToClipboard(slotNum.fullNumber)
         }
         appendConsoleLog(
             slotIndex = slotIndex,
             number = slotNum?.fullNumber.orEmpty(),
             flagEmoji = slotObj?.flagEmoji ?: "📲",
-            title = "Account Created • Saved to ID",
-            detail = "OTP confirmation reached for ${slotNum?.fullNumber ?: "Slot #${slotIndex + 1}"}",
+            title = "Account Created • Number Copied",
+            detail = "OTP confirmation reached & copied ${slotNum?.fullNumber ?: "Slot #${slotIndex + 1}"}",
             level = ConsoleLogLevel.SUCCESS
         )
         _accountSlots.update { list ->
@@ -1293,7 +1402,7 @@ class EliteViewModel(
                     s.copy(
                         isCheckingFresh = false,
                         otpScreenReached = true,
-                        statusText = if (s.otpCode.isNotBlank()) "OTP Ready: ${s.otpCode}" else "Created • Waiting SMS OTP"
+                        statusText = if (s.otpCode.isNotBlank()) "OTP Ready: ${s.otpCode}" else "Created • Copied & Waiting OTP"
                     )
                 } else s
             }
@@ -1303,7 +1412,7 @@ class EliteViewModel(
                 if (!current.isActive) current
                 else current.copy(
                     isCheckingFresh = false,
-                    statusText = if (current.otpCode.isNotBlank()) "OTP Ready: ${current.otpCode}" else "Account Created • Waiting SMS OTP"
+                    statusText = if (current.otpCode.isNotBlank()) "OTP Ready: ${current.otpCode}" else "Created • Copied & Waiting OTP"
                 )
             }
         }
@@ -1324,7 +1433,11 @@ class EliteViewModel(
                 (it.otpScreenReached || it.otpCode.isNotBlank() || it.error != null)
         }
 
-        val targetBatchCount = sanitizeAccountCount(localStore.batchAccountCount.value)
+        val targetBatchCount = if (activeBatchTargetCount > 0) {
+            activeBatchTargetCount
+        } else {
+            sanitizeAccountCount(localStore.batchAccountCount.value)
+        }
         if (createdDoneCount >= targetBatchCount || (batchAllocationComplete && allFinished)) {
             completeAndAutoStopCreation(createdDoneCount)
         }
@@ -1336,6 +1449,7 @@ class EliteViewModel(
         checkLoopActiveBySlot.clear()
         lastSwappedNoPlusBySlot.clear()
         lastAutoSwapMsBySlot.clear()
+        activeBatchTargetCount = 0
         appContext?.let { OtpWatchService.finishCreationKeepWatchers(it) }
 
         val summary = if (createdCount > 0) {
@@ -1412,6 +1526,30 @@ class EliteViewModel(
         }
     }
 
+    fun startSingleFromFloatingBubble(
+        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
+        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
+        onFallbackError: (String) -> Unit
+    ) {
+        val chosen = activeSelectedRange() ?: run {
+            onFallbackError("Select a range in E lite first")
+            return
+        }
+        val panel = _selectedPanel.value.coerceIn(0, 2)
+        if (panel == 0 && !arzenApi.isApiKeyConfigured()) {
+            onFallbackError("Source 1 API key missing")
+            return
+        }
+        startMultiAccountBatch(
+            rangeItem = chosen,
+            sourcePanel = panel,
+            runAutomation = true,
+            batchCountOverride = 1,
+            onSlotSessionReady = onSlotSessionReady,
+            onSlotOtpReceived = onSlotOtpReceived
+        )
+    }
+
     fun startAutoCreateWithRange(
         rangeItem: FacebookRangeItem,
         runAutomation: Boolean = true,
@@ -1419,6 +1557,7 @@ class EliteViewModel(
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         _rangesState.update { it.copy(selectedRange = rangeItem) }
+        localStore.saveActiveSelectedRange(0, rangeItem)
         startMultiAccountBatch(
             rangeItem = rangeItem,
             sourcePanel = 0,
@@ -1435,6 +1574,7 @@ class EliteViewModel(
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         _smsLyticRangesState.update { it.copy(selectedRange = rangeItem) }
+        localStore.saveActiveSelectedRange(1, rangeItem)
         startMultiAccountBatch(
             rangeItem = rangeItem,
             sourcePanel = 1,
@@ -1451,6 +1591,7 @@ class EliteViewModel(
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
         _cloud2009RangesState.update { it.copy(selectedRange = rangeItem) }
+        localStore.saveActiveSelectedRange(2, rangeItem)
         startMultiAccountBatch(
             rangeItem = rangeItem,
             sourcePanel = 2,
@@ -1488,6 +1629,7 @@ class EliteViewModel(
         rangeItem: FacebookRangeItem,
         sourcePanel: Int,
         runAutomation: Boolean,
+        batchCountOverride: Int? = null,
         onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
         onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit
     ) {
@@ -1499,9 +1641,11 @@ class EliteViewModel(
         lastSwappedNoPlusBySlot.clear()
         checkLoopActiveBySlot.clear()
         _selectedPanel.value = sourcePanel
+        localStore.saveActiveSelectedRange(sourcePanel, rangeItem)
         activeSlotOtpCallback = onSlotOtpReceived
 
-        val batchCount = sanitizeAccountCount(localStore.batchAccountCount.value)
+        val batchCount = sanitizeAccountCount(batchCountOverride ?: localStore.batchAccountCount.value)
+        activeBatchTargetCount = batchCount
         val identities = if (batchCount == 1) {
             listOf(prepareIdentityForSession(rangeItem.country))
         } else {
@@ -1729,25 +1873,25 @@ class EliteViewModel(
         val freshCheckEnabled = localStore.freshNumberCheckEnabled.value
         var lastError: Throwable? = null
 
-        for (retryIdx in 0 until 12) {
+        for (retryIdx in 0 until 8) {
             when (sourcePanel) {
                 1 -> {
                     val res = smsLyticApi.requestNumber(rangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
-                        delay(450L + (retryIdx * 100L).coerceAtMost(800L))
+                        delay(160L + (retryIdx * 60L).coerceAtMost(360L))
                         continue
                     }
                     val slNum = res.getOrNull() ?: continue
                     val cleanNoPlus = slNum.noPlusNumber.filter { it.isDigit() }
-                    if (cleanNoPlus in excludedNumbers && retryIdx < 10) {
+                    if (cleanNoPlus in excludedNumbers && retryIdx < 6) {
                         onAttemptStatus("Retrying distinct number (${retryIdx + 1})...")
-                        delay(300L)
+                        delay(120L)
                         continue
                     }
-                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 8) {
+                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 5) {
                         onAttemptStatus("Skipping used ${slNum.fullNumber}...")
-                        delay(280L)
+                        delay(120L)
                         continue
                     }
                     return Result.success(
@@ -1774,19 +1918,19 @@ class EliteViewModel(
                     val res = cloud2009Api.requestNumber(rangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
-                        delay(450L + (retryIdx * 100L).coerceAtMost(800L))
+                        delay(160L + (retryIdx * 60L).coerceAtMost(360L))
                         continue
                     }
                     val slNum = res.getOrNull() ?: continue
                     val cleanNoPlus = slNum.noPlusNumber.filter { it.isDigit() }
-                    if (cleanNoPlus in excludedNumbers && retryIdx < 10) {
+                    if (cleanNoPlus in excludedNumbers && retryIdx < 6) {
                         onAttemptStatus("Retrying distinct number (${retryIdx + 1})...")
-                        delay(300L)
+                        delay(120L)
                         continue
                     }
-                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 8) {
+                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 5) {
                         onAttemptStatus("Skipping used ${slNum.fullNumber}...")
-                        delay(280L)
+                        delay(120L)
                         continue
                     }
                     return Result.success(
@@ -1813,21 +1957,21 @@ class EliteViewModel(
                     val res = arzenApi.requestFacebookNumber(rangeItem.range)
                     if (res.isFailure) {
                         lastError = res.exceptionOrNull()
-                        delay(450L + (retryIdx * 100L).coerceAtMost(800L))
+                        delay(160L + (retryIdx * 60L).coerceAtMost(360L))
                         continue
                     }
                     val cand = res.getOrNull() ?: continue
                     val cleanNoPlus = cand.noPlusNumber.filter { it.isDigit() }
-                    if (cleanNoPlus in excludedNumbers && retryIdx < 10) {
+                    if (cleanNoPlus in excludedNumbers && retryIdx < 6) {
                         onAttemptStatus("Retrying distinct number (${retryIdx + 1})...")
                         arzenApi.cancelNumber(cand.id)
-                        delay(300L)
+                        delay(120L)
                         continue
                     }
-                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 8) {
+                    if (freshCheckEnabled && localStore.isNumberKnownUsed(cleanNoPlus) && retryIdx < 5) {
                         onAttemptStatus("Skipping used ${cand.fullNumber}...")
                         arzenApi.cancelNumber(cand.id)
-                        delay(280L)
+                        delay(120L)
                         continue
                     }
                     return Result.success(cand)
@@ -2238,40 +2382,47 @@ class EliteViewModel(
             val liveHits = s1ConsoleDeferred.await() + s2ConsoleDeferred.await() + s3ConsoleDeferred.await()
 
             if (s1.isNotEmpty()) {
-                _rangesState.update { it.copy(ranges = s1, isLoading = false, error = null) }
+                _rangesState.update { it.copy(ranges = sortRangesFreshFirst(s1), isLoading = false, error = null) }
             }
             if (s2.isNotEmpty()) {
-                val mappedS2 = s2.map { sl ->
-                    FacebookRangeItem(
-                        range = sl.range,
-                        prefix = sl.range.replace("X", "", ignoreCase = true),
-                        country = sl.country,
-                        dial = sl.dialCode,
-                        count = sl.hits,
-                        lastAt = sl.lastAt,
-                        bulk = false,
-                        isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
-                        flagEmoji = sl.flagEmoji
-                    )
-                }.sortedWith(compareByDescending<FacebookRangeItem> { it.count }.thenByDescending { it.lastAt })
+                val mappedS2 = sortRangesFreshFirst(
+                    s2.map { sl ->
+                        FacebookRangeItem(
+                            range = sl.range,
+                            prefix = sl.range.replace("X", "", ignoreCase = true),
+                            country = sl.country,
+                            dial = sl.dialCode,
+                            count = sl.hits,
+                            lastAt = sl.lastAt,
+                            bulk = false,
+                            isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
+                            flagEmoji = sl.flagEmoji
+                        )
+                    }
+                )
                 _smsLyticRangesState.update { it.copy(ranges = mappedS2, isLoading = false, error = null) }
             }
             if (s3.isNotEmpty()) {
-                val mappedS3 = s3.map { sl ->
-                    FacebookRangeItem(
-                        range = sl.range,
-                        prefix = sl.range.replace("X", "", ignoreCase = true),
-                        country = sl.country,
-                        dial = sl.dialCode,
-                        count = sl.hits,
-                        lastAt = sl.lastAt,
-                        bulk = false,
-                        isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
-                        flagEmoji = sl.flagEmoji
-                    )
-                }.sortedWith(compareByDescending<FacebookRangeItem> { it.count }.thenByDescending { it.lastAt })
+                val mappedS3 = sortRangesFreshFirst(
+                    s3.map { sl ->
+                        FacebookRangeItem(
+                            range = sl.range,
+                            prefix = sl.range.replace("X", "", ignoreCase = true),
+                            country = sl.country,
+                            dial = sl.dialCode,
+                            count = sl.hits,
+                            lastAt = sl.lastAt,
+                            bulk = false,
+                            isHot = sl.hits >= 2 || sl.tag.contains("Hot", ignoreCase = true),
+                            flagEmoji = sl.flagEmoji
+                        )
+                    }
+                )
                 _cloud2009RangesState.update { it.copy(ranges = mappedS3, isLoading = false, error = null) }
             }
+            mergeLiveConsoleHitsIntoRanges(0, liveHits.filter { it.sourcePanel == 0 })
+            mergeLiveConsoleHitsIntoRanges(1, liveHits.filter { it.sourcePanel == 1 })
+            mergeLiveConsoleHitsIntoRanges(2, liveHits.filter { it.sourcePanel == 2 })
 
             val top3 = buildTop3LiveRangeInsights(
                 liveHits = liveHits,

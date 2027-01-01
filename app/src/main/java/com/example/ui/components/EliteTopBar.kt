@@ -122,6 +122,8 @@ fun EliteTopBar(
     onOpenLiveConsole: () -> Unit,
     onOpenHistory: () -> Unit,
     onReloadAll: () -> Unit,
+    isFloatingLogoEnabled: Boolean = false,
+    onToggleFloatingLogo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var fbModeMenuExpanded by remember { mutableStateOf(false) }
@@ -633,6 +635,68 @@ fun EliteTopBar(
                                     onOpenHistory()
                                 },
                                 modifier = Modifier.testTag("settings_history_item")
+                            )
+
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Floating E Logo",
+                                            color = PureWhite,
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isFloatingLogoEnabled) EmeraldSuccess.copy(alpha = 0.25f) else SlateCard,
+                                            border = BorderStroke(
+                                                0.8.dp,
+                                                if (isFloatingLogoEnabled) EmeraldBright else HairlineBorder
+                                            )
+                                        ) {
+                                            Text(
+                                                text = if (isFloatingLogoEnabled) "ON" else "OFF",
+                                                color = if (isFloatingLogoEnabled) EmeraldBright else SoftGray,
+                                                fontFamily = MonoFontFamily,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(GradCyanStart, GradVioletEnd)
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "E",
+                                            color = PureWhite,
+                                            fontFamily = DisplayFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    settingsMenuExpanded = false
+                                    onToggleFloatingLogo()
+                                },
+                                modifier = Modifier.testTag("settings_floating_logo_item")
                             )
 
                             DropdownMenuItem(

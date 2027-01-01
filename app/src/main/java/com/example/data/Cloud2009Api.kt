@@ -15,15 +15,16 @@ import java.util.concurrent.TimeUnit
 
 class Cloud2009Api {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val apiKey = "MK9N54KN7JE"
 
-    private suspend fun executeGet(pathWithQuery: String, maxRetries: Int = 3): Result<JSONObject> = withContext(Dispatchers.IO) {
+    private suspend fun executeGet(pathWithQuery: String, maxRetries: Int = 1): Result<JSONObject> = withContext(Dispatchers.IO) {
         var lastError: Exception? = null
         for (attempt in 0..maxRetries) {
             try {
@@ -41,9 +42,9 @@ class Cloud2009Api {
                         if (retryable && attempt < maxRetries) {
                             val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: 0L
                             val waitMs = if (retryAfterSec > 0L) {
-                                retryAfterSec.coerceAtMost(8L) * 1000L
+                                retryAfterSec.coerceAtMost(3L) * 1000L
                             } else {
-                                (1L shl attempt) * 700L
+                                240L + attempt * 240L
                             }
                             delay(waitMs)
                             return@use
@@ -59,14 +60,14 @@ class Cloud2009Api {
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < maxRetries) {
-                    delay((1L shl attempt) * 700L)
+                    delay(220L + attempt * 220L)
                 }
             }
         }
         Result.failure(lastError ?: Exception("Source 3 request failed"))
     }
 
-    private suspend fun executePost(path: String, jsonBody: JSONObject, maxRetries: Int = 3): Result<JSONObject> = withContext(Dispatchers.IO) {
+    private suspend fun executePost(path: String, jsonBody: JSONObject, maxRetries: Int = 1): Result<JSONObject> = withContext(Dispatchers.IO) {
         var lastError: Exception? = null
         for (attempt in 0..maxRetries) {
             try {
@@ -84,9 +85,9 @@ class Cloud2009Api {
                         if (retryable && attempt < maxRetries) {
                             val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: 0L
                             val waitMs = if (retryAfterSec > 0L) {
-                                retryAfterSec.coerceAtMost(8L) * 1000L
+                                retryAfterSec.coerceAtMost(3L) * 1000L
                             } else {
-                                (1L shl attempt) * 700L
+                                240L + attempt * 240L
                             }
                             delay(waitMs)
                             return@use
@@ -102,7 +103,7 @@ class Cloud2009Api {
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < maxRetries) {
-                    delay((1L shl attempt) * 700L)
+                    delay(220L + attempt * 220L)
                 }
             }
         }
@@ -187,8 +188,11 @@ class Cloud2009Api {
             }
         }
 
+        val nowSec = System.currentTimeMillis() / 1000L
         val sorted = merged.values.sortedWith(
-            compareByDescending<SmsLyticRangeItem> { it.hits }
+            compareByDescending<SmsLyticRangeItem> { ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSec) }
+                .thenByDescending { if (ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSec) >= 2) it.lastAt else 0L }
+                .thenByDescending { it.hits }
                 .thenByDescending { it.lastAt }
         )
         Result.success(sorted)
@@ -416,7 +420,7 @@ class Cloud2009Api {
             if (System.currentTimeMillis() - startMs >= timeoutMs) {
                 break
             }
-            delay(350L)
+            delay(180L)
         }
 
         val fallbackCountry = CountryFlagHelper.countryNameFor("", cleanTarget)

@@ -36,6 +36,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,9 +50,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ArzenSmsApi
 import com.example.data.CountryFlagHelper
 import com.example.data.FacebookRangeItem
 import com.example.ui.RangesUiState
+import kotlinx.coroutines.delay
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BodyFontFamily
@@ -515,6 +518,13 @@ fun FacebookRangesSheet(
                     }
                 }
             } else {
+                val nowSecState = remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        nowSecState.longValue = System.currentTimeMillis() / 1000L
+                        delay(1000L)
+                    }
+                }
                 val filtered = currentState.ranges.filter { item ->
                     val matchHot = !hotOnly || item.isHot
                     val q = searchQuery.trim().lowercase()
@@ -528,7 +538,13 @@ fun FacebookRangesSheet(
                         item.range.lowercase().contains(q) ||
                         item.prefix.contains(q)
                     matchHot && matchQuery
-                }
+                }.sortedWith(
+                    compareByDescending<FacebookRangeItem> { ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSecState.longValue) }
+                        .thenByDescending { if (ArzenSmsApi.rangeRecencyTier(it.lastAt, nowSecState.longValue) >= 1) it.lastAt else 0L }
+                        .thenByDescending { it.isHot }
+                        .thenByDescending { it.count }
+                        .thenByDescending { it.lastAt }
+                )
 
                 if (filtered.isEmpty()) {
                     Surface(
@@ -554,6 +570,8 @@ fun FacebookRangesSheet(
                     ) {
                         itemsIndexed(filtered, key = { idx, item -> "${activePanel}_${idx}_${item.range}" }) { _, item ->
                             val isSelected = currentState.selectedRange?.range == item.range
+                            val recencyTier = ArzenSmsApi.rangeRecencyTier(item.lastAt, nowSecState.longValue)
+                            val ageSec = if (item.lastAt > 0L) (nowSecState.longValue - item.lastAt).coerceAtLeast(0L) else 9999L
                             val dialSeed = item.dial.ifBlank { item.prefix }
                             val resolvedCountry = CountryFlagHelper.countryNameFor(item.country, dialSeed)
                             val resolvedDial = CountryFlagHelper.dialCodeFor(resolvedCountry, dialSeed)
@@ -634,7 +652,23 @@ fun FacebookRangesSheet(
                                                         )
                                                     }
                                                 }
-                                                if (item.isHot) {
+                                                if (recencyTier >= 3) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = EmeraldSuccess.copy(alpha = 0.24f),
+                                                        border = BorderStroke(0.7.dp, EmeraldBright.copy(alpha = 0.75f))
+                                                    ) {
+                                                        Text(
+                                                            text = if (ageSec <= 5L) "⚡ LIVE ${ageSec.coerceAtLeast(1L)}s" else "⚡ ${ageSec}s",
+                                                            color = EmeraldBright,
+                                                            fontFamily = MonoFontFamily,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                } else if (item.isHot) {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Surface(
                                                         shape = RoundedCornerShape(6.dp),

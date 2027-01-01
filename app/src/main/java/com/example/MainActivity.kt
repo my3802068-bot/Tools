@@ -10,6 +10,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JsPromptResult
@@ -118,6 +119,7 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
+import com.example.service.FloatingCreateService
 import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
@@ -444,6 +446,18 @@ fun EliteWorkspace(
     val approvedKeys by eliteViewModel.approvedKeys.collectAsStateWithLifecycle()
     val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
     val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
+    val isFloatingLogoRunning by FloatingCreateService.isRunning.collectAsStateWithLifecycle()
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (FloatingCreateService.canDrawOverlaysCompat(context)) {
+            FloatingCreateService.start(context)
+            showBanner("Floating E⚡ logo enabled!")
+        } else {
+            showBanner("Allow 'Display over other apps' to use floating E logo")
+        }
+    }
 
     LaunchedEffect(showAiSheet) {
         eliteViewModel.setAiSheetOpen(showAiSheet)
@@ -693,9 +707,41 @@ fun EliteWorkspace(
         manager.onAutoCreatePhaseChanged = { paneIdx, phase ->
             eliteViewModel.updateSlotPhase(paneIdx, phase)
         }
-        eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
+        eliteViewModel.onCreatedNumberCopied = { copiedNum ->
+            showBanner("Copied created number $copiedNum ✓")
+            FloatingCreateService.updateStatus(
+                context = context,
+                text = "Copied $copiedNum ✓",
+                isHighlight = true,
+                clearBusy = true
+            )
+        }
+        eliteViewModel.onAutoStoppedAfterCreation = { createdCount, reason ->
             manager.stopAutoCreateAutomationOnly()
             showBanner(reason)
+            if (createdCount == 0) {
+                FloatingCreateService.updateStatus(
+                    context = context,
+                    text = "Stopped • Try again",
+                    isHighlight = false,
+                    clearBusy = true
+                )
+            }
+        }
+        FloatingCreateService.onBubbleTapHandler = {
+            eliteViewModel.startSingleFromFloatingBubble(
+                onSlotSessionReady = onSlotSessionReadyCallback,
+                onSlotOtpReceived = onSlotOtpReceivedCallback,
+                onFallbackError = { errMsg ->
+                    FloatingCreateService.updateStatus(
+                        context = context,
+                        text = errMsg,
+                        isHighlight = false,
+                        clearBusy = true
+                    )
+                    showBanner(errMsg)
+                }
+            )
         }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
@@ -705,7 +751,9 @@ fun EliteWorkspace(
             manager.onRateLimitRecovered = null
             manager.onRateLimitExhausted = null
             manager.onAutoCreatePhaseChanged = null
+            eliteViewModel.onCreatedNumberCopied = null
             eliteViewModel.onAutoStoppedAfterCreation = null
+            FloatingCreateService.onBubbleTapHandler = null
         }
     }
 
@@ -836,6 +884,22 @@ fun EliteWorkspace(
                         onReloadAll = {
                             manager.reloadAll()
                             showBanner("Reloading Facebook...")
+                        },
+                        isFloatingLogoEnabled = isFloatingLogoRunning,
+                        onToggleFloatingLogo = {
+                            if (isFloatingLogoRunning) {
+                                FloatingCreateService.stop(context)
+                                showBanner("Floating E⚡ logo hidden")
+                            } else if (FloatingCreateService.canDrawOverlaysCompat(context)) {
+                                FloatingCreateService.start(context)
+                                showBanner("Floating E⚡ logo active — drag anywhere!")
+                            } else {
+                                val overlayIntent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                overlayPermissionLauncher.launch(overlayIntent)
+                            }
                         }
                     )
 
