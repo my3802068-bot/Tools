@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import android.os.Build
-import android.view.View
-import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,7 +47,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +59,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -73,9 +69,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
 import com.example.data.ApprovedKeyEntry
 import com.example.data.KeyApprovalManager
 import com.example.ui.theme.AmberSoft
@@ -116,7 +110,8 @@ fun OwnerKeyApprovalSheet(
     approvedKeys: List<ApprovedKeyEntry>,
     onApproveUserKey: (key6: String, note: String) -> ApprovedKeyEntry?,
     onCopyApprovalCode: (label: String, value: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var ownerVerified by rememberSaveable { mutableStateOf(false) }
     var pendingVerifyUnlock by remember { mutableStateOf(false) }
@@ -143,110 +138,85 @@ fun OwnerKeyApprovalSheet(
         }
     }
 
-    Dialog(
-        onDismissRequest = {
-            if (!pendingDismiss) {
-                pendingDismiss = true
-            }
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
-    ) {
-        val dialogView = LocalView.current
-        val focusManager = LocalFocusManager.current
-        val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-        SideEffect {
-            runCatching {
-                val window = (dialogView.parent as? DialogWindowProvider)?.window
-                @Suppress("DEPRECATION")
-                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                val targetView = window?.decorView ?: dialogView
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    targetView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    targetView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    targetView.isAutoHandwritingEnabled = false
-                }
-            }
+    // Wait for IME InputConnection teardown before removing OutlinedTextField from composition
+    LaunchedEffect(pendingVerifyUnlock) {
+        if (pendingVerifyUnlock) {
+            runCatching { focusManager.clearFocus(force = true) }
+            runCatching { keyboardController?.hide() }
+            withFrameNanos { }
+            delay(90L)
+            ownerVerified = true
+            pendingVerifyUnlock = false
         }
+    }
 
-        // Wait for IME InputConnection teardown before removing OutlinedTextField from composition
-        LaunchedEffect(pendingVerifyUnlock) {
-            if (pendingVerifyUnlock) {
-                runCatching { focusManager.clearFocus(force = true) }
-                runCatching { keyboardController?.hide() }
-                withFrameNanos { }
-                delay(50L)
-                ownerVerified = true
-                pendingVerifyUnlock = false
-            }
+    LaunchedEffect(pendingDismiss) {
+        if (pendingDismiss) {
+            runCatching { focusManager.clearFocus(force = true) }
+            runCatching { keyboardController?.hide() }
+            withFrameNanos { }
+            delay(90L)
+            pendingDismiss = false
+            onDismiss()
         }
+    }
 
-        LaunchedEffect(pendingDismiss) {
-            if (pendingDismiss) {
-                runCatching { focusManager.clearFocus(force = true) }
-                runCatching { keyboardController?.hide() }
-                withFrameNanos { }
-                delay(40L)
-                pendingDismiss = false
-                onDismiss()
-            }
-        }
-
-        val dismissSafely = {
+    val dismissSafely = {
+        if (!pendingDismiss) {
             runCatching { focusManager.clearFocus(force = true) }
             runCatching { keyboardController?.hide() }
             pendingDismiss = true
         }
+    }
 
-        val verifyPassword = {
-            if (!pendingVerifyUnlock && KeyApprovalManager.isMasterPassword(ownerPassInput)) {
-                passError = null
-                runCatching { focusManager.clearFocus(force = true) }
-                runCatching { keyboardController?.hide() }
-                pendingVerifyUnlock = true
-            } else if (!pendingVerifyUnlock) {
-                passError = "ভুল পাসওয়ার্ড! সঠিক Owner Password দিন।"
-            }
-        }
-
-        val submitApproveKey = {
+    val verifyPassword = {
+        if (!pendingVerifyUnlock && KeyApprovalManager.isMasterPassword(ownerPassInput)) {
+            passError = null
             runCatching { focusManager.clearFocus(force = true) }
             runCatching { keyboardController?.hide() }
-            val entry = onApproveUserKey(targetKeyInput, noteInput)
-            if (entry != null) {
-                lastApproved = entry
-                keyError = null
-                targetKeyInput = ""
-                noteInput = ""
-            } else {
-                keyError = "সঠিক ৬-ডিজিট Key দিন!"
-            }
+            pendingVerifyUnlock = true
+        } else if (!pendingVerifyUnlock) {
+            passError = "ভুল পাসওয়ার্ড! সঠিক Owner Password দিন।"
         }
+    }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = dismissSafely
-                )
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            contentAlignment = Alignment.BottomCenter
-        ) {
+    val submitApproveKey = {
+        runCatching { focusManager.clearFocus(force = true) }
+        runCatching { keyboardController?.hide() }
+        val entry = onApproveUserKey(targetKeyInput, noteInput)
+        if (entry != null) {
+            lastApproved = entry
+            keyError = null
+            targetKeyInput = ""
+            noteInput = ""
+        } else {
+            keyError = "সঠিক ৬-ডিজিট Key দিন!"
+        }
+    }
+
+    BackHandler(enabled = true) {
+        dismissSafely()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(22f)
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = dismissSafely
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = ObsidianSurface,
@@ -726,7 +696,6 @@ fun OwnerKeyApprovalSheet(
                             }
                         }
                     }
-                }
             }
         }
     }

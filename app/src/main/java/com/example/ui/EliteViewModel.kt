@@ -144,7 +144,6 @@ class EliteViewModel(
     val autoVirtualNameEnabled: StateFlow<Boolean> = localStore.autoVirtualNameEnabled
     val freshNumberCheckEnabled: StateFlow<Boolean> = localStore.freshNumberCheckEnabled
     val batchAccountCount: StateFlow<Int> = localStore.batchAccountCount
-    val isOverlayBubbleEnabled: StateFlow<Boolean> = localStore.isOverlayBubbleEnabled
     val createdAccounts: StateFlow<List<CreatedAccountRecord>> = localStore.createdAccounts
     val deviceApiKey: StateFlow<String> = localStore.deviceApiKey
     val isAppActivated: StateFlow<Boolean> = localStore.isAppActivated
@@ -179,10 +178,6 @@ class EliteViewModel(
 
     fun setBatchAccountCount(count: Int) {
         localStore.setBatchAccountCount(sanitizeAccountCount(count))
-    }
-
-    fun setOverlayBubbleEnabled(enabled: Boolean) {
-        localStore.setOverlayBubbleEnabled(enabled)
     }
 
     fun clearCreatedAccountsConsole() {
@@ -1203,32 +1198,6 @@ class EliteViewModel(
             onSlotSessionReady = onSlotSessionReady,
             onSlotOtpReceived = onSlotOtpReceived,
             onFallbackError = onFallbackError
-        )
-    }
-
-    fun startSingleFromFloatingBubble(
-        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
-        onFallbackError: (String) -> Unit
-    ) {
-        activeSlotOtpCallback = onSlotOtpReceived
-        val chosenPair = activeSelectedPanelAndRange()
-        if (chosenPair == null) {
-            onFallbackError("Please select a Country Range first!")
-            return
-        }
-        val (chosenPanel, chosen) = chosenPair
-        if (chosenPanel == 0 && !arzenApi.isApiKeyConfigured()) {
-            onFallbackError("ARZEN_SMS_API_KEY missing in Secrets panel")
-            return
-        }
-        startMultiAccountBatch(
-            rangeItem = chosen,
-            sourcePanel = chosenPanel,
-            runAutomation = true,
-            batchCountOverride = sanitizeAccountCount(localStore.batchAccountCount.value),
-            onSlotSessionReady = onSlotSessionReady,
-            onSlotOtpReceived = onSlotOtpReceived
         )
     }
 

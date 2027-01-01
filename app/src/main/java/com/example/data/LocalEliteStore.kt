@@ -89,11 +89,6 @@ class LocalEliteStore(context: Context) {
     )
     val batchAccountCount: StateFlow<Int> = _batchAccountCount.asStateFlow()
 
-    private val _isOverlayBubbleEnabled = MutableStateFlow(
-        prefs.getBoolean(KEY_OVERLAY_BUBBLE_ENABLED, false)
-    )
-    val isOverlayBubbleEnabled: StateFlow<Boolean> = _isOverlayBubbleEnabled.asStateFlow()
-
     private val _deviceApiKey = MutableStateFlow(getOrCreateDeviceKey())
     val deviceApiKey: StateFlow<String> = _deviceApiKey.asStateFlow()
 
@@ -137,11 +132,6 @@ class LocalEliteStore(context: Context) {
         val sanitized = sanitizeAccountCount(count)
         prefs.edit().putInt(KEY_BATCH_ACCOUNT_COUNT, sanitized).apply()
         _batchAccountCount.value = sanitized
-    }
-
-    fun setOverlayBubbleEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_OVERLAY_BUBBLE_ENABLED, enabled).apply()
-        _isOverlayBubbleEnabled.value = enabled
     }
 
     private fun getOrCreateDeviceKey(): String {
@@ -771,7 +761,6 @@ class LocalEliteStore(context: Context) {
         private const val KEY_INACTIVITY_STAGE_SENT = "inactivity_stage_sent_v1"
         private const val KEY_SENT_NOTIF_TAGS = "sent_daily_holiday_notif_tags_v1"
         private const val KEY_ACTIVE_SELECTED_RANGE = "active_selected_range_v1"
-        private const val KEY_OVERLAY_BUBBLE_ENABLED = "overlay_bubble_enabled_v1"
 
         @Volatile
         private var INSTANCE: LocalEliteStore? = null

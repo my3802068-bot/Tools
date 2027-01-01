@@ -10,7 +10,6 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
@@ -125,7 +124,6 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
-import com.example.service.FloatingCreateService
 import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
@@ -480,26 +478,8 @@ fun EliteWorkspace(
     val hasUnreadAiMessage by eliteViewModel.hasUnreadAiMessage.collectAsStateWithLifecycle()
     val topThreeRanges by eliteViewModel.topThreeRanges.collectAsStateWithLifecycle()
     val approvedKeys by eliteViewModel.approvedKeys.collectAsStateWithLifecycle()
-    val isFloatingBubbleEnabled by eliteViewModel.isOverlayBubbleEnabled.collectAsStateWithLifecycle()
     val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
     val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
-
-    var pendingEnableFloatingLogo by remember { mutableStateOf(false) }
-    val overlayPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (pendingEnableFloatingLogo) {
-            pendingEnableFloatingLogo = false
-            if (FloatingCreateService.canDrawOverlay(context)) {
-                eliteViewModel.setOverlayBubbleEnabled(true)
-                FloatingCreateService.startBubble(context)
-                showBanner("Floating E Logo ON — Tap bubble anytime to Start")
-            } else {
-                eliteViewModel.setOverlayBubbleEnabled(false)
-                showBanner("Overlay permission needed for Floating E Logo")
-            }
-        }
-    }
 
     LaunchedEffect(showAiSheet) {
         eliteViewModel.setAiSheetOpen(showAiSheet)
@@ -559,8 +539,8 @@ fun EliteWorkspace(
         showConsoleSheet || showHistorySheet || showMusicSheet
     val isCreationActiveNow by rememberUpdatedState(autoCreateSession.isActive || accountSlots.isNotEmpty())
     LaunchedEffect(hasBlockingOverlay, isCreationActiveNow) {
-        manager.setBrowserVisibility(!hasBlockingOverlay)
         if (hasBlockingOverlay) {
+            manager.setBrowserVisibility(false)
             runCatching { focusManager.clearFocus(force = true) }
             if (!showOwnerApprovalSheet && !showAutoSetupSheet) {
                 runCatching { keyboardController?.hide() }
@@ -569,6 +549,9 @@ fun EliteWorkspace(
                 manager.pauseBackgroundWebViewsIfIdle()
             }
         } else {
+            // Allow IME and overlay teardown to finish before re-enabling SyncWebView focusability
+            delay(150L)
+            manager.setBrowserVisibility(true)
             manager.resumeAllBackgroundWebViews()
         }
     }
@@ -664,9 +647,6 @@ fun EliteWorkspace(
                     EliteReminderHelper.recordUsageAndScheduleReminder(context)
                     manager.resumeAllBackgroundWebViews()
                     eliteViewModel.syncPersistedStateFromDisk()
-                    if (eliteViewModel.isOverlayBubbleEnabled.value && FloatingCreateService.canDrawOverlay(context)) {
-                        FloatingCreateService.startBubble(context)
-                    }
                     val pending = eliteViewModel.consumePendingAutoCopyOtp()
                     if (pending != null) {
                         val (pendingOtp, pendingNum) = pending
@@ -752,7 +732,6 @@ fun EliteWorkspace(
             eliteViewModel.onRegistrationSubmitted(slotIdx)
         }
         manager.onOtpScreenReached = { paneIdx ->
-            FloatingCreateService.markCreationSuccess()
             eliteViewModel.onOtpScreenReached(paneIdx)
             showBanner("Account #${paneIdx + 1} created • Saved to ID & waiting OTP")
         }
@@ -761,7 +740,6 @@ fun EliteWorkspace(
             showBanner(msg)
         }
         manager.onRateLimitExhausted = { paneIdx, reason ->
-            FloatingCreateService.markCreationError()
             eliteViewModel.failSlotRateLimit(paneIdx, reason)
             showBanner(reason)
         }
@@ -772,30 +750,10 @@ fun EliteWorkspace(
             showBanner("Copied created number $copiedNum ✓")
         }
         eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
-            FloatingCreateService.markCreationSuccess()
             manager.stopAutoCreateAutomationOnly()
             showBanner(reason)
         }
-        FloatingCreateService.onBubbleTapHandler = {
-            val targetCount = sanitizeAccountCount(eliteViewModel.batchAccountCount.value)
-            if (manager.accountCount != targetCount) {
-                manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
-            }
-            manager.prepareForMultiAccountBatch()
-            FloatingCreateService.markCreationStarted()
-            eliteViewModel.startSingleFromFloatingBubble(
-                onSlotSessionReady = onSlotSessionReadyCallback,
-                onSlotOtpReceived = onSlotOtpReceivedCallback,
-                onFallbackError = { errMsg ->
-                    FloatingCreateService.markCreationError()
-                    eliteViewModel.reportSlotError(0, "Cannot Start", errMsg)
-                    showBanner(errMsg)
-                    showRangesSheet = true
-                }
-            )
-        }
         onDispose {
-            FloatingCreateService.onBubbleTapHandler = null
             manager.onFacebookNumberAlreadyUsed = null
             manager.onNumberFreshVerified = null
             manager.onRegistrationSubmitted = null
@@ -895,29 +853,6 @@ fun EliteWorkspace(
                         isMusicActive = musicState.isActive,
                         isMusicPlaying = musicState.isPlaying,
                         hasUnreadAiMessage = hasUnreadAiMessage,
-                        isFloatingLogoEnabled = isFloatingBubbleEnabled,
-                        onToggleFloatingLogo = {
-                            if (isFloatingBubbleEnabled) {
-                                eliteViewModel.setOverlayBubbleEnabled(false)
-                                FloatingCreateService.stopBubble(context)
-                                showBanner("Floating E Logo OFF")
-                            } else if (FloatingCreateService.canDrawOverlay(context)) {
-                                eliteViewModel.setOverlayBubbleEnabled(true)
-                                FloatingCreateService.startBubble(context)
-                                showBanner("Floating E Logo ON")
-                            } else {
-                                pendingEnableFloatingLogo = true
-                                val permIntent = Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                                runCatching { overlayPermissionLauncher.launch(permIntent) }
-                                    .onFailure {
-                                        pendingEnableFloatingLogo = false
-                                        showBanner("Enable Draw Over Other Apps in Settings")
-                                    }
-                            }
-                        },
                         onLogoFiveTapped = {
                             runCatching { focusManager.clearFocus(force = true) }
                             runCatching { keyboardController?.hide() }
@@ -986,7 +921,6 @@ fun EliteWorkspace(
                                 manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
                             }
                             manager.prepareForMultiAccountBatch()
-                            FloatingCreateService.markCreationStarted()
                             eliteViewModel.startAutoCreate(
                                 onResumeExisting = {
                                     manager.resumeFacebookAutoCreate()
@@ -995,7 +929,6 @@ fun EliteWorkspace(
                                 onSlotSessionReady = onSlotSessionReadyCallback,
                                 onSlotOtpReceived = onSlotOtpReceivedCallback,
                                 onFallbackError = { errMsg ->
-                                    FloatingCreateService.markCreationError()
                                     eliteViewModel.reportSlotError(0, "Cannot Start", errMsg)
                                     showBanner(errMsg)
                                     showRangesSheet = true
@@ -1003,7 +936,6 @@ fun EliteWorkspace(
                             )
                         },
                         onStopAutoCreate = {
-                            FloatingCreateService.markCreationStopped()
                             eliteViewModel.cancelActiveNumber()
                             manager.clearAutoCreateTargets()
                             showBanner("Stopped creation • Created IDs still receive live OTPs")
@@ -1538,9 +1470,13 @@ private fun LoginModeOverlay(
     val latestPrefillNum by rememberUpdatedState(prefillNumber)
     val latestPrefillPass by rememberUpdatedState(prefillPassword)
     val loginGen = manager.loginWebViewGeneration
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     DisposableEffect(Unit) {
         onDispose {
+            runCatching { focusManager.clearFocus(force = true) }
+            runCatching { keyboardController?.hide() }
             manager.unregisterLoginWebView()
         }
     }
@@ -1561,7 +1497,11 @@ private fun LoginModeOverlay(
             )
     ) {
         LoginModeTopBar(
-            onBackToHome = onBackToHome,
+            onBackToHome = {
+                runCatching { focusManager.clearFocus(force = true) }
+                runCatching { keyboardController?.hide() }
+                onBackToHome()
+            },
             onCopyUid = {
                 manager.copyLoginUid { _, msg -> onShowMessage(msg) }
             },
@@ -1761,7 +1701,12 @@ private fun LoginModeOverlay(
                                         !lower.contains("two_step") &&
                                         !lower.contains("recover") &&
                                         !lower.contains("sms") &&
-                                        (lower.contains("/login") || lower.endsWith("facebook.com/") || lower.contains("next="))
+                                        !lower.contains("verify") &&
+                                        !lower.contains("resend") &&
+                                        !lower.contains("send_code") &&
+                                        !lower.contains("otp") &&
+                                        !lower.contains("change_number") &&
+                                        (lower.contains("/login") || lower.endsWith("facebook.com/"))
                                     if (isLoginFormUrl && latestPrefillNum.isNotBlank()) {
                                         manager.injectLoginCredentialsJs(view, latestPrefillNum, latestPrefillPass)
                                     }

@@ -420,7 +420,14 @@ fun FacebookPaneView(
                                         if ((view as? SyncWebView)?.isDestroyedSafely == true) return
                                         manager.refreshBackState()
                                         if (!isReload) {
-                                            if (view != null) {
+                                            val lowerUrl = url.orEmpty().lowercase()
+                                            val isOtpOrResend = lowerUrl.contains("confirm") ||
+                                                lowerUrl.contains("resend") ||
+                                                lowerUrl.contains("send_code") ||
+                                                lowerUrl.contains("checkpoint") ||
+                                                lowerUrl.contains("two_step") ||
+                                                lowerUrl.contains("otp")
+                                            if (view != null && !isOtpOrResend) {
                                                 manager.injectAppAndSyncScripts(view)
                                             }
                                             manager.onPaneNavigated(paneIndex, url)

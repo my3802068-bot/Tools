@@ -482,6 +482,10 @@ class MultiAccountManager(
         view.onDragTouchEvent = null
         view.onUserInteractStart = null
         runCatching {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        }
+        runCatching {
             view.clearFocus()
             view.stopLoading()
             view.onPause()
@@ -1082,8 +1086,12 @@ class MultiAccountManager(
         val qPass = JSONObject.quote(password)
         val js = """
             (function() {
-                var pathLower = (window.location && window.location.pathname ? window.location.pathname : '').toLowerCase();
-                if (pathLower.indexOf('checkpoint') !== -1 || pathLower.indexOf('confirm') !== -1 || pathLower.indexOf('two_step') !== -1 || pathLower.indexOf('recover') !== -1) {
+                var urlLower = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                if (urlLower.indexOf('checkpoint') !== -1 || urlLower.indexOf('confirm') !== -1 ||
+                    urlLower.indexOf('two_step') !== -1 || urlLower.indexOf('recover') !== -1 ||
+                    urlLower.indexOf('sms') !== -1 || urlLower.indexOf('verify') !== -1 ||
+                    urlLower.indexOf('resend') !== -1 || urlLower.indexOf('send_code') !== -1 ||
+                    urlLower.indexOf('otp') !== -1 || urlLower.indexOf('change_number') !== -1) {
                     return;
                 }
                 var targetNum = $qNum;
@@ -1696,7 +1704,7 @@ class MultiAccountManager(
         target.isFreshCheckRunning = false
         evalJsSafely(
             webViews[paneIndex],
-            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false; window.__eliteTargetNumber = '';"
+            "window.__eliteAutoCreateActive = false; window.__eliteFreshCheckActive = false; window.__eliteTargetNumber = ''; window.__eliteRegSubmitted = false;"
         )
     }
 
@@ -3561,7 +3569,21 @@ class MultiAccountManager(
                     window.__eliteAutoWatcherStarted = true;
                     window.__eliteLastDupText = '';
 
+                    var isOtpOrResendUrl = function() {
+                        var u = (location.href || '').toLowerCase();
+                        return u.indexOf('confirm') !== -1 ||
+                            u.indexOf('resend') !== -1 ||
+                            u.indexOf('send_code') !== -1 ||
+                            u.indexOf('two_step') !== -1 ||
+                            u.indexOf('checkpoint') !== -1 ||
+                            u.indexOf('verify') !== -1 ||
+                            u.indexOf('otp') !== -1;
+                    };
+
                     var checkDupAndAuto = function() {
+                        if (!window.__eliteAutoCreateActive && !window.__eliteFreshCheckActive && !window.__eliteTargetNumber) {
+                            return;
+                        }
                         if (window.__eliteAutoCreateActive || window.__eliteFreshCheckActive) {
                             if (window.__eliteCheckRateLimitPage && window.__eliteCheckRateLimitPage()) {
                                 return;
@@ -3573,7 +3595,7 @@ class MultiAccountManager(
                         }
                         if (window.__eliteAutoCreateActive) {
                             window.__eliteRunAutoFill(false);
-                        } else if (window.__eliteTargetNumber) {
+                        } else if (window.__eliteTargetNumber && !isOtpOrResendUrl()) {
                             window.__eliteCheckDuplicatePage();
                         }
                     };
@@ -3586,7 +3608,7 @@ class MultiAccountManager(
                             moTimer = setTimeout(function() {
                                 moTimer = null;
                                 checkDupAndAuto();
-                            }, 30);
+                            }, 220);
                         });
                         mo.observe(document.documentElement || document.body, {
                             childList: true,
@@ -3594,7 +3616,7 @@ class MultiAccountManager(
                         });
                     } catch (e) {}
 
-                    setInterval(checkDupAndAuto, 100);
+                    setInterval(checkDupAndAuto, 450);
                 }
             })();
         """.trimIndent()

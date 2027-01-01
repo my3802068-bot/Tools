@@ -122,8 +122,6 @@ fun EliteTopBar(
     isMusicActive: Boolean,
     isMusicPlaying: Boolean,
     hasUnreadAiMessage: Boolean,
-    isFloatingLogoEnabled: Boolean = false,
-    onToggleFloatingLogo: () -> Unit = {},
     onLogoFiveTapped: () -> Unit,
     onOpenAiSheet: () -> Unit,
     onClearAllData: () -> Unit,
@@ -572,57 +570,6 @@ fun EliteTopBar(
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, HairlineBorder)
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Floating E Logo",
-                                            color = if (isFloatingLogoEnabled) CyanGlow else SkyIce,
-                                            fontFamily = DisplayFontFamily,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (isFloatingLogoEnabled) {
-                                                EmeraldSuccess.copy(alpha = 0.22f)
-                                            } else {
-                                                Color(0xFF1E293B)
-                                            },
-                                            border = BorderStroke(
-                                                0.8.dp,
-                                                if (isFloatingLogoEnabled) MintNeon else HairlineBorder
-                                            )
-                                        ) {
-                                            Text(
-                                                text = if (isFloatingLogoEnabled) "ON" else "OFF",
-                                                color = if (isFloatingLogoEnabled) MintNeon else PeachWarm,
-                                                fontFamily = MonoFontFamily,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Bolt,
-                                        contentDescription = "Floating E Logo",
-                                        tint = if (isFloatingLogoEnabled) GoldSpark else CyanGlow,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    settingsMenuExpanded = false
-                                    onToggleFloatingLogo()
-                                },
-                                modifier = Modifier.testTag("settings_floating_logo_item")
-                            )
-
                             DropdownMenuItem(
                                 text = {
                                     Text(

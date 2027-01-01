@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import android.os.Build
-import android.view.View
-import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,7 +48,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +60,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -71,9 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
 import com.example.data.CountryFlagHelper
 import com.example.data.FacebookRangeItem
 import com.example.data.VirtualIdentity
@@ -129,7 +123,8 @@ fun AutoCreateSetupSheet(
     onUpdateManualName: (firstName: String, lastName: String) -> Unit,
     onOpenRangePicker: () -> Unit,
     onStartAutoCreate: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var passwordDraft by remember(customPassword) { mutableStateOf(customPassword) }
     var showPassword by remember { mutableStateOf(false) }
@@ -138,79 +133,52 @@ fun AutoCreateSetupSheet(
     var pendingAction by remember { mutableStateOf<PendingSetupAction?>(null) }
     val maskTransformation = remember { BulletMaskVisualTransformation() }
 
-    Dialog(
-        onDismissRequest = {
-            if (pendingAction == null) {
-                pendingAction = PendingSetupAction.Dismiss
-            }
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
-    ) {
-        val dialogView = LocalView.current
-        val focusManager = LocalFocusManager.current
-        val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-        SideEffect {
-            runCatching {
-                val window = (dialogView.parent as? DialogWindowProvider)?.window
-                @Suppress("DEPRECATION")
-                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                val targetView = window?.decorView ?: dialogView
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    targetView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    targetView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    targetView.isAutoHandwritingEnabled = false
-                }
-            }
+    // Wait for IME InputConnection teardown before removing TextFields / closing Setup overlay
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction ?: return@LaunchedEffect
+        runCatching { focusManager.clearFocus(force = true) }
+        runCatching { keyboardController?.hide() }
+        withFrameNanos { }
+        delay(90L)
+        pendingAction = null
+        when (action) {
+            PendingSetupAction.Dismiss -> onDismiss()
+            PendingSetupAction.OpenRangePicker -> onOpenRangePicker()
+            PendingSetupAction.SaveAndReady -> onStartAutoCreate()
         }
+    }
 
-        // Wait for IME InputConnection teardown before removing TextFields / closing Setup dialog
-        LaunchedEffect(pendingAction) {
-            val action = pendingAction ?: return@LaunchedEffect
+    val triggerSafeAction: (PendingSetupAction) -> Unit = { action ->
+        if (pendingAction == null) {
             runCatching { focusManager.clearFocus(force = true) }
             runCatching { keyboardController?.hide() }
-            withFrameNanos { }
-            delay(50L)
-            pendingAction = null
-            when (action) {
-                PendingSetupAction.Dismiss -> onDismiss()
-                PendingSetupAction.OpenRangePicker -> onOpenRangePicker()
-                PendingSetupAction.SaveAndReady -> onStartAutoCreate()
-            }
+            pendingAction = action
         }
+    }
 
-        val triggerSafeAction: (PendingSetupAction) -> Unit = { action ->
-            if (pendingAction == null) {
-                runCatching { focusManager.clearFocus(force = true) }
-                runCatching { keyboardController?.hide() }
-                pendingAction = action
-            }
-        }
+    BackHandler(enabled = true) {
+        triggerSafeAction(PendingSetupAction.Dismiss)
+    }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { triggerSafeAction(PendingSetupAction.Dismiss) }
-                )
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            contentAlignment = Alignment.BottomCenter
-        ) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(20f)
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { triggerSafeAction(PendingSetupAction.Dismiss) }
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = ObsidianSurface,
@@ -959,7 +927,6 @@ fun AutoCreateSetupSheet(
                             )
                         }
                     }
-                }
             }
         }
     }
