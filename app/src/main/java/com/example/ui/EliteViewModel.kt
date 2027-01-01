@@ -1537,29 +1537,6 @@ class EliteViewModel(
         }
     }
 
-    fun startSingleFromFloatingBubble(
-        onSlotSessionReady: (slotIndex: Int, ArzenNumberData, VirtualIdentity, String, Boolean, Boolean) -> Unit,
-        onSlotOtpReceived: (slotIndex: Int, otp: String, fullMsg: String, number: ArzenNumberData) -> Unit,
-        onFallbackError: (String) -> Unit
-    ) {
-        val (panel, chosen) = activeSelectedPanelAndRange() ?: run {
-            onFallbackError("Select a range in E lite first")
-            return
-        }
-        if (panel == 0 && !arzenApi.isApiKeyConfigured()) {
-            onFallbackError("Source 1 API key missing")
-            return
-        }
-        startMultiAccountBatch(
-            rangeItem = chosen,
-            sourcePanel = panel,
-            runAutomation = true,
-            batchCountOverride = 1,
-            onSlotSessionReady = onSlotSessionReady,
-            onSlotOtpReceived = onSlotOtpReceived
-        )
-    }
-
     fun startAutoCreateWithRange(
         rangeItem: FacebookRangeItem,
         runAutomation: Boolean = true,

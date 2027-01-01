@@ -10,7 +10,6 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
@@ -125,7 +124,6 @@ import com.example.data.SmsLyticApi
 import com.example.data.VirtualIdentity
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
-import com.example.service.FloatingCreateService
 import com.example.service.MusicPlayerService
 import com.example.service.OtpWatchService
 import com.example.ui.EliteViewModel
@@ -474,18 +472,6 @@ fun EliteWorkspace(
     val approvedKeys by eliteViewModel.approvedKeys.collectAsStateWithLifecycle()
     val musicState by MusicPlayerService.state.collectAsStateWithLifecycle()
     val watchedNumbers by OtpWatchService.watchedNumbers.collectAsStateWithLifecycle()
-    val isFloatingLogoRunning by FloatingCreateService.isRunning.collectAsStateWithLifecycle()
-
-    val overlayPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (FloatingCreateService.canDrawOverlaysCompat(context)) {
-            FloatingCreateService.start(context)
-            showBanner("Floating E⚡ logo enabled!")
-        } else {
-            showBanner("Allow 'Display over other apps' to use floating E logo")
-        }
-    }
 
     LaunchedEffect(showAiSheet) {
         eliteViewModel.setAiSheetOpen(showAiSheet)
@@ -548,7 +534,7 @@ fun EliteWorkspace(
         manager.setBrowserVisibility(!hasBlockingOverlay)
         if (hasBlockingOverlay) {
             runCatching { focusManager.clearFocus(force = true) }
-            if (!showOwnerApprovalSheet) {
+            if (!showOwnerApprovalSheet && !showAutoSetupSheet) {
                 runCatching { keyboardController?.hide() }
             }
             if (!isCreationActiveNow) {
@@ -656,12 +642,6 @@ fun EliteWorkspace(
                         manager.copyPlainText("Facebook OTP", pendingOtp)
                         showBanner("OTP $pendingOtp auto-copied for $pendingNum")
                     }
-                    if (LocalEliteStore.getInstance(context).isOverlayBubbleEnabled() &&
-                        FloatingCreateService.canDrawOverlaysCompat(context) &&
-                        !FloatingCreateService.isRunning.value
-                    ) {
-                        FloatingCreateService.start(context)
-                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     if (isCreationActiveNow) {
@@ -756,30 +736,11 @@ fun EliteWorkspace(
             eliteViewModel.updateSlotPhase(paneIdx, phase)
         }
         eliteViewModel.onCreatedNumberCopied = { copiedNum ->
-            FloatingCreateService.markCreationDone(copiedNum)
             showBanner("Copied created number $copiedNum ✓")
         }
         eliteViewModel.onAutoStoppedAfterCreation = { _, reason ->
             manager.stopAutoCreateAutomationOnly()
-            if (FloatingCreateService.isCreatingState()) {
-                FloatingCreateService.markCreationIdle()
-            }
             showBanner(reason)
-        }
-        FloatingCreateService.onBubbleTapHandler = {
-            val targetCount = sanitizeAccountCount(eliteViewModel.batchAccountCount.value)
-            if (manager.accountCount != targetCount) {
-                manager.updateAccountCount(targetCount, enableAutoSync = manager.isAutoMode)
-            }
-            manager.prepareForMultiAccountBatch()
-            eliteViewModel.startSingleFromFloatingBubble(
-                onSlotSessionReady = onSlotSessionReadyCallback,
-                onSlotOtpReceived = onSlotOtpReceivedCallback,
-                onFallbackError = { errMsg ->
-                    FloatingCreateService.markCreationIdle(errMsg)
-                    showBanner(errMsg)
-                }
-            )
         }
         onDispose {
             manager.onFacebookNumberAlreadyUsed = null
@@ -791,7 +752,6 @@ fun EliteWorkspace(
             manager.onAutoCreatePhaseChanged = null
             eliteViewModel.onCreatedNumberCopied = null
             eliteViewModel.onAutoStoppedAfterCreation = null
-            FloatingCreateService.onBubbleTapHandler = null
         }
     }
 
@@ -867,7 +827,7 @@ fun EliteWorkspace(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (!hasBlockingOverlay) Modifier.imePadding() else Modifier)
+                        .imePadding()
                         .zIndex(if (isLoginMode || isIdVaultOpen) 0f else 1f)
                 ) {
                     EliteTopBar(
@@ -924,25 +884,6 @@ fun EliteWorkspace(
                         onReloadAll = {
                             manager.reloadAll()
                             showBanner("Reloading Facebook...")
-                        },
-                        isFloatingLogoEnabled = isFloatingLogoRunning,
-                        onToggleFloatingLogo = {
-                            if (FloatingCreateService.isRunning.value) {
-                                FloatingCreateService.stop(context)
-                                showBanner("Floating E logo hidden")
-                            } else if (FloatingCreateService.canDrawOverlaysCompat(context)) {
-                                val started = FloatingCreateService.start(context)
-                                showBanner(
-                                    if (started) "Floating E logo ON"
-                                    else "Allow 'Display over other apps' first"
-                                )
-                            } else {
-                                val overlayIntent = Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                                overlayPermissionLauncher.launch(overlayIntent)
-                            }
                         }
                     )
 
@@ -1567,6 +1508,7 @@ private fun LoginModeOverlay(
                             )
                             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
                             manager.configureLoginWebView(this)
+                            setDownloadListener { _, _, _, _, _ -> }
 
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -1620,6 +1562,18 @@ private fun LoginModeOverlay(
                                     runCatching { request?.deny() }
                                 }
 
+                                override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                                    // Ignored safely
+                                }
+
+                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                    runCatching { callback?.onCustomViewHidden() }
+                                }
+
+                                override fun onHideCustomView() {
+                                    // Ignored safely
+                                }
+
                                 override fun onGeolocationPermissionsShowPrompt(
                                     origin: String?,
                                     callback: GeolocationPermissions.Callback?
@@ -1648,13 +1602,13 @@ private fun LoginModeOverlay(
                             }
 
                             webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
+                                private fun handleLoginOverrideUrl(view: WebView?, rawUrl: String?): Boolean {
                                     if ((view as? SyncWebView)?.isDestroyedSafely == true) return true
-                                    val urlStr = request?.url?.toString() ?: return false
-                                    if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+                                    val urlStr = rawUrl ?: return false
+                                    if (urlStr == "about:blank" ||
+                                        urlStr.startsWith("http://") ||
+                                        urlStr.startsWith("https://")
+                                    ) {
                                         return false
                                     }
                                     if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
@@ -1680,6 +1634,17 @@ private fun LoginModeOverlay(
                                     // Block external sms:/whatsapp:/tel:/market: schemes cleanly inside E lite
                                     return true
                                 }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean = handleLoginOverrideUrl(view, request?.url?.toString())
+
+                                @Suppress("OverridingDeprecatedMember")
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    url: String?
+                                ): Boolean = handleLoginOverrideUrl(view, url)
 
                                 override fun onFormResubmission(
                                     view: WebView?,

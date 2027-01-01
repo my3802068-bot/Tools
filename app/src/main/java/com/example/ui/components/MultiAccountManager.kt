@@ -133,8 +133,14 @@ class SyncWebView(context: Context) : WebView(context) {
         return runCatching { super.onCheckIsTextEditor() }.getOrDefault(false)
     }
 
+    @SuppressLint("NewApi")
+    override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (isDestroyedSafely || !allowFocusInteraction) return null
+        outAttrs.imeOptions = outAttrs.imeOptions or
+            EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_FULLSCREEN
         return runCatching { super.onCreateInputConnection(outAttrs) }.getOrNull()
     }
 
@@ -148,30 +154,50 @@ class SyncWebView(context: Context) : WebView(context) {
         return runCatching { super.dispatchKeyEvent(event) }.getOrDefault(false)
     }
 
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        if (isDestroyedSafely) return
+        runCatching { super.onSizeChanged(w, h, ow, oh) }
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        if (isDestroyedSafely) return
+        runCatching { super.onFocusChanged(focused, direction, previouslyFocusedRect) }
+    }
+
+    override fun dispatchWindowFocusChanged(hasFocus: Boolean) {
+        if (isDestroyedSafely) return
+        runCatching { super.dispatchWindowFocusChanged(hasFocus) }
+    }
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         if (isDestroyedSafely) return
         runCatching { super.onWindowFocusChanged(hasWindowFocus) }
     }
 
-    override fun onProvideVirtualStructure(structure: ViewStructure?) {
+    override fun dispatchWindowVisibilityChanged(visibility: Int) {
         if (isDestroyedSafely) return
-        runCatching { super.onProvideVirtualStructure(structure) }
+        runCatching { super.dispatchWindowVisibilityChanged(visibility) }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (isDestroyedSafely) return
+        runCatching { super.onWindowVisibilityChanged(visibility) }
+    }
+
+    override fun onProvideVirtualStructure(structure: ViewStructure?) {
+        // Intentional no-op: never expose WebView virtual DOM to OEM assistant/autofill services
     }
 
     override fun onProvideAutofillVirtualStructure(structure: ViewStructure?, flags: Int) {
-        if (isDestroyedSafely) return
-        // Prevent Android AutofillManager virtual hierarchy crashes on WebView OTP fields
-        runCatching { super.onProvideAutofillVirtualStructure(structure, flags) }
+        // Intentional no-op: prevent Android AutofillManager virtual hierarchy crashes on OTP/Resend SMS fields
     }
 
     override fun autofill(value: AutofillValue?) {
-        if (isDestroyedSafely) return
-        runCatching { super.autofill(value) }
+        // Intentional no-op
     }
 
     override fun autofill(values: SparseArray<AutofillValue>) {
-        if (isDestroyedSafely) return
-        runCatching { super.autofill(values) }
+        // Intentional no-op
     }
 
     override fun onDetachedFromWindow() {
@@ -484,11 +510,20 @@ class MultiAccountManager(
             paneLoadingProgress.remove(idx)
             paneErrors.remove(idx)
         }
+        refreshMultiSyncJsFlags()
         refreshBackState()
     }
 
     fun updateAutoMode(enabled: Boolean) {
         isAutoMode = if (accountCount > 1) enabled else false
+        refreshMultiSyncJsFlags()
+    }
+
+    private fun refreshMultiSyncJsFlags() {
+        val syncActiveFlag = if (isAutoMode && accountCount > 1) "true" else "false"
+        for (idx in 0 until accountCount) {
+            evalJsSafely(webViews[idx], "window.__eliteMultiSyncActive = $syncActiveFlag;")
+        }
     }
 
     fun updateDarkMode(enabled: Boolean) {
@@ -716,7 +751,8 @@ class MultiAccountManager(
                     mainHandler.post {
                         val target = targetFor(sourcePane)
                         val now = System.currentTimeMillis()
-                        if (target.fullNumber != null && now - target.lastDuplicateReportMs > 900L) {
+                        val sessionActive = target.isAutoCreateRunning || target.isFreshCheckRunning
+                        if (sessionActive && target.fullNumber != null && now - target.lastDuplicateReportMs > 900L) {
                             target.lastDuplicateReportMs = now
                             target.isFreshCheckRunning = false
                             target.isAutoCreateRunning = false
@@ -939,7 +975,8 @@ class MultiAccountManager(
 
     fun injectAppAndSyncScripts(webView: WebView) {
         val paneIndex = webViews.entries.firstOrNull { it.value === webView }?.key ?: -1
-        evalJsSafely(webView, "window.__eliteMuteCreation = true;")
+        val syncActiveFlag = if (isAutoMode && accountCount > 1) "true" else "false"
+        evalJsSafely(webView, "window.__eliteMuteCreation = true; window.__eliteMultiSyncActive = $syncActiveFlag;")
         evalJsSafely(webView, APP_SHELL_JS)
         evalJsSafely(webView, SYNC_LISTENER_JS)
         evalJsSafely(webView, AUTO_CREATE_WATCHER_JS)
@@ -1705,15 +1742,16 @@ class MultiAccountManager(
         val activeFlag = if (target.isAutoCreateRunning) "true" else "false"
         val freshFlag = if (target.isFreshCheckRunning) "true" else "false"
         val submittedFlag = if (target.hasSubmittedRegistration) "true" else "false"
-        val cleanDigits = target.noPlusNumber.orEmpty().filter { it.isDigit() }
-        val dialRaw = com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits)
-        val full = JSONObject.quote(target.fullNumber.orEmpty())
+        val automationRunning = target.isAutoCreateRunning || target.isFreshCheckRunning
+        val cleanDigits = if (automationRunning) target.noPlusNumber.orEmpty().filter { it.isDigit() } else ""
+        val dialRaw = if (automationRunning) com.example.data.CountryFlagHelper.dialCodeFor(null, cleanDigits) else ""
+        val full = JSONObject.quote(if (automationRunning) target.fullNumber.orEmpty() else "")
         val noPlus = JSONObject.quote(cleanDigits)
         val dial = JSONObject.quote(dialRaw)
-        val firstName = JSONObject.quote(target.firstName.orEmpty())
-        val lastName = JSONObject.quote(target.lastName.orEmpty())
-        val password = JSONObject.quote(target.password.orEmpty())
-        val gender = JSONObject.quote(target.gender.orEmpty())
+        val firstName = JSONObject.quote(if (automationRunning) target.firstName.orEmpty() else "")
+        val lastName = JSONObject.quote(if (automationRunning) target.lastName.orEmpty() else "")
+        val password = JSONObject.quote(if (automationRunning) target.password.orEmpty() else "")
+        val gender = JSONObject.quote(if (automationRunning) target.gender.orEmpty() else "")
         val otp = JSONObject.quote(target.otp.orEmpty())
         val force = if (forceFill) "true" else "false"
         val js = """
@@ -2420,7 +2458,7 @@ class MultiAccountManager(
                 }
 
                 document.addEventListener('click', function(e) {
-                    if (window.__eliteReplaying) return;
+                    if (!window.__eliteMultiSyncActive || window.__eliteReplaying) return;
                     if (!e.isTrusted) return;
                     var target = e.target && e.target.closest
                         ? (e.target.closest('button, a, input, select, textarea, label, [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="switch"], [role="checkbox"], [data-sigil], [tabindex]') || e.target)
@@ -2436,7 +2474,7 @@ class MultiAccountManager(
                 }, true);
 
                 function emitInput(e) {
-                    if (window.__eliteReplaying) return;
+                    if (!window.__eliteMultiSyncActive || window.__eliteReplaying) return;
                     var target = e.target;
                     if (!target) return;
                     var isEditable = target.isContentEditable;
@@ -2453,7 +2491,7 @@ class MultiAccountManager(
                 document.addEventListener('change', emitInput, true);
 
                 document.addEventListener('keydown', function(e) {
-                    if (window.__eliteReplaying) return;
+                    if (!window.__eliteMultiSyncActive || window.__eliteReplaying) return;
                     if (e.key === 'Enter' && e.target) {
                         var desc = buildDescriptor(e.target);
                         desc.type = 'enter';

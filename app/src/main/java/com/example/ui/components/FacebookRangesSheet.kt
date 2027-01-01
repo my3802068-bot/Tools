@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.os.Build
+import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,11 +39,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +113,7 @@ fun FacebookRangesSheet(
     val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var hotOnly by remember { mutableStateOf(false) }
+    var pendingCloseCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val currentState = when (activePanel) {
         1 -> smsLyticState
@@ -123,16 +129,45 @@ fun FacebookRangesSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = {
+    LaunchedEffect(pendingCloseCallback) {
+        val cb = pendingCloseCallback ?: return@LaunchedEffect
+        runCatching { focusManager.clearFocus(force = true) }
+        runCatching { keyboardController?.hide() }
+        withFrameNanos { }
+        delay(45L)
+        pendingCloseCallback = null
+        cb()
+    }
+
+    val closeSafely: (() -> Unit) -> Unit = { action ->
+        if (pendingCloseCallback == null) {
             runCatching { focusManager.clearFocus(force = true) }
             runCatching { keyboardController?.hide() }
-            onDismiss()
-        },
+            pendingCloseCallback = action
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { closeSafely(onDismiss) },
         sheetState = sheetState,
         containerColor = MidnightBg,
         contentColor = PureWhite
     ) {
+        val sheetView = LocalView.current
+        SideEffect {
+            runCatching {
+                val target = sheetView.rootView
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    target.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    target.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    target.isAutoHandwritingEnabled = false
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -592,10 +627,12 @@ fun FacebookRangesSheet(
 
                             Surface(
                                 onClick = {
-                                    when (activePanel) {
-                                        1 -> onSelectSmsLyticRange(item)
-                                        2 -> onSelectCloud2009Range(item)
-                                        else -> onSelectArzenRange(item)
+                                    closeSafely {
+                                        when (activePanel) {
+                                            1 -> onSelectSmsLyticRange(item)
+                                            2 -> onSelectCloud2009Range(item)
+                                            else -> onSelectArzenRange(item)
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(15.dp),
@@ -722,10 +759,12 @@ fun FacebookRangesSheet(
 
                                     Surface(
                                         onClick = {
-                                            when (activePanel) {
-                                                1 -> onSelectSmsLyticRange(item)
-                                                2 -> onSelectCloud2009Range(item)
-                                                else -> onSelectArzenRange(item)
+                                            closeSafely {
+                                                when (activePanel) {
+                                                    1 -> onSelectSmsLyticRange(item)
+                                                    2 -> onSelectCloud2009Range(item)
+                                                    else -> onSelectArzenRange(item)
+                                                }
                                             }
                                         },
                                         shape = RoundedCornerShape(10.dp),

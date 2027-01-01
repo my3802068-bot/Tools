@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ensureFirebaseAppStatus
 import com.example.data.ALLOWED_ACCOUNT_COUNTS
@@ -26,10 +28,12 @@ import com.example.data.KeyApprovalManager
 import com.example.data.LiveConsoleHit
 import com.example.data.LocalEliteStore
 import com.example.data.SmsLyticRangeItem
+import com.example.data.VirtualIdentity
 import com.example.data.VirtualNameGenerator
 import com.example.data.sanitizeAccountCount
 import com.example.service.EliteReminderHelper
 import com.example.ui.EliteViewModel
+import com.example.ui.components.AutoCreateSetupSheet
 import com.example.ui.components.MultiAccountManager
 import com.example.ui.components.OwnerKeyApprovalSheet
 import com.example.ui.components.SyncWebView
@@ -401,19 +405,6 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `overlay bubble toggle persists cleanly and visual states cover idle creating done`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = LocalEliteStore(context)
-        store.setOverlayBubbleEnabled(true)
-        assertTrue(LocalEliteStore(context).isOverlayBubbleEnabled())
-        store.setOverlayBubbleEnabled(false)
-        assertFalse(LocalEliteStore(context).isOverlayBubbleEnabled())
-
-        val states = com.example.service.BubbleVisualState.entries.map { it.name }
-        assertEquals(listOf("IDLE", "CREATING", "DONE"), states)
-    }
-
-    @Test
     fun `switching to source 2 and 3 does not reset back to source 1 when reading active range`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vm = EliteViewModel(
@@ -537,6 +528,9 @@ class ExampleRobolectricTest {
         container.addView(webView)
 
         assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, webView.importantForAutofill)
+        assertEquals(View.AUTOFILL_TYPE_NONE, webView.autofillType)
+        webView.onProvideVirtualStructure(null)
+        webView.onProvideAutofillVirtualStructure(null, 0)
         assertFalse(webView.onCheckIsTextEditor())
         assertFalse(webView.requestFocus(View.FOCUS_DOWN, null))
 
@@ -630,5 +624,96 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("owner_generated_approval_code", useUnmergedTree = true)
             .assertTextContains(expected2)
         assertEquals(2, store.approvedKeys.value.size)
+    }
+
+    @Test
+    fun `auto create setup dialog saves configuration and exits cleanly without crashing`() {
+        var showSetup by mutableStateOf(true)
+        var savedPassword by mutableStateOf("Elite@2026")
+        var autoVirtual by mutableStateOf(false)
+        var freshCheck by mutableStateOf(true)
+        var readyTriggered by mutableStateOf(false)
+        var rangePickerOpened by mutableStateOf(false)
+        var manualFirst by mutableStateOf("Nadia")
+        var manualLast by mutableStateOf("Begum")
+
+        val rangeItem = FacebookRangeItem(
+            range = "22507XXXX",
+            prefix = "22507",
+            country = "Ivory Coast",
+            dial = "+225",
+            count = 10,
+            lastAt = 1_800_000_000L,
+            bulk = false,
+            isHot = true,
+            flagEmoji = "🇨🇮"
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme(darkTheme = true) {
+                if (showSetup) {
+                    AutoCreateSetupSheet(
+                        customPassword = savedPassword,
+                        autoVirtualNameEnabled = autoVirtual,
+                        freshCheckEnabled = freshCheck,
+                        virtualIdentity = VirtualIdentity(
+                            firstName = manualFirst,
+                            lastName = manualLast,
+                            birthDay = 12,
+                            birthMonth = 6,
+                            birthYear = 1999,
+                            gender = "Female"
+                        ),
+                        selectedRange = rangeItem,
+                        onSavePassword = { savedPassword = it },
+                        onToggleAutoVirtualName = { autoVirtual = it },
+                        onToggleFreshCheck = { freshCheck = it },
+                        onRegenerateVirtualName = {},
+                        onUpdateManualName = { f, l ->
+                            manualFirst = f
+                            manualLast = l
+                        },
+                        onOpenRangePicker = {
+                            showSetup = false
+                            rangePickerOpened = true
+                        },
+                        onStartAutoCreate = {
+                            showSetup = false
+                            readyTriggered = true
+                        },
+                        onDismiss = { showSetup = false }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("custom_password_input").performTextReplacement("NewPass@2026")
+        composeRule.onNodeWithTag("setup_start_auto_create_button").performClick()
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.waitForIdle()
+
+        assertFalse(showSetup)
+        assertTrue(readyTriggered)
+        assertEquals("NewPass@2026", savedPassword)
+
+        // Re-open setup and test close button & range picker exit cleanly
+        showSetup = true
+        readyTriggered = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("setup_pick_range_button").performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.waitForIdle()
+
+        assertFalse(showSetup)
+        assertTrue(rangePickerOpened)
+
+        showSetup = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("setup_close_button").performClick()
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.waitForIdle()
+        assertFalse(showSetup)
     }
 }

@@ -221,6 +221,7 @@ fun FacebookPaneView(
                                 overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
 
                                 manager.configureWebView(this, paneIndex, isCompactWidth)
+                                setDownloadListener { _, _, _, _, _ -> }
 
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -278,6 +279,18 @@ fun FacebookPaneView(
                                         runCatching { request?.deny() }
                                     }
 
+                                    override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest?) {
+                                        // Ignored safely
+                                    }
+
+                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                        runCatching { callback?.onCustomViewHidden() }
+                                    }
+
+                                    override fun onHideCustomView() {
+                                        // Ignored safely
+                                    }
+
                                     override fun onGeolocationPermissionsShowPrompt(
                                         origin: String?,
                                         callback: android.webkit.GeolocationPermissions.Callback?
@@ -308,13 +321,13 @@ fun FacebookPaneView(
                                 }
 
                                 webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean {
+                                    private fun handleOverrideUrl(view: WebView?, rawUrl: String?): Boolean {
                                         if ((view as? SyncWebView)?.isDestroyedSafely == true) return true
-                                        val urlStr = request?.url?.toString() ?: return false
-                                        if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+                                        val urlStr = rawUrl ?: return false
+                                        if (urlStr == "about:blank" ||
+                                            urlStr.startsWith("http://") ||
+                                            urlStr.startsWith("https://")
+                                        ) {
                                             return false
                                         }
                                         if (urlStr.startsWith("fb://") || urlStr.startsWith("fb-messenger://")) {
@@ -343,6 +356,17 @@ fun FacebookPaneView(
                                         // Keep everything inside E lite without leaving the app (blocks sms:, whatsapp:, tel:, etc.)
                                         return true
                                     }
+
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean = handleOverrideUrl(view, request?.url?.toString())
+
+                                    @Suppress("OverridingDeprecatedMember")
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        url: String?
+                                    ): Boolean = handleOverrideUrl(view, url)
 
                                     override fun onFormResubmission(
                                         view: WebView?,

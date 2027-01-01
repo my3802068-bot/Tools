@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.os.Build
+import android.view.View
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -43,10 +45,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,11 +58,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.example.service.TopRangeInsight
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AmberSoft
@@ -115,6 +121,7 @@ fun EliteAiChatSheet(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var inputText by remember { mutableStateOf("") }
+    var pendingCloseCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
@@ -123,16 +130,45 @@ fun EliteAiChatSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = {
+    LaunchedEffect(pendingCloseCallback) {
+        val cb = pendingCloseCallback ?: return@LaunchedEffect
+        runCatching { focusManager.clearFocus(force = true) }
+        runCatching { keyboardController?.hide() }
+        withFrameNanos { }
+        delay(45L)
+        pendingCloseCallback = null
+        cb()
+    }
+
+    val closeSafely: (() -> Unit) -> Unit = { action ->
+        if (pendingCloseCallback == null) {
             runCatching { focusManager.clearFocus(force = true) }
             runCatching { keyboardController?.hide() }
-            onDismiss()
-        },
+            pendingCloseCallback = action
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { closeSafely(onDismiss) },
         sheetState = sheetState,
         containerColor = MidnightBg,
         dragHandle = null
     ) {
+        val sheetView = LocalView.current
+        SideEffect {
+            runCatching {
+                val target = sheetView.rootView
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    target.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    target.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    target.isAutoHandwritingEnabled = false
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,7 +258,7 @@ fun EliteAiChatSheet(
                         )
                     }
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = { closeSafely(onDismiss) },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("ai_close_button")
@@ -273,7 +309,7 @@ fun EliteAiChatSheet(
                     ) {
                         topThreeRanges.forEach { insight ->
                             Surface(
-                                onClick = { onUseTopRange(insight) },
+                                onClick = { closeSafely { onUseTopRange(insight) } },
                                 shape = RoundedCornerShape(12.dp),
                                 color = SlateCard,
                                 border = BorderStroke(1.dp, AmberGold.copy(alpha = 0.55f)),
